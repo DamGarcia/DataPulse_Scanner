@@ -1,7 +1,5 @@
-"""DataPulse CLI entrypoint."""
+"""Define the DataPulse CLI application and its commands."""
 
-import sys
-from typing import Optional
 import typer
 from rich.console import Console
 from rich.panel import Panel
@@ -28,14 +26,20 @@ def version() -> None:
 
 @app.command()
 def check(
-    target: str = typer.Argument(..., help="Path to target dataset or table identifier"),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Validate configuration without executing rules"),
+    target: str = typer.Argument(
+        ..., help="Path to target dataset or table identifier"
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Validate configuration without executing rules"
+    ),
 ) -> None:
-    """Execute quality evaluation rules against a data target."""
+    """Inspect a data target and handle dry-run requests."""
     console.print(f"[yellow]Inspecting target:[/yellow] [bold]{target}[/bold]")
     if dry_run:
-        console.print("[dim]Dry-run flag detected. Skipping compute engine execution.[/dim]")
-        sys.exit(0)
+        console.print(
+            "[dim]Dry-run flag detected. Skipping compute engine execution.[/dim]"
+        )
+        return
 
     console.print("[green]✓[/green] Connection verified. Engine ready.")
 
