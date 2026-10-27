@@ -1,4 +1,4 @@
-"""Define dataset and check specifications, including validation and plugin check dispatch."""
+"""Define dataset and advanced check specifications for cross-table comparison, clustering, Levenshtein matching, and pattern anomalies."""
 
 from collections import Counter
 from pathlib import Path
@@ -20,26 +20,30 @@ from datapulse.models.common import ColumnName, Identifier, Severity
 class _SpecModel(BaseModel):
     """Base class for all spec models, with frozen=True and extra="forbid"."""
 
-    # extra="forbid" turns a typo like `max_null_ration` into an error instead of a silently ignored rule.
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
 class CsvDataset(_SpecModel):
     """A dataset that is a single CSV file, with a logical name and a path to the file."""
 
-    # `kind` is stored now so a future DatabricksDataset can join as a discriminated union
-    # without changing existing spec files.
     kind: Literal["csv"] = "csv"
-    # Logical name, not the path: baselines are keyed by this, so moving the file keeps history.
     name: Identifier
     path: Path
+    delimiter: str = ","
+    header: bool = True
+    encoding: str = "utf-8"
+    sample_size: int = -1
+
+    columns_dtype: dict[str, str] = Field(default_factory=dict)
+    ignore_errors: bool = False
+    strict_mode: bool = True
+    null_padding: bool = False
 
 
 class _CheckSpecBase(_SpecModel):
     """The common fields of every check spec, regardless of type."""
 
     name: Identifier
-    # Fail-loud default: a forgotten severity blocks the pipeline rather than letting bad data through.
     severity: Severity = Severity.CRITICAL
     description: str | None = None
 
@@ -71,8 +75,46 @@ class DriftCheckSpec(_CheckSpecBase):
 
     type: Literal["drift"]
     columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
-    # Drift method and metric are undecided (open item O4); only the threshold is fixed for now.
     threshold: Annotated[float, Field(gt=0.0)]
+
+
+class CrossTableComparisonCheckSpec(_CheckSpecBase):
+    """Check data parity or row differentials between the target dataset and an L3 baseline table."""
+
+    type: Literal["cross_table_comparison"]
+    baseline_table: Identifier
+    join_keys: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
+    compare_columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
+    max_mismatch_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.0
+
+
+class ClusterDetectionCheckSpec(_CheckSpecBase):
+    """Detect within-table density or outlier clusters across specified numerical dimensions."""
+
+    type: Literal["cluster_detection"]
+    columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
+    eps: Annotated[float, Field(gt=0.0)] = 0.5  # Distance epsilon for density grouping
+    min_samples: Annotated[int, Field(ge=1)] = 5
+    max_outlier_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.05
+
+
+class LevenshteinMatchCheckSpec(_CheckSpecBase):
+    """Identify OCR near-match pairs using string distance metrics against reference values."""
+
+    type: Literal["levenshtein_match"]
+    column: ColumnName
+    reference_values: Annotated[tuple[str, ...], Field(min_length=1)]
+    max_distance: Annotated[int, Field(ge=1)] = 2
+    max_violation_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.0
+
+
+class DataPatternAnomalyCheckSpec(_CheckSpecBase):
+    """Detect structural regex or format pattern violations in ingested text fields (e.g., lot numbers)."""
+
+    type: Literal["data_pattern_anomaly"]
+    column: ColumnName
+    pattern: str  # Regular expression pattern
+    max_anomaly_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.0
 
 
 class PluginCheckSpec(_CheckSpecBase):
@@ -83,7 +125,16 @@ class PluginCheckSpec(_CheckSpecBase):
 
 
 BUILTIN_CHECK_TYPES: frozenset[str] = frozenset(
-    {"not_null", "unique", "schema_regression", "drift"}
+    {
+        "not_null",
+        "unique",
+        "schema_regression",
+        "drift",
+        "cross_table_comparison",
+        "cluster_detection",
+        "levenshtein_match",
+        "data_pattern_anomaly",
+    }
 )
 
 
@@ -94,19 +145,23 @@ def _check_spec_tag(value: Any) -> str:
     return "plugin"
 
 
-# Callable discriminator: built-in types route to their strict model; everything else falls
-# through to PluginCheckSpec. A plain `Field(discriminator="type")` cannot do this fallback.
 CheckSpec = Annotated[
     Annotated[NotNullCheckSpec, Tag("not_null")]
     | Annotated[UniqueCheckSpec, Tag("unique")]
     | Annotated[SchemaRegressionCheckSpec, Tag("schema_regression")]
     | Annotated[DriftCheckSpec, Tag("drift")]
+    | Annotated[CrossTableComparisonCheckSpec, Tag("cross_table_comparison")]
+    | Annotated[ClusterDetectionCheckSpec, Tag("cluster_detection")]
+    | Annotated[LevenshteinMatchCheckSpec, Tag("levenshtein_match")]
+    | Annotated[DataPatternAnomalyCheckSpec, Tag("data_pattern_anomaly")]
     | Annotated[PluginCheckSpec, Tag("plugin")],
     Discriminator(_check_spec_tag),
 ]
 
 
-class Suite(_SpecModel):
+class SuiteSpec(_SpecModel):
+    """A suite of checks to run against a dataset, with a unique name."""
+
     name: Identifier
     dataset: CsvDataset
     checks: Annotated[tuple[CheckSpec, ...], Field(min_length=1)]

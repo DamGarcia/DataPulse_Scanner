@@ -19,10 +19,11 @@ classifiers = [
 ]
 dependencies = [
     "pydantic>=2.5.0",
-    "duckdb>=0.9.0",
+    "duckdb>=1.1.0",
     "typer>=0.9.0",
     "rich>=13.0.0",
     "jinja2>=3.1.0",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
@@ -30,6 +31,8 @@ dev = [
     "pytest>=7.4.0",
     "ruff>=0.2.0",
     "mypy>=1.8.0",
+    "pytest-cov>=4.1.0",
+    "types-PyYAML",
 ]
 
 [project.scripts]
@@ -38,6 +41,9 @@ datapulse = "datapulse.cli.main:app"
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["datapulse*"]
+
+[tool.setuptools.package-data]
+datapulse = ["storage/schema.sql", "reporting/templates/*.j2", "py.typed"]
 
 [tool.ruff]
 target-version = "py311"
@@ -56,7 +62,7 @@ ignore = ["E203",
 
 
 [tool.mypy]
-python_version = "3.14"
+python_version = "3.11"
 strict = true
 plugins = ["pydantic.mypy"]
 warn_return_any = true
@@ -69,5 +75,5 @@ warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
 minversion = "7.0"
-addopts = "-ra -q"
+adopts = "-ra -q --import-mode=importlib --cov=datapulse --cov-report=term-missing:skip-covered --cov-fail-under=85"
 testpaths = ["tests"]
