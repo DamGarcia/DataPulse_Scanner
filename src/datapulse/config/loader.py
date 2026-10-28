@@ -6,7 +6,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from datapulse.models.specifications import SuiteSpec
+from src.datapulse.config.specifications import SuiteSpec
 
 
 def load_suite(path: Path) -> SuiteSpec:
