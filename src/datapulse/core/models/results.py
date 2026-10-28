@@ -14,7 +14,7 @@ from pydantic import (
     model_validator,
 )
 
-from datapulse.models.common import (
+from src.datapulse.core.models.common import (
     CheckStatus,
     ExitCode,
     Identifier,
@@ -23,7 +23,11 @@ from datapulse.models.common import (
     UtcDatetime,
 )
 
-# Encodes the data-problem vs config-problem split: each status accepts only its own reasons.
+# =====================================================================
+# EXTENDED VALIDATION CONFIGURATION
+# =====================================================================
+# Extends your data-problem vs config-problem split validation mapping
+# to support the new textual and pattern analysis engines.
 ALLOWED_REASONS: Mapping[CheckStatus, frozenset[ReasonCode | None]] = {
     CheckStatus.PASSED: frozenset({None, ReasonCode.BASELINE_CREATED}),
     CheckStatus.FAILED: frozenset(
@@ -33,6 +37,11 @@ ALLOWED_REASONS: Mapping[CheckStatus, frozenset[ReasonCode | None]] = {
             ReasonCode.COLUMN_MISSING,
             ReasonCode.SCHEMA_CHANGED,
             ReasonCode.DRIFT_EXCEEDED,
+            # Text & Pattern Engine additions:
+            ReasonCode.UNAPPROVED_VALUE_FOUND,         # Check 1: Cross-Table Parity failure
+            ReasonCode.SPELLING_CLUSTERS_DETECTED,      # Check 2: Within-table spelling inconsistency
+            ReasonCode.TYPOGRAPHICAL_NEAR_MATCH,       # Check 3: Levenshtein distance flags
+            ReasonCode.PATTERN_ANOMALIES_FOUND,         # Check 4: Date, whitespace, or UOM exceptions
         }
     ),
     CheckStatus.ERROR: frozenset(

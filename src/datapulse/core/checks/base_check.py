@@ -2,9 +2,9 @@
 
 from abc import ABC, abstractmethod
 
-from datapulse.core.execution_context import ExecutionContext
-from datapulse.core.results import CheckResult
-from datapulse.models.common import Severity
+from src.datapulse.engine.execution_context import ExecutionContext
+from src.datapulse.core.models.results import CheckResult
+from src.datapulse.core.models.common import Severity
 
 
 class BaseCheck(ABC):
