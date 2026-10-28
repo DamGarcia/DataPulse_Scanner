@@ -5,7 +5,7 @@ import typer
 from rich.console import Console
 from rich.panel import Panel
 from datapulse.core import load_suite, run_suite
-from datapulse.models.common import ExitCode
+from src.datapulse.core.models.common import ExitCode
 
 app = typer.Typer(
     name="datapulse",
