@@ -1,72 +1,74 @@
-"""Define common domain enums, type aliases, and indicators for the DataPulse engine."""
+"""Domain enums, type constraints, and outcome classifications for the DataPulse engine.
 
+Defines the core vocabulary for check execution states, severity gating, exit code
+derivation, and granular reason codes classifying data quality defects versus engine faults.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
 from enum import StrEnum
 from typing import Annotated
-from datetime import datetime
+
 from pydantic import StringConstraints
 
-# Standard domain type aliases used across the application
+# Standard domain type aliases used across specifications and audit ledgers
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$")]
 ColumnName = str
 UtcDatetime = datetime
 
 
 class CheckStatus(StrEnum):
-    """Execution status representing the final outcome of an evaluation run."""
+    """Lifecycle execution status representing the final outcome of an individual check."""
 
-    PASSED = "PASSED"
-    FAILED = "FAILED"
-    ERROR = "ERROR"
+    PASSED = "PASSED"    # Evaluated constraint satisfied
+    FAILED = "FAILED"    # Data quality boundary breached
+    ERROR = "ERROR"      # Infrastructure, missing column, or configuration crash
 
 
 class Severity(StrEnum):
-    """Severity of a check validation failure, defining CI/CD gate blocking behavior."""
+    """Severity tier determining CI/CD build blocking behavior on check failure."""
 
-    INFO = "INFO"
-    WARNING = "WARNING"
-    CRITICAL = "CRITICAL"
+    INFO = "INFO"   # Recorded for observability; never blocks pipelines.
+    WARNING = "WARNING" # Generates alert notifications; non-blocking.
+    CRITICAL = "CRITICAL"   # Infrastructure, missing column, or configuration crash
 
 
 class ExitCode(StrEnum):
-    """Operating system exit codes returned by the runner upon completion."""
+    """Operating system exit codes returned by the runner process upon completion."""
 
-    OK = "OK"
-    CHECKS_FAILED = "CHECKS_FAILED"
-    RUN_ERROR = "RUN_ERROR"
+    OK = "OK"                      # All checks passed or warnings only
+    CHECKS_FAILED = "CHECKS_FAILED" # One or more CRITICAL checks failed
+    RUN_ERROR = "RUN_ERROR"        # System, schema mismatch, or runtime unhandled exception
 
 
 class ReasonCode(StrEnum):
-    """Machine-readable code describing a check outcome, execution error, or informational event."""
+    """Machine-readable outcome classifications for downstream telemetry and audit ledgers."""
 
-    # Categorized into Data Problems (FAILED),
-    # Execution/Config Problems (ERROR),
-    # and Informational Events (PASSED)
-    # for downstream ledger reporting and observability.
-
-    # -------------------------------------------------------------
-    # FAILED: Data quality violation or constraint breach
-    # -------------------------------------------------------------
+    # -------------------------------------------------------------------------
+    # FAILED: Data Quality Violations
+    # -------------------------------------------------------------------------
     NULL_THRESHOLD_EXCEEDED = "NULL_THRESHOLD_EXCEEDED"
     DUPLICATES_FOUND = "DUPLICATES_FOUND"
     COLUMN_MISSING = "COLUMN_MISSING"
     SCHEMA_CHANGED = "SCHEMA_CHANGED"
     DRIFT_EXCEEDED = "DRIFT_EXCEEDED"
     
-    # Text & Pattern Engine Additions:
-    UNAPPROVED_VALUE_FOUND = "UNAPPROVED_VALUE_FOUND"      # Check 1: Cross-Table Parity mismatch
-    SPELLING_CLUSTERS_DETECTED = "SPELLING_CLUSTERS_DETECTED"  # Check 2: Within-table spelling inconsistency
-    TYPOGRAPHICAL_NEAR_MATCH = "TYPOGRAPHICAL_NEAR_MATCH"    # Check 3: Pairwise Levenshtein distance flags
-    PATTERN_ANOMALIES_FOUND = "PATTERN_ANOMALIES_FOUND"      # Check 4: Format, spacing, special character exceptions
+    # Text, Pattern, and Reference Consistency:
+    UNAPPROVED_VALUE_FOUND = "UNAPPROVED_VALUE_FOUND"          # Cross-table reference check failure
+    SPELLING_CLUSTERS_DETECTED = "SPELLING_CLUSTERS_DETECTED"  # Punctuation/case clustering variations
+    TYPOGRAPHICAL_NEAR_MATCH = "TYPOGRAPHICAL_NEAR_MATCH"      # Pairwise Levenshtein distance flags
+    PATTERN_ANOMALIES_FOUND = "PATTERN_ANOMALIES_FOUND"        # Formatting/special character exceptions
 
-    # -------------------------------------------------------------
-    # ERROR: Infrastructure, runtime, or configuration failure
-    # -------------------------------------------------------------
+    # -------------------------------------------------------------------------
+    # ERROR: Configuration, Plugin, and Execution Failures (Operational/System Errors)
+    # -------------------------------------------------------------------------
     DATASET_NOT_FOUND = "DATASET_NOT_FOUND"
     ENGINE_ERROR = "ENGINE_ERROR"
     PLUGIN_LOAD_FAILED = "PLUGIN_LOAD_FAILED"
     UNKNOWN_CHECK_TYPE = "UNKNOWN_CHECK_TYPE"
 
-    # -------------------------------------------------------------
-    # PASSED: Informational lifecycle events
-    # -------------------------------------------------------------
+    # -------------------------------------------------------------------------
+    # PASSED: Informational & Lifecycle Milestones
+    # -------------------------------------------------------------------------
     BASELINE_CREATED = "BASELINE_CREATED"

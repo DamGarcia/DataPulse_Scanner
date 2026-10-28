@@ -1,4 +1,8 @@
-"""Evaluates null value ratios using DuckDB whole-table aggregate scans."""
+"""Vectorized null-ratio evaluator utilizing zero-copy DuckDB aggregate scans.
+
+Executes a single-pass whole-table aggregate query across all targeted columns,
+minimizing I/O overhead on large tabular Databricks Delta extracts.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +15,12 @@ from src.datapulse.engine.evaluators.base_sql import BaseSqlEvaluator
 
 
 class SqlNotNullEvaluator(BaseSqlEvaluator):
-    """Check: Validates that column null ratios do not exceed configured limits."""
+    """Validates that null counts across designated columns do not breach thresholds.
+    
+    Attributes:
+        check_name: Default identifier string for this check class.
+        check_type: Registry lookup token ('not_null').
+    """
 
     check_name: str = "not_null_aggregate_check"
     check_type: str = "not_null"
@@ -24,11 +33,26 @@ class SqlNotNullEvaluator(BaseSqlEvaluator):
         max_null_ratio: float = 0.0,
         **kwargs: Any,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+        """Executes a single-pass SQL scan counting missing rows per target column.
+        
+        Args:
+            context: QualityGateExecutionContext containing the active DuckDB connection.
+            columns: Ordered collection of column names to audit.
+            max_null_ratio: Maximum tolerated ratio of null values (0.0 to 1.0).
+            **kwargs: Extra parameters passed by the evaluator dispatcher.
+            
+        Returns:
+            Tuple containing:
+                - CheckStatus: Evaluation outcome (PASSED or FAILED).
+                - ReasonCode | None: NULL_THRESHOLD_EXCEEDED if breaching limit, else None.
+                - str: Diagnostic message summarizing findings.
+                - dict[str, Any]: Detailed metrics payload for audit ledgers.
+        """
         view_name: str = context.virtual_table_identifier
 
-        # Build single-pass SQL aggregation query across all requested columns
+        # Compile single-pass SQL statement: total row count and null count per column
         select_clauses: list[str] = [
-            f"COUNT(*) AS total_row_count",
+            "COUNT(*) AS total_row_count",
             *[f"COUNT(*) - COUNT({col}) AS null_count_{col}" for col in columns],
         ]
         query: str = f"SELECT {', '.join(select_clauses)} FROM {view_name};"
@@ -82,7 +106,18 @@ def evaluate_sql_not_null(
     severity: Severity = Severity.CRITICAL,
     **kwargs: Any,
 ) -> CheckResult:
-    """Convenience functional wrapper for SqlNotNullEvaluator."""
+    """Functional wrapper for executing SqlNotNullEvaluator against an execution context.
+    
+    Args:
+        context: Active execution context holding DuckDB connection and dataset view.
+        columns: Sequence of target column names to evaluate.
+        max_null_ratio: Maximum allowable null ratio (default 0.0).
+        severity: Gating severity assigned to this check (default CRITICAL).
+        **kwargs: Additional parameters forwarded to the evaluator.
+        
+    Returns:
+        CheckResult: Serialized and validated evaluation outcome.
+    """
     return SqlNotNullEvaluator().evaluate(
         context=context,
         severity=severity,

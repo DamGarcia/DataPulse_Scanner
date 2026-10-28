@@ -1,4 +1,10 @@
-"""Define check and run result models, outcome validation, and exit-code derivation."""
+"""Check result, run aggregation models, and deterministic exit-code derivation logic.
+
+Enforces Pydantic V2 immutable data contracts, validating that reason codes correspond
+strictly to check statuses and computing overall pipeline exit codes via precedence rules.
+"""
+
+from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import datetime
@@ -23,11 +29,7 @@ from src.datapulse.core.models.common import (
     UtcDatetime,
 )
 
-# =====================================================================
-# EXTENDED VALIDATION CONFIGURATION
-# =====================================================================
-# Extends your data-problem vs config-problem split validation mapping
-# to support the new textual and pattern analysis engines.
+# Immutable mapping enforcing valid (Status -> ReasonCode) relationships
 ALLOWED_REASONS: Mapping[CheckStatus, frozenset[ReasonCode | None]] = {
     CheckStatus.PASSED: frozenset({None, ReasonCode.BASELINE_CREATED}),
     CheckStatus.FAILED: frozenset(
@@ -37,11 +39,10 @@ ALLOWED_REASONS: Mapping[CheckStatus, frozenset[ReasonCode | None]] = {
             ReasonCode.COLUMN_MISSING,
             ReasonCode.SCHEMA_CHANGED,
             ReasonCode.DRIFT_EXCEEDED,
-            # Text & Pattern Engine additions:
-            ReasonCode.UNAPPROVED_VALUE_FOUND,         # Check 1: Cross-Table Parity failure
-            ReasonCode.SPELLING_CLUSTERS_DETECTED,      # Check 2: Within-table spelling inconsistency
-            ReasonCode.TYPOGRAPHICAL_NEAR_MATCH,       # Check 3: Levenshtein distance flags
-            ReasonCode.PATTERN_ANOMALIES_FOUND,         # Check 4: Date, whitespace, or UOM exceptions
+            ReasonCode.UNAPPROVED_VALUE_FOUND,
+            ReasonCode.SPELLING_CLUSTERS_DETECTED,
+            ReasonCode.TYPOGRAPHICAL_NEAR_MATCH,
+            ReasonCode.PATTERN_ANOMALIES_FOUND,
         }
     ),
     CheckStatus.ERROR: frozenset(
@@ -62,7 +63,18 @@ _STATUS_FOR_EXIT: Mapping[ExitCode, CheckStatus] = {
 
 
 class CheckResult(BaseModel):
-    """The result of a single check, including metrics and a human-readable message."""
+    """Immutable result outcome for a single evaluator execution.
+    
+    Attributes:
+        check_name: Distinct name assigned to this check execution.
+        check_type: Family identifier of the check evaluator (e.g., 'not_null').
+        severity: Configured severity level (INFO, WARNING, CRITICAL).
+        status: Final evaluation outcome (PASSED, FAILED, ERROR).
+        reason_code: Machine-readable reason identifier from ALLOWED_REASONS.
+        message: Human-readable diagnostic description of the findings.
+        metrics: Structured key-value metrics capturing sample counts and ratios.
+        duration_ms: Wall-clock execution time captured in integer milliseconds.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -77,6 +89,7 @@ class CheckResult(BaseModel):
 
     @model_validator(mode="after")
     def _reason_matches_status(self) -> Self:
+        """Enforces that assigned reason_code is valid for the given status."""
         if self.reason_code not in ALLOWED_REASONS[self.status]:
             raise ValueError(
                 f"reason_code {self.reason_code!r} is not valid for status {self.status.value}"
@@ -85,12 +98,24 @@ class CheckResult(BaseModel):
 
     @property
     def is_blocking(self) -> bool:
-        """Whether this check failure should block a CI/CD pipeline."""
+        """Evaluates whether this failure should halt a CI/CD pre-approval gate."""
         return self.status is CheckStatus.FAILED and self.severity is Severity.CRITICAL
 
 
 def derive_exit_code(results: Iterable[CheckResult]) -> ExitCode:
-    """The exit-code decision table. ERROR outranks FAILED: an incomplete run cannot be trusted."""
+    """Computes final operating system exit code via strict priority precedence.
+    
+    Precedence Order:
+    1. ERROR outranks all: any unhandled exception yields RUN_ERROR.
+    2. Any CRITICAL check FAILED yields CHECKS_FAILED.
+    3. Otherwise, yields OK (including WARNING or INFO failures).
+    
+    Args:
+        results: Collection of evaluated CheckResult instances.
+        
+    Returns:
+        ExitCode: The resulting exit code enumeration value.
+    """
     materialized = tuple(results)
     if any(r.status is CheckStatus.ERROR for r in materialized):
         return ExitCode.RUN_ERROR
@@ -100,14 +125,25 @@ def derive_exit_code(results: Iterable[CheckResult]) -> ExitCode:
 
 
 class Run(BaseModel):
-    """The outcome of a single run, including all check results and the overall status."""
+    """Master record representing the holistic execution of a test suite run.
+    
+    Attributes:
+        run_id: Unique UUID assigned to this evaluation run.
+        suite_name: Identifier of the executing validation suite.
+        dataset_name: Target dataset name.
+        spec_sha256: SHA-256 fingerprint of the suite spec used for audit change tracking.
+        started_at: UTC timestamp marking execution commencement.
+        finished_at: UTC timestamp marking execution completion.
+        overall_status: Holistic status derived from exit_code.
+        exit_code: Deterministic exit code computed via derive_exit_code.
+        results: Tuple containing each individual CheckResult.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     run_id: UUID = Field(default_factory=uuid4)
     suite_name: Identifier
     dataset_name: Identifier
-    # Hash of the spec as executed, so a rule change between two runs is visible in the audit trail.
     spec_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
     started_at: UtcDatetime
     finished_at: UtcDatetime
@@ -126,8 +162,7 @@ class Run(BaseModel):
         finished_at: datetime,
         results: Iterable[CheckResult],
     ) -> Self:
-        """Construct a Run from its components, deriving overall_status and exit_code from the results."""
-        # Single construction path: status and exit code are derived, never hand-set.
+        """Constructs a validated Run model deriving overall status and exit code."""
         collected = tuple(results)
         exit_code = derive_exit_code(collected)
         return cls(
@@ -143,13 +178,12 @@ class Run(BaseModel):
 
     @model_validator(mode="after")
     def _invariants(self) -> Self:
+        """Validates execution chronology and uniqueness of check names."""
         if self.finished_at < self.started_at:
             raise ValueError("finished_at precedes started_at")
         names = [r.check_name for r in self.results]
         if len(names) != len(set(names)):
             raise ValueError("duplicate check_name in results")
-        # Only the stable status<->exit pairing is checked here, not the derivation from results,
-        # so historical rows still load if the decision table changes in a later version.
         if _STATUS_FOR_EXIT[self.exit_code] is not self.overall_status:
             raise ValueError("overall_status does not match exit_code")
         return self

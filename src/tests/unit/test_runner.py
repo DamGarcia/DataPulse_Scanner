@@ -5,7 +5,7 @@ from pathlib import Path
 import duckdb
 from datapulse.checks.base import CheckStatus, Severity
 from datapulse.checks.builtin import NullRatioCheck
-from datapulse.reporting.runner import HealthRunner
+from src.datapulse.core.services.reporting.runner import HealthRunner
 
 def test_health_runner_pass_and_html_generation() -> None:
     with tempfile.NamedTemporaryFile(suffix=".csv", mode="w", delete=False) as f:
