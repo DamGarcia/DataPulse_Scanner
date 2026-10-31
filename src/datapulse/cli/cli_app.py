@@ -1,11 +1,13 @@
 """Define the DataPulse CLI application with command routing, exit-code enforcement, and optional fail-fast control."""
 
 from pathlib import Path
+
 import typer
 from rich.console import Console
 from rich.panel import Panel
-from datapulse.core import load_suite, run_suite
-from src.datapulse.core.models.common import ExitCode
+
+from datapulse.config.loader import load_suite
+from datapulse.core.models.common import ExitCode
 
 app = typer.Typer(
     name="datapulse",
