@@ -24,9 +24,9 @@ DATE_FORMAT_PATTERNS = {
 }
 
 
-def is_valid_mdy_date(val: str) -> bool:
+def is_valid_mdy_date(value: str) -> bool:
     """Validate strict adherence to M/d/yyyy format without zero-padding."""
-    parts = str(val).strip().split("/")
+    parts = str(value).strip().split("/")
     if len(parts) != 3:
         return False
     month_s, day_s, year_s = parts
@@ -43,20 +43,20 @@ def is_valid_mdy_date(val: str) -> bool:
     return 1 <= m <= 12 and 1 <= d <= 31 and 1900 <= y <= 2100
 
 
-def inspect_special_characters(val: str) -> list[str]:
+def inspect_special_characters(value: str) -> list[str]:
     """Identify disallowed typography or smart characters in an input string."""
     flags = []
-    s = str(val)
-    if "\u2013" in s:
+    special_char = str(value)
+    if "\u2013" in special_char:
         flags.append("en-dash instead of hyphen")
-    if "\u2014" in s:
+    if "\u2014" in special_char:
         flags.append("em-dash instead of hyphen")
-    if "\u2018" in s or "\u2019" in s:
+    if "\u2018" in special_char or "\u2019" in special_char:
         flags.append("smart single quotes")
-    if "\u201c" in s or "\u201d" in s:
+    if "\u201c" in special_char or "\u201d" in special_char:
         flags.append("smart double quotes")
-    if "\u00ae" in s:
+    if "\u00ae" in special_char:
         flags.append("registered symbol (may cause join mismatch)")
-    if "\u00a0" in s:
+    if "\u00a0" in special_char:
         flags.append("non-breaking space")
     return flags

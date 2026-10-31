@@ -16,7 +16,7 @@ from src.datapulse.core.models.results import CheckResult, Run
 from src.datapulse.core.registry import CheckRegistry
 
 
-class Engine:
+class ExecutionEngine:
     """Core orchestration engine dispatching checks across the execution lifecycle."""
 
     def __init__(self, registry: CheckRegistry | None = None) -> None:
@@ -32,14 +32,14 @@ class Engine:
     def execute_suite(self, suite: SuiteSpec, df: pd.DataFrame) -> Run:
         """Execute all configured checks in a suite and aggregate results into a Run."""
         started_at: datetime = datetime.now(timezone.utc)
-        con: duckdb.DuckDBPyConnection = duckdb.connect(database=":memory:")
+        connection: duckdb.DuckDBPyConnection = duckdb.connect(database=":memory:")
         view_name: str = f"view_{suite.dataset.name}"
 
         # Register DataFrame into out-of-core DuckDB engine
-        con.register(view_name, df)
+        connection.register(view_name, df)
 
         context = ExecutionContext(
-            con=con,
+            connection=connection,
             view_name=view_name,
             suite=suite,
             dataset_name=suite.dataset.name,
@@ -79,7 +79,7 @@ class Engine:
 
             results.append(result)
 
-        con.close()
+        connection.close()
         finished_at: datetime = datetime.now(timezone.utc)
 
         return Run.from_results(
