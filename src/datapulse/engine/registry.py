@@ -20,10 +20,10 @@ class CheckRegistry:
     def _register_builtins(self) -> None:
         """Register built-in check types mirroring specifications.BUILTIN_CHECK_TYPES."""
         try:
-            from src.datapulse.engine.evaluators.cross_table import evaluate_cross_table
-            from src.datapulse.engine.evaluators.cluster import evaluate_cluster
-            from src.datapulse.engine.evaluators.levenshtein import evaluate_levenshtein
-            from src.datapulse.engine.evaluators.pattern import evaluate_patterns
+            from src.datapulse.engine.evaluators.reference_ import evaluate_cross_table
+            from src.datapulse.engine.evaluators.normalization_cluster import evaluate_cluster
+            from src.datapulse.engine.evaluators.levenshtein_check import evaluate_levenshtein
+            from src.datapulse.engine.evaluators.pattern_compliance import evaluate_patterns
 
             self.register("cross_table_comparison", evaluate_cross_table)
             self.register("cluster_detection", evaluate_cluster)
