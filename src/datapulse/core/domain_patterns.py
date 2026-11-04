@@ -1,62 +1,204 @@
-"""Compiled regular expressions and domain format validators."""
+"""
+Provides reusable regular expressions and validation utilities used by
+data quality, normalization, and ingestion workflows.
+
+Responsibilities:
+- Detect formatting anomalies that commonly impact matching operations.
+- Identify Unicode typography characters that may introduce data quality issues.
+- Classify common date string formats.
+- Validate strict domain-specific date requirements.
+
+Design Considerations:
+- All regular expressions are compiled once at module import time.
+- Patterns are intentionally simple to avoid regex backtracking risks.
+- Validation functions do not mutate input values.
+- Logging is limited to sanitized diagnostic information to avoid
+  accidental disclosure of business or user-provided data.
+
+This module performs validation and detection only. Normalization and
+remediation should occur in dedicated transformation components.
+"""
 
 from __future__ import annotations
 
+import logging
 import re
+from datetime import date
 
-# Regex patterns for anomalous formatting
-RE_MULTI_SPACE = re.compile(r"  +")
-RE_SPECIAL_CHAR = re.compile(r"[\u2013\u2014\u2018\u2019\u201c\u201d\u00ae\u00a0]")
-RE_EMBEDDED_UOM = re.compile(
-    r"^[0-9\.\-\s]+(mg/[mM][lL]|\s*%\s*$|\s*[pP][hH]$|\s*[kK][dD]a|\s*[cC][fF][uU]|\s*[mM][pP][aA]|\s*[cC][pP]$)"
+logger = logging.getLogger(__name__)
+
+# Formatting anomaly detection patterns
+
+RE_MULTI_SPACE = re.compile(r" {2,}")
+
+RE_SPECIAL_CHAR = re.compile(
+    r"[\u2013\u2014\u2018\u2019\u201c\u201d\u00ae\u00a0]"
 )
-RE_CRITERIA_SYMBOLS = re.compile(r"[\u2265\u2264\u2013]|\d\s+%")
-RE_SLASH_SPACING = re.compile(r"\d\s*[/]\s*\d")
 
-DATE_FORMAT_PATTERNS = {
-    "YYYY-MM-DD": re.compile(r"^\d{4}-\d{2}-\d{2}"),
-    "DD/MM/YYYY": re.compile(r"^\d{2}/\d{2}/\d{4}"),
-    "DD-Mon-YYYY": re.compile(r"^\d{1,2}-[A-Za-z]{3}-\d{4}"),
-    "DD Mon YYYY": re.compile(r"^\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}"),
-    "Mon DD, YYYY": re.compile(r"^[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}"),
-    "YYYYMMDD": re.compile(r"^[0-9]{8}[^0-9]"),
-    "DD.MM.YYYY": re.compile(r"^\d{2}\.\d{2}\.\d{4}"),
+RE_EMBEDDED_UOM = re.compile(
+    r"^[0-9.\-\s]+"
+    r"(mg/[mM][lL]"
+    r"|\s*%\s*$"
+    r"|\s*[pP][hH]$"
+    r"|\s*[kK][dD][aA]$"
+    r"|\s*[cC][fF][uU]$"
+    r"|\s*[mM][pP][aA]$"
+    r"|\s*[cC][pP]$)"
+)
+
+RE_CRITERIA_SYMBOLS = re.compile(r"[\u2265\u2264\u2013]|\d\s+%")
+
+RE_SLASH_SPACING = re.compile(r"\d\s*/\s*\d")
+
+
+# Date format classification patterns.
+#
+# These patterns are intended for format recognition only and should not
+# be treated as calendar validation.
+
+DATE_FORMAT_PATTERNS: dict[str, re.Pattern[str]] = {
+    "YYYY-MM-DD": re.compile(r"^\d{4}-\d{2}-\d{2}$"),
+    "DD/MM/YYYY": re.compile(r"^\d{2}/\d{2}/\d{4}$"),
+    "DD-Mon-YYYY": re.compile(r"^\d{1,2}-[A-Za-z]{3}-\d{4}$"),
+    "DD Mon YYYY": re.compile(r"^\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}$"),
+    "Mon DD, YYYY": re.compile(r"^[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}$"),
+    "YYYYMMDD": re.compile(r"^\d{8}$"),
+    "DD.MM.YYYY": re.compile(r"^\d{2}\.\d{2}\.\d{4}$"),
 }
 
 
-def is_valid_mdy_date(value: str) -> bool:
-    """Validate strict adherence to M/d/yyyy format without zero-padding."""
-    parts = str(value).strip().split("/")
+# Centralized mapping ensures the regex definition and descriptive
+# reporting remain synchronized.
+
+SPECIAL_CHARACTER_FLAGS: dict[str, str] = {
+    "\u2013": "en-dash instead of hyphen",
+    "\u2014": "em-dash instead of hyphen",
+    "\u2018": "smart single quotes",
+    "\u2019": "smart single quotes",
+    "\u201c": "smart double quotes",
+    "\u201d": "smart double quotes",
+    "\u00ae": "registered symbol (may cause join mismatch)",
+    "\u00a0": "non-breaking space",
+}
+
+
+def is_valid_mdy_date(value: str    # Candidate date string
+                      ) -> bool:
+    """
+    Validate a date using strict M/d/yyyy formatting rules.
+
+    Business Rules:
+    - Month and day must not contain leading zeros.
+    - Year must contain exactly four digits.
+    - Accepted year range is 1900-2100 inclusive.
+    - Input must represent a valid calendar date.
+
+    Examples:
+        1/5/2024   -> True
+        01/5/2024  -> False
+        2/29/2024  -> True
+        2/29/2023  -> False
+
+    Returns:
+        True when the value satisfies all formatting and calendar
+        validation requirements; otherwise False.
+    """
+    if not isinstance(value, str):
+        logger.debug(
+            "Date validation failed: unsupported input type",
+            extra={"input_type": type(value).__name__},
+        )
+        return False
+
+    parts = value.strip().split("/")
+
     if len(parts) != 3:
         return False
+
     month_s, day_s, year_s = parts
-    if len(month_s) > 1 and month_s[0] == "0":
+
+    # Business requirement: no zero-padded month/day values.
+    if len(month_s) > 1 and month_s.startswith("0"):
         return False
-    if len(day_s) > 1 and day_s[0] == "0":
+
+    if len(day_s) > 1 and day_s.startswith("0"):
         return False
+
     if len(year_s) != 4:
         return False
+
     try:
-        m, d, y = int(month_s), int(day_s), int(year_s)
+        month = int(month_s)
+        day = int(day_s)
+        year = int(year_s)
     except ValueError:
         return False
-    return 1 <= m <= 12 and 1 <= d <= 31 and 1900 <= y <= 2100
+
+    if not 1900 <= year <= 2100:
+        return False
+
+    try:
+        date(year, month, day)
+    except ValueError:
+        return False
+
+    return True
 
 
-def inspect_special_characters(value: str) -> list[str]:
-    """Identify disallowed typography or smart characters in an input string."""
-    flags = []
-    special_char = str(value)
-    if "\u2013" in special_char:
-        flags.append("en-dash instead of hyphen")
-    if "\u2014" in special_char:
-        flags.append("em-dash instead of hyphen")
-    if "\u2018" in special_char or "\u2019" in special_char:
-        flags.append("smart single quotes")
-    if "\u201c" in special_char or "\u201d" in special_char:
-        flags.append("smart double quotes")
-    if "\u00ae" in special_char:
-        flags.append("registered symbol (may cause join mismatch)")
-    if "\u00a0" in special_char:
-        flags.append("non-breaking space")
-    return flags
+def inspect_special_characters(value: str   # Text value to inspect
+                               ) -> list[str]:
+    """
+    Detect Unicode typography characters known to cause matching,
+    normalization, or interoperability issues.
+
+    These characters are frequently introduced by word processors,
+    document exports, copy/paste operations, and external vendor
+    systems that use typographic punctuation rather than plain ASCII.
+
+    Returns:
+        A list of human-readable issue descriptions. An empty list
+        indicates no supported special-character issues were found.
+
+    Notes:
+        - The input value is not modified.
+        - Duplicate findings are removed.
+        - Returned messages are intended for validation reporting.
+    """
+    if not isinstance(value, str):
+        logger.debug(
+            "Special character inspection skipped: unsupported input type",
+            extra={"input_type": type(value).__name__},
+        )
+        return []
+
+    findings: set[str] = set()
+
+    for character, description in SPECIAL_CHARACTER_FLAGS.items():
+        if character in value:
+            findings.add(description)
+
+    return sorted(findings)
+
+
+def detect_date_format(value: str   # Candidate date string
+                       ) -> str | None:
+    """
+    Identify the first matching supported date format.
+
+    This function performs format classification only and does not
+    validate whether the date represents a valid calendar value.
+
+    Returns:
+        The format name from DATE_FORMAT_PATTERNS when a match is found;
+        otherwise None.
+    """
+    if not isinstance(value, str):
+        return None
+
+    candidate = value.strip()
+
+    for format_name, pattern in DATE_FORMAT_PATTERNS.items():
+        if pattern.fullmatch(candidate):
+            return format_name
+
+    return None
