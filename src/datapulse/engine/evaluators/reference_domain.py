@@ -15,10 +15,14 @@ pass/fail outcome.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from difflib import SequenceMatcher
-from typing import Any, Iterable
+from typing import Any
 
 import pandas as pd
+from src.datapulse.engine.evaluators.base_evaluator import (
+    BaseEvaluator,
+)
 
 from src.datapulse.core.models.common import (
     CheckStatus,
@@ -26,9 +30,6 @@ from src.datapulse.core.models.common import (
     Severity,
 )
 from src.datapulse.core.models.results import CheckResult
-from src.datapulse.engine.evaluators.pandas_base_evaluator import (
-    BaseEvaluator,
-)
 
 MAX_DIAGNOSTIC_VALUES = 50
 MAX_UNAPPROVED_SAMPLE = 10
@@ -48,7 +49,7 @@ def normalize_domain_value(value: Any) -> str:
 
 
 def find_best_match(
-    value: str, # Value requiring a suggestion
+    value: str,  # Value requiring a suggestion
     candidates: Iterable[str],  # Approved reference values
 ) -> tuple[str | None, float]:
     """
@@ -93,13 +94,13 @@ class ReferenceDomainEvaluator(BaseEvaluator):
 
     def run_check(
         self,
-        df: pd.DataFrame,   # Dataset under evaluation
-        column: str,    # Column containing values to validate
+        df: pd.DataFrame,  # Dataset under evaluation
+        column: str,  # Column containing values to validate
         *,
-        approved_values: Iterable[str], # Authoritative collection of permitted values
-        max_mismatch_ratio: float = 0.0,    # Max allowable ratio of invalid distinct values
+        approved_values: Iterable[str],  # Authoritative collection of permitted values
+        max_mismatch_ratio: float = 0.0,  # Max allowable ratio of invalid distinct values
         fuzzy_tolerance: float = 0.85,  # Min similarity score required before a suggested correction is included in diagnostics
-        include_value_samples: bool = False,    # Controls whether invalid values are included in metrics. Disabled by default to reduce accidental data exposure
+        include_value_samples: bool = False,  # Controls whether invalid values are included in metrics. Disabled by default to reduce accidental data exposure
         **kwargs: Any,
     ) -> tuple[
         CheckStatus,
@@ -116,36 +117,19 @@ class ReferenceDomainEvaluator(BaseEvaluator):
             reason code, message, and metrics.
         """
         if column not in df.columns:
-            raise ValueError(
-                f"Column '{column}' does not exist in the dataset."
-            )
+            raise ValueError(f"Column '{column}' does not exist in the dataset.")
 
         if not 0.0 <= max_mismatch_ratio <= 1.0:
-            raise ValueError(
-                "max_mismatch_ratio must be between 0.0 and 1.0."
-            )
+            raise ValueError("max_mismatch_ratio must be between 0.0 and 1.0.")
 
         if not 0.0 <= fuzzy_tolerance <= 1.0:
-            raise ValueError(
-                "fuzzy_tolerance must be between 0.0 and 1.0."
-            )
+            raise ValueError("fuzzy_tolerance must be between 0.0 and 1.0.")
 
-        approved_lookup = {
-            normalize_domain_value(value)
-            for value in approved_values
-        }
+        approved_lookup = {normalize_domain_value(value) for value in approved_values}
 
-        approved_display_values = [
-            str(value).strip()
-            for value in approved_values
-        ]
+        approved_display_values = [str(value).strip() for value in approved_values]
 
-        target_values = (
-            df[column]
-            .dropna()
-            .astype(str)
-            .str.strip()
-        )
+        target_values = df[column].dropna().astype(str).str.strip()
 
         unique_values = list(target_values.unique())
 
@@ -166,18 +150,13 @@ class ReferenceDomainEvaluator(BaseEvaluator):
             if normalize_domain_value(value) not in approved_lookup
         ]
 
-        mismatch_ratio = (
-            len(unapproved_values) / len(unique_values)
-        )
+        mismatch_ratio = len(unapproved_values) / len(unique_values)
 
         if mismatch_ratio <= max_mismatch_ratio:
             return (
                 CheckStatus.PASSED,
                 None,
-                (
-                    f"Column '{column}' complies with the approved "
-                    "reference domain."
-                ),
+                (f"Column '{column}' complies with the approved reference domain."),
                 {
                     "unique_checked": len(unique_values),
                     "unapproved_count": len(unapproved_values),
@@ -210,9 +189,7 @@ class ReferenceDomainEvaluator(BaseEvaluator):
         }
 
         if include_value_samples:
-            metrics["unapproved_sample"] = (
-                unapproved_values[:MAX_UNAPPROVED_SAMPLE]
-            )
+            metrics["unapproved_sample"] = unapproved_values[:MAX_UNAPPROVED_SAMPLE]
 
         return (
             CheckStatus.FAILED,
@@ -226,10 +203,10 @@ class ReferenceDomainEvaluator(BaseEvaluator):
 
 
 def evaluate_reference_domain(
-    df: pd.DataFrame,   # Dataset under evaluation
-    column: str,    # Column to validate
-    approved_values: Iterable[str], # Authoritative collection of permitted values
-    severity: Severity = Severity.CRITICAL, # Severity assigned to validation failures
+    df: pd.DataFrame,  # Dataset under evaluation
+    column: str,  # Column to validate
+    approved_values: Iterable[str],  # Authoritative collection of permitted values
+    severity: Severity = Severity.CRITICAL,  # Severity assigned to validation failures
     **kwargs: Any,
 ) -> CheckResult:
     """

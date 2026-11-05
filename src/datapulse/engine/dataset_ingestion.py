@@ -25,15 +25,8 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import (
     Any,
-    Dict,
-    List,
     Literal,
-    Optional,
     Protocol,
-    Sequence,
-    Tuple,
-    Type,
-    Union,
     runtime_checkable,
 )
 
@@ -46,6 +39,7 @@ logger = logging.getLogger("datapulse.engine.loader")
 # ============================================================================
 # Dataset Specifications
 # ============================================================================
+
 
 class BaseDatasetSpec(BaseModel):
     """
@@ -60,13 +54,13 @@ class BaseDatasetSpec(BaseModel):
         description="Logical dataset identifier.",
     )
 
-    sample_size: Optional[int] = Field(
+    sample_size: int | None = Field(
         default=None,
         ge=1,
         description="Optional maximum number of rows to ingest.",
     )
 
-    columns: Optional[List[str]] = Field(
+    columns: list[str] | None = Field(
         default=None,
         description="Optional projection applied after ingestion.",
     )
@@ -77,7 +71,7 @@ class CsvDatasetSpec(BaseDatasetSpec):
     Declarative specification for delimited text datasets.
     """
 
-    path: Union[str, Path] = Field(
+    path: str | Path = Field(
         ...,
         description="Filesystem path to the source file.",
     )
@@ -87,7 +81,7 @@ class CsvDatasetSpec(BaseDatasetSpec):
         description="Field delimiter.",
     )
 
-    header: Optional[int] = Field(
+    header: int | None = Field(
         default=0,
         description="Header row index.",
     )
@@ -97,7 +91,7 @@ class CsvDatasetSpec(BaseDatasetSpec):
         description="Text encoding.",
     )
 
-    datatype_map: Optional[Dict[str, str]] = Field(
+    datatype_map: dict[str, str] | None = Field(
         default=None,
         description="Optional pandas dtype mapping.",
     )
@@ -156,7 +150,7 @@ class DatabricksDatasetSpec(BaseDatasetSpec):
         description="Table or view name.",
     )
 
-    filters: List[DatabricksFilter] = Field(
+    filters: list[DatabricksFilter] = Field(
         default_factory=list,
         description="Server-side filter predicates.",
     )
@@ -165,6 +159,7 @@ class DatabricksDatasetSpec(BaseDatasetSpec):
 # ============================================================================
 # Domain Exceptions
 # ============================================================================
+
 
 class DataLoaderError(Exception):
     """
@@ -187,6 +182,7 @@ class DatasetSchemaError(DataLoaderError):
 # ============================================================================
 # Loader Contracts
 # ============================================================================
+
 
 @runtime_checkable
 class DatasetLoaderProtocol(Protocol):
@@ -273,13 +269,13 @@ class BaseDatasetLoader(ABC):
 # SQL Safety Utilities
 # ============================================================================
 
-_IDENTIFIER_PATTERN = re.compile(
-    r"^[A-Za-z_][A-Za-z0-9_]*$"
-)
+_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-def validate_identifier(value: str, # Identifier to validate
-                        field_name: str) -> str:    # Logical identifier category
+def validate_identifier(
+    value: str,  # Identifier to validate
+    field_name: str,
+) -> str:  # Logical identifier category
     """
     Validate a SQL identifier.
 
@@ -296,9 +292,7 @@ def validate_identifier(value: str, # Identifier to validate
     """
 
     if not _IDENTIFIER_PATTERN.fullmatch(value):
-        raise DataLoaderError(
-            f"Invalid SQL identifier supplied for '{field_name}'."
-        )
+        raise DataLoaderError(f"Invalid SQL identifier supplied for '{field_name}'.")
 
     return value
 
@@ -320,16 +314,13 @@ class CsvDatasetLoader(BaseDatasetLoader):
     def fetch_dataframe(self, spec: BaseDatasetSpec) -> pd.DataFrame:
         if not isinstance(spec, CsvDatasetSpec):
             raise TypeError(
-                f"CsvDatasetLoader expects CsvDatasetSpec, "
-                f"received {type(spec)}"
+                f"CsvDatasetLoader expects CsvDatasetSpec, received {type(spec)}"
             )
 
         path = Path(spec.path)
 
         if not path.is_file():
-            raise DatasetNotFoundError(
-                f"Dataset '{spec.name}' could not be located."
-            )
+            raise DatasetNotFoundError(f"Dataset '{spec.name}' could not be located.")
 
         try:
             return pd.read_csv(
@@ -344,14 +335,10 @@ class CsvDatasetLoader(BaseDatasetLoader):
             )
 
         except UnicodeDecodeError as exc:
-            raise DataLoaderError(
-                f"Unable to decode dataset '{spec.name}'."
-            ) from exc
+            raise DataLoaderError(f"Unable to decode dataset '{spec.name}'.") from exc
 
         except Exception as exc:
-            raise DataLoaderError(
-                f"Failed to load dataset '{spec.name}'."
-            ) from exc
+            raise DataLoaderError(f"Failed to load dataset '{spec.name}'.") from exc
 
 
 # ============================================================================
@@ -372,13 +359,13 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
         - Raw SQL predicates are not accepted.
     """
 
-    def __init__(self, connection_provider: Optional[Any] = None) -> None:
+    def __init__(self, connection_provider: Any | None = None) -> None:
         self.connection_provider = connection_provider
 
     def _build_query(
         self,
         spec: DatabricksDatasetSpec,
-    ) -> Tuple[str, List[Any]]:
+    ) -> tuple[str, list[Any]]:
         """
         Build a parameterized SQL statement.
 
@@ -403,15 +390,12 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
             "table",
         )
 
-        query = (
-            f"SELECT * "
-            f"FROM {catalog}.{schema}.{table}"
-        )
+        query = f"SELECT * FROM {catalog}.{schema}.{table}"
 
-        parameters: List[Any] = []
+        parameters: list[Any] = []
 
         if spec.filters:
-            predicates: List[str] = []
+            predicates: list[str] = []
 
             for filter_spec in spec.filters:
                 column = validate_identifier(
@@ -427,20 +411,14 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
                             "IN filter cannot contain an empty value set."
                         )
 
-                    placeholders = ", ".join(
-                        ["?"] * len(values)
-                    )
+                    placeholders = ", ".join(["?"] * len(values))
 
-                    predicates.append(
-                        f"{column} IN ({placeholders})"
-                    )
+                    predicates.append(f"{column} IN ({placeholders})")
 
                     parameters.extend(values)
 
                 else:
-                    predicates.append(
-                        f"{column} {filter_spec.operator} ?"
-                    )
+                    predicates.append(f"{column} {filter_spec.operator} ?")
 
                     parameters.append(filter_spec.value)
 
@@ -453,15 +431,10 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
 
     def fetch_dataframe(self, spec: BaseDatasetSpec) -> pd.DataFrame:
         if not isinstance(spec, DatabricksDatasetSpec):
-            raise TypeError(
-                "DatabricksDatasetLoader requires "
-                "DatabricksDatasetSpec."
-            )
+            raise TypeError("DatabricksDatasetLoader requires DatabricksDatasetSpec.")
 
         if self.connection_provider is None:
-            raise DataLoaderError(
-                "Databricks connection provider is not configured."
-            )
+            raise DataLoaderError("Databricks connection provider is not configured.")
 
         query, parameters = self._build_query(spec)
 
@@ -481,9 +454,7 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
                 return cursor.fetchall_arrow().to_pandas()
 
         except Exception as exc:
-            raise DataLoaderError(
-                f"Failed to load dataset '{spec.name}'."
-            ) from exc
+            raise DataLoaderError(f"Failed to load dataset '{spec.name}'.") from exc
 
 
 # ============================================================================
@@ -499,15 +470,15 @@ class LoaderRegistry:
     """
 
     _registry: Dict[
-        Type[BaseDatasetSpec],
-        Type[BaseDatasetLoader],
+        type[BaseDatasetSpec],
+        type[BaseDatasetLoader],
     ] = {}
 
     @classmethod
     def register(
         cls,
-        spec_type: Type[BaseDatasetSpec],
-        loader_type: Type[BaseDatasetLoader],
+        spec_type: type[BaseDatasetSpec],
+        loader_type: type[BaseDatasetLoader],
     ) -> None:
         """
         Register a specification-to-loader mapping.
@@ -531,8 +502,7 @@ class LoaderRegistry:
                 return loader_type(**loader_kwargs)
 
         raise ValueError(
-            f"No loader registered for specification type "
-            f"{type(spec).__name__}"
+            f"No loader registered for specification type {type(spec).__name__}"
         )
 
 
@@ -549,7 +519,7 @@ LoaderRegistry.register(
 
 def load_dataset(
     spec: BaseDatasetSpec,  # Dataset contract
-    **loader_kwargs: Any,   # Optional adapter constructions args
+    **loader_kwargs: Any,  # Optional adapter constructions args
 ) -> pd.DataFrame:
     """
     Load a dataset using the adapter registered for the supplied

@@ -29,6 +29,7 @@ import re
 from typing import Any
 
 import pandas as pd
+from src.datapulse.engine.evaluators.pandas_base_evaluator import BaseEvaluator
 
 from src.datapulse.core.domain_patterns import (
     RE_EMBEDDED_UOM,
@@ -38,7 +39,6 @@ from src.datapulse.core.domain_patterns import (
 )
 from src.datapulse.core.models.common import CheckStatus, ReasonCode, Severity
 from src.datapulse.core.models.results import CheckResult
-from src.datapulse.engine.evaluators.pandas_base_evaluator import BaseEvaluator
 
 
 class PatternEvaluator(BaseEvaluator):
@@ -63,15 +63,15 @@ class PatternEvaluator(BaseEvaluator):
 
     def run_check(
         self,
-        df: pd.DataFrame,   # Source dataframe containing the target column
-        column: str,    # Column to evaluate
+        df: pd.DataFrame,  # Source dataframe containing the target column
+        column: str,  # Column to evaluate
         *,
-        pattern: str | None = None, # Optional regex pattern that values must satisfy
+        pattern: str | None = None,  # Optional regex pattern that values must satisfy
         check_whitespace: bool = True,  # Detect repeated internal spaces and leading/trailing whitespaces
         check_special_chars: bool = False,  # Detect values matching RE_SPECIAL_CHAR
-        check_embedded_uom: bool = False,   # Detect embedded units of measure
-        audit_date_formats: bool = False,   # Validate values against supported MDY date formats
-        max_anomaly_ratio: float = 0.0, # Max allowed ratio of affected rows before the evaluation fails
+        check_embedded_uom: bool = False,  # Detect embedded units of measure
+        audit_date_formats: bool = False,  # Validate values against supported MDY date formats
+        max_anomaly_ratio: float = 0.0,  # Max allowed ratio of affected rows before the evaluation fails
         **kwargs: Any,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """
@@ -142,18 +142,14 @@ class PatternEvaluator(BaseEvaluator):
             )
 
             multi_space_hits: int = int(multi_space_mask.sum())
-            surrounding_whitespace_hits: int = int(
-                surrounding_whitespace_mask.sum()
-            )
+            surrounding_whitespace_hits: int = int(surrounding_whitespace_mask.sum())
 
             if multi_space_hits > 0:
                 anomalies["multi_spacing_count"] = multi_space_hits
                 affected_mask |= multi_space_mask
 
             if surrounding_whitespace_hits > 0:
-                anomalies["surrounding_whitespace_count"] = (
-                    surrounding_whitespace_hits
-                )
+                anomalies["surrounding_whitespace_count"] = surrounding_whitespace_hits
                 affected_mask |= surrounding_whitespace_mask
 
         if check_special_chars:
@@ -186,9 +182,7 @@ class PatternEvaluator(BaseEvaluator):
             # Date validation is performed against unique values to avoid
             # repeatedly parsing identical strings in large datasets.
             invalid_values = {
-                value
-                for value in raw_series.unique()
-                if not is_valid_mdy_date(value)
+                value for value in raw_series.unique() if not is_valid_mdy_date(value)
             }
 
             invalid_dates: int = len(invalid_values)
@@ -234,9 +228,9 @@ class PatternEvaluator(BaseEvaluator):
 
 
 def evaluate_patterns(
-    df: pd.DataFrame,   # Source dataframe
-    column: str,    # Column to evaluate
-    severity: Severity = Severity.CRITICAL, # Severity assigned to the resulting check outcome
+    df: pd.DataFrame,  # Source dataframe
+    column: str,  # Column to evaluate
+    severity: Severity = Severity.CRITICAL,  # Severity assigned to the resulting check outcome
     **kwargs: Any,  # Additional Evaluator config
 ) -> CheckResult:
     """

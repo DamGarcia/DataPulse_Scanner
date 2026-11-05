@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from src.datapulse.core.execution_context import QualityGateExecutionContext
+from src.datapulse.engine.evaluators.base_sql import BaseSqlEvaluator
+
 from src.datapulse.core.logging.events import NumericDriftEvent
 from src.datapulse.core.models.common import (
     CheckStatus,
@@ -24,15 +27,15 @@ from src.datapulse.core.models.common import (
 )
 from src.datapulse.core.models.results import CheckResult
 from src.datapulse.core.models.schema_baseline import SchemaBaseline
-from src.datapulse.engine.evaluators.base_sql import BaseSqlEvaluator
 
 logger = logging.getLogger(__name__)
 
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-def _validate_sql_identifier(identifier: str    # Column or table identifier
-                             ) -> str:
+def _validate_sql_identifier(
+    identifier: str,  # Column or table identifier
+) -> str:
     """
     Validates a SQL identifier before interpolation into a query.
 
@@ -84,11 +87,11 @@ class NumericBaselineDriftEvaluator(BaseSqlEvaluator):
 
     def run_sql_check(
         self,
-        context: QualityGateExecutionContext,   # Execution context providing DuckDB access and dataset metadata.
+        context: QualityGateExecutionContext,  # Execution context providing DuckDB access and dataset metadata.
         *,
-        columns: Sequence[str], # Numeric columns to evaluate.
-        schema_baseline: SchemaBaseline,    # Historical baseline statistics used as the comparison source.
-        threshold: float = 0.15,    # Max allowed relative drift before a column is considered drifted.
+        columns: Sequence[str],  # Numeric columns to evaluate.
+        schema_baseline: SchemaBaseline,  # Historical baseline statistics used as the comparison source.
+        threshold: float = 0.15,  # Max allowed relative drift before a column is considered drifted.
         **kwargs: Any,  # Additional evaluator-specific arguments.
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """
@@ -108,17 +111,12 @@ class NumericBaselineDriftEvaluator(BaseSqlEvaluator):
                 Propagates DuckDB execution failures.
         """
         if threshold < 0:
-            raise ValueError(
-                "threshold must be greater than or equal to zero"
-            )
+            raise ValueError("threshold must be greater than or equal to zero")
 
-        dataset_view_name = _validate_sql_identifier(
-            context.virtual_table_identifier
-        )
+        dataset_view_name = _validate_sql_identifier(context.virtual_table_identifier)
 
         baseline_statistics_by_column_name: dict[str, dict[str, float]] = {
-            column.name: column.stats
-            for column in schema_baseline.columns
+            column.name: column.stats for column in schema_baseline.columns
         }
 
         drifted_columns: dict[str, dict[str, Any]] = {}
@@ -140,11 +138,9 @@ class NumericBaselineDriftEvaluator(BaseSqlEvaluator):
                 )
                 continue
 
-            baseline_column_statistics = (
-                baseline_statistics_by_column_name.get(
-                    validated_column_name,
-                    {},
-                )
+            baseline_column_statistics = baseline_statistics_by_column_name.get(
+                validated_column_name,
+                {},
             )
 
             if "mean" not in baseline_column_statistics:
@@ -169,11 +165,9 @@ class NumericBaselineDriftEvaluator(BaseSqlEvaluator):
             """
 
             try:
-                mean_query_result = (
-                    context.duckdb_connection
-                    .execute(mean_aggregation_query)
-                    .fetchone()
-                )
+                mean_query_result = context.duckdb_connection.execute(
+                    mean_aggregation_query
+                ).fetchone()
             except Exception:
                 logger.exception(
                     "Failed to compute runtime statistics for column.",
@@ -192,9 +186,7 @@ class NumericBaselineDriftEvaluator(BaseSqlEvaluator):
                 else 0.0
             )
 
-            baseline_mean = float(
-                baseline_column_statistics["mean"]
-            )
+            baseline_mean = float(baseline_column_statistics["mean"])
 
             relative_drift = (
                 abs(observed_mean - baseline_mean) / abs(baseline_mean)
@@ -302,11 +294,11 @@ class NumericBaselineDriftEvaluator(BaseSqlEvaluator):
 
 
 def evaluate_numeric_drift(
-    context: QualityGateExecutionContext,   # Execution context containing dataset metadata and DuckDB access.
-    columns: Sequence[str], # Numeric columns to evaluate.
-    schema_baseline: SchemaBaseline,    # Baseline statistics used as the comparison source.
-    threshold: float = 0.15,    # Max permitted relative drift.
-    severity: Severity = Severity.CRITICAL, # Severity assigned to the resulting quality check.
+    context: QualityGateExecutionContext,  # Execution context containing dataset metadata and DuckDB access.
+    columns: Sequence[str],  # Numeric columns to evaluate.
+    schema_baseline: SchemaBaseline,  # Baseline statistics used as the comparison source.
+    threshold: float = 0.15,  # Max permitted relative drift.
+    severity: Severity = Severity.CRITICAL,  # Severity assigned to the resulting quality check.
     **kwargs: Any,  # Additional evaluator-specific arguments.
 ) -> CheckResult:
     """

@@ -30,10 +30,11 @@ import re
 from typing import Any
 
 from src.datapulse.core.execution_context import QualityGateExecutionContext
+from src.datapulse.engine.evaluators.base_sql import BaseSqlEvaluator
+
 from src.datapulse.core.models.common import CheckStatus, ReasonCode, Severity
 from src.datapulse.core.models.results import CheckResult
 from src.datapulse.core.models.schema_baseline import SchemaBaseline
-from src.datapulse.engine.evaluators.base_sql import BaseSqlEvaluator
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +61,11 @@ class SqlSchemaRegressionEvaluator(BaseSqlEvaluator):
 
     def run_sql_check(
         self,
-        context: QualityGateExecutionContext,   # Execution context containing the DuckDB Connection and runtime dataset identifier
+        context: QualityGateExecutionContext,  # Execution context containing the DuckDB Connection and runtime dataset identifier
         *,
-        schema_baseline: SchemaBaseline,    # Approved schema definition used as the comparison source.
-        allow_added_columns: bool = True,   # When True, newly introduced columns are reported but do not fail validation
-                                            # When False, additional columns are treated as schema drift
+        schema_baseline: SchemaBaseline,  # Approved schema definition used as the comparison source.
+        allow_added_columns: bool = True,  # When True, newly introduced columns are reported but do not fail validation
+        # When False, additional columns are treated as schema drift
         **kwargs: Any,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """
@@ -96,9 +97,9 @@ class SqlSchemaRegressionEvaluator(BaseSqlEvaluator):
 
         try:
             pragma_query = f"PRAGMA table_info('{view_name}');"
-            columns_metadata = (
-                context.duckdb_connection.execute(pragma_query).fetchall()
-            )
+            columns_metadata = context.duckdb_connection.execute(
+                pragma_query
+            ).fetchall()
         except Exception:
             logger.exception(
                 "Failed to retrieve runtime schema metadata.",
@@ -124,9 +125,7 @@ class SqlSchemaRegressionEvaluator(BaseSqlEvaluator):
         self._validate_unique_columns(runtime_columns)
 
         missing_columns = [
-            column
-            for column in baseline_columns
-            if column not in runtime_columns
+            column for column in baseline_columns if column not in runtime_columns
         ]
 
         type_mismatches = {
@@ -142,9 +141,7 @@ class SqlSchemaRegressionEvaluator(BaseSqlEvaluator):
         }
 
         added_columns = [
-            column
-            for column in runtime_columns
-            if column not in baseline_columns
+            column for column in runtime_columns if column not in baseline_columns
         ]
 
         is_failed = bool(
@@ -173,9 +170,7 @@ class SqlSchemaRegressionEvaluator(BaseSqlEvaluator):
                 "added_column_count": len(added_columns),
                 "allow_added_columns": allow_added_columns,
                 "status": (
-                    CheckStatus.FAILED.value
-                    if is_failed
-                    else CheckStatus.PASSED.value
+                    CheckStatus.FAILED.value if is_failed else CheckStatus.PASSED.value
                 ),
             },
         )
@@ -184,17 +179,12 @@ class SqlSchemaRegressionEvaluator(BaseSqlEvaluator):
             return (
                 CheckStatus.PASSED,
                 None,
-                (
-                    f"Dataset schema matches baseline version "
-                    f"{schema_baseline.version}."
-                ),
+                (f"Dataset schema matches baseline version {schema_baseline.version}."),
                 metrics,
             )
 
         reason = (
-            ReasonCode.COLUMN_MISSING
-            if missing_columns
-            else ReasonCode.SCHEMA_CHANGED
+            ReasonCode.COLUMN_MISSING if missing_columns else ReasonCode.SCHEMA_CHANGED
         )
 
         return (
@@ -220,9 +210,7 @@ class SqlSchemaRegressionEvaluator(BaseSqlEvaluator):
         through explicit parsing rather than relaxed validation.
         """
         if not _IDENTIFIER_PATTERN.fullmatch(identifier):
-            raise ValueError(
-                f"Invalid dataset identifier supplied: {identifier!r}"
-            )
+            raise ValueError(f"Invalid dataset identifier supplied: {identifier!r}")
 
     @staticmethod
     def _normalize_column_name(name: str) -> str:
@@ -265,16 +253,14 @@ class SqlSchemaRegressionEvaluator(BaseSqlEvaluator):
         for stricter validation if metadata sources change.
         """
         if len(columns) != len(set(columns)):
-            raise ValueError(
-                "Duplicate column names detected in runtime schema."
-            )
+            raise ValueError("Duplicate column names detected in runtime schema.")
 
 
 def evaluate_sql_schema_regression(
-    context: QualityGateExecutionContext,   # Runtime execution context
-    schema_baseline: SchemaBaseline,    # Approved schema definition used for comparison
-    allow_added_columns: bool = True,   # Controls whether schema expansion is trated as drift
-    severity: Severity = Severity.CRITICAL, # Severity assigned to the resulting quality gate outcome
+    context: QualityGateExecutionContext,  # Runtime execution context
+    schema_baseline: SchemaBaseline,  # Approved schema definition used for comparison
+    allow_added_columns: bool = True,  # Controls whether schema expansion is trated as drift
+    severity: Severity = Severity.CRITICAL,  # Severity assigned to the resulting quality gate outcome
     **kwargs: Any,
 ) -> CheckResult:
     """

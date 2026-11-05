@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import importlib.metadata
 import logging
-from typing import Any, Callable
+from typing import Any
+
+from datapulse.engine.evaluators.levenshtein_near_match import evaluate_levenshtein
+from src.datapulse.engine.evaluators.reference_domain import evaluate_reference_domain
+
+from src.datapulse.engine.evaluators.normalization_cluster import evaluate_cluster
+from src.datapulse.engine.evaluators.pattern_compliance import evaluate_patterns
 
 logger = logging.getLogger(__name__)
 
@@ -20,12 +26,7 @@ class CheckRegistry:
     def _register_builtins(self) -> None:
         """Register built-in check types mirroring specifications.BUILTIN_CHECK_TYPES."""
         try:
-            from src.datapulse.engine.evaluators.reference_ import evaluate_cross_table
-            from src.datapulse.engine.evaluators.normalization_cluster import evaluate_cluster
-            from src.datapulse.engine.evaluators.levenshtein_check import evaluate_levenshtein
-            from src.datapulse.engine.evaluators.pattern_compliance import evaluate_patterns
-
-            self.register("cross_table_comparison", evaluate_cross_table)
+            self.register("cross_table_comparison", evaluate_reference_domain)
             self.register("cluster_detection", evaluate_cluster)
             self.register("levenshtein_match", evaluate_levenshtein)
             self.register("data_pattern_anomaly", evaluate_patterns)
@@ -52,10 +53,14 @@ class CheckRegistry:
                 try:
                     plugin_cls = entry_point.load()
                     self.register(entry_point.name, plugin_cls)
-                except Exception as err:
-                    logger.error("Failed to load check plugin '%s': %s", entry_point, err)
-        except Exception as err:
-            logger.debug("Failed to discover entry points for group '%s': %s", group, err)
+                except (ImportError, AttributeError, TypeError, ValueError) as err:
+                    logger.error(
+                        "Failed to load check plugin '%s': %s", entry_point, err
+                    )
+        except (ImportError, AttributeError, TypeError, ValueError) as err:
+            logger.debug(
+                "Failed to discover entry points for group '%s': %s", group, err
+            )
 
     def resolve(self, check_type: str) -> Any:
         """Resolve a check type string to its corresponding handler."""

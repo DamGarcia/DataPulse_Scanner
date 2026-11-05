@@ -16,7 +16,7 @@ import time
 from abc import ABC, abstractmethod
 from typing import Any
 
-from src.datapulse.core.execution_context import QualityGateExecutionContext
+from datapulse.engine.runtime_execution_context import QualityGateExecutionContext
 from src.datapulse.core.models.common import CheckStatus, ReasonCode, Severity
 from src.datapulse.core.models.results import CheckResult
 
@@ -43,7 +43,7 @@ class BaseSqlEvaluator(ABC):
     @abstractmethod
     def run_sql_check(
         self,
-        context: QualityGateExecutionContext,   # Execution context containing runtime dependencies, config, and data access resources
+        context: QualityGateExecutionContext,  # Execution context containing runtime dependencies, config, and data access resources
         **kwargs: Any,  # Optional evaluator-specific params
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """
@@ -70,8 +70,8 @@ class BaseSqlEvaluator(ABC):
 
     def evaluate(
         self,
-        context: QualityGateExecutionContext,   # Execution context supplied to the evaluator
-        severity: Severity = Severity.CRITICAL, # Severity level associated with the resulting check outcome
+        context: QualityGateExecutionContext,  # Execution context supplied to the evaluator
+        severity: Severity = Severity.CRITICAL,  # Severity level associated with the resulting check outcome
         **kwargs: Any,  # Optional evaluator-specific params
     ) -> CheckResult:
         """

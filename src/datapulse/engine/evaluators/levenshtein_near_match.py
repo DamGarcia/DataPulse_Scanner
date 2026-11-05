@@ -17,6 +17,10 @@ import re
 from typing import Any
 
 import pandas as pd
+from src.datapulse.core.text_utils import lev_distance
+from src.datapulse.engine.evaluators.pandas_base_evaluator import (
+    BaseEvaluator,
+)
 
 from src.datapulse.core.logging.events import LevenshteinNearMatchEvent
 from src.datapulse.core.models.common import (
@@ -25,10 +29,6 @@ from src.datapulse.core.models.common import (
     Severity,
 )
 from src.datapulse.core.models.results import CheckResult
-from src.datapulse.core.text_utils import lev_distance
-from src.datapulse.engine.evaluators.pandas_base_evaluator import (
-    BaseEvaluator,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -68,12 +68,8 @@ class LevenshteinEvaluator(BaseEvaluator):
             portions differ.
         """
 
-        left_numeric_tokens: str = "".join(
-            re.findall(r"\d+", left_value)
-        )
-        right_numeric_tokens: str = "".join(
-            re.findall(r"\d+", right_value)
-        )
+        left_numeric_tokens: str = "".join(re.findall(r"\d+", left_value))
+        right_numeric_tokens: str = "".join(re.findall(r"\d+", right_value))
 
         left_non_numeric: str = re.sub(r"\d+", "", left_value)
         right_non_numeric: str = re.sub(r"\d+", "", right_value)
@@ -85,11 +81,11 @@ class LevenshteinEvaluator(BaseEvaluator):
 
     def run_check(
         self,
-        df: pd.DataFrame,   # Source dataframe
-        column: str,    # Column under evaluation
+        df: pd.DataFrame,  # Source dataframe
+        column: str,  # Column under evaluation
         *,
         max_distance: int = 1,  # Max edit distance considered a near-match
-        max_distinct_threshold: int = 2000, # Max permitted cardinality for pairwise analysis
+        max_distinct_threshold: int = 2000,  # Max permitted cardinality for pairwise analysis
         **kwargs: Any,
     ) -> tuple[
         CheckStatus,
@@ -139,10 +135,7 @@ class LevenshteinEvaluator(BaseEvaluator):
                     {},
                 )
 
-            if (
-                not isinstance(max_distance, int)
-                or max_distance < 1
-            ):
+            if not isinstance(max_distance, int) or max_distance < 1:
                 logger.warning(
                     LevenshteinNearMatchEvent.CONFIGURATION_INVALID,
                     extra={
@@ -177,10 +170,7 @@ class LevenshteinEvaluator(BaseEvaluator):
                 return (
                     CheckStatus.ERROR,
                     ReasonCode.ENGINE_ERROR,
-                    (
-                        "max_distinct_threshold must be greater "
-                        "than 1."
-                    ),
+                    ("max_distinct_threshold must be greater than 1."),
                     {},
                 )
 
@@ -235,23 +225,15 @@ class LevenshteinEvaluator(BaseEvaluator):
                     # Levenshtein distance cannot be <= max_distance
                     # when string lengths differ by more than the
                     # permitted threshold.
-                    if (
-                        abs(
-                            len(left_value)
-                            - len(right_value)
-                        )
-                        > max_distance
-                    ):
+                    if abs(len(left_value) - len(right_value)) > max_distance:
                         skipped_length += 1
                         continue
 
                     # Extremely long strings can create excessive
                     # computational cost with limited anomaly value.
                     if (
-                        len(left_value)
-                        > self.MAX_VALUE_LENGTH
-                        or len(right_value)
-                        > self.MAX_VALUE_LENGTH
+                        len(left_value) > self.MAX_VALUE_LENGTH
+                        or len(right_value) > self.MAX_VALUE_LENGTH
                     ):
                         skipped_length += 1
                         continue
@@ -270,11 +252,7 @@ class LevenshteinEvaluator(BaseEvaluator):
                         right_value,
                     )
 
-                    if (
-                        0
-                        < edit_distance
-                        <= max_distance
-                    ):
+                    if 0 < edit_distance <= max_distance:
                         near_match_pairs.append(
                             {
                                 "source": left_value,
@@ -300,10 +278,7 @@ class LevenshteinEvaluator(BaseEvaluator):
                 return (
                     CheckStatus.PASSED,
                     None,
-                    (
-                        f"No typographical near-matches found "
-                        f"in column '{column}'."
-                    ),
+                    (f"No typographical near-matches found in column '{column}'."),
                     {
                         "distinct_count": distinct_count,
                         "pair_count": 0,
@@ -347,18 +322,15 @@ class LevenshteinEvaluator(BaseEvaluator):
             return (
                 CheckStatus.ERROR,
                 ReasonCode.ENGINE_ERROR,
-                (
-                    "Unexpected error occurred during "
-                    "Levenshtein near-match evaluation."
-                ),
+                ("Unexpected error occurred during Levenshtein near-match evaluation."),
                 {},
             )
 
 
 def evaluate_levenshtein(
-    df: pd.DataFrame,   # Source dataframe
-    column: str,    # Column to evaluate
-    severity: Severity = Severity.CRITICAL, # Severity assigned to failures
+    df: pd.DataFrame,  # Source dataframe
+    column: str,  # Column to evaluate
+    severity: Severity = Severity.CRITICAL,  # Severity assigned to failures
     **kwargs: Any,  # Additional evaluator configuration
 ) -> CheckResult:
     """

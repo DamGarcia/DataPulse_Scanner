@@ -1,6 +1,6 @@
 """
-This module defines the evaluator contract used by DataPulse validation checks and
-provides a standardized execution wrapper for all evaluator implementations.
+This module defines the evaluator contract used by DataPulse validation checks
+and provides a standardized execution wrapper for all evaluator implementations.
 
 Architectural Role:
 - Defines the strategy interface implemented by concrete evaluators.
@@ -47,8 +47,8 @@ class BaseEvaluator(ABC):
     @abstractmethod
     def run_check(
         self,
-        df: pd.DataFrame,   # Dataset being evaluated
-        column: str,    # Target column for the validation rule
+        df: pd.DataFrame,  # Dataset being evaluated
+        column: str,  # Target column for the validation rule
         **kwargs: Any,  # Evaluator-specific config and runtime params
     ) -> tuple[CheckStatus, ReasonCode, str, dict[str, Any]]:
         """
@@ -62,17 +62,17 @@ class BaseEvaluator(ABC):
             - Metrics dictionary for diagnostics and reporting
 
         Notes:
-            Implementations should return structured results rather than raising
-            exceptions for expected validation outcomes. Exceptions should be
-            reserved for truly unexpected execution failures.
+            Implementations should return structured results
+            rather than raising exceptions for expected validation outcomes.
+            Exceptions should be reserved for truly unexpected execution failures.
         """
         raise NotImplementedError
 
     def evaluate(
         self,
-        df: pd.DataFrame,   # Dataset being evaluated
-        column: str,    # Target column for the validation rule
-        severity: Severity = Severity.HIGH, # Severity assigned to the resulting check
+        df: pd.DataFrame,  # Dataset being evaluated
+        column: str,  # Target column for the validation rule
+        severity: Severity = Severity.WARNING,  # Severity assigned to the resulting check
         **kwargs: Any,  # Evaluator-specific config passed through to run_check()
     ) -> CheckResult:
         """
@@ -98,10 +98,10 @@ class BaseEvaluator(ABC):
                 check_type=self.check_type,
                 severity=severity,
                 status=CheckStatus.ERROR,
-                reason_code=ReasonCode.DATASET_ERROR,
+                reason_code=ReasonCode.DATASET_NOT_FOUND,
                 message=f"Target column '{column}' does not exist in dataset.",
                 metrics={"row_count": len(df)},
-                duration_ms=round(elapsed_ms, 2),
+                duration_ms=round(elapsed_ms),
             )
 
         try:
@@ -110,7 +110,7 @@ class BaseEvaluator(ABC):
                 column,
                 **kwargs,
             )
-        except Exception as exc:
+        except (ArithmeticError, AttributeError, IndexError, KeyError, RuntimeError, TypeError, ValueError) as exc:
             elapsed_ms = (time.perf_counter() - start_time) * 1000
 
             # Avoid exposing raw exception text because it may contain
@@ -121,12 +121,12 @@ class BaseEvaluator(ABC):
                 check_type=self.check_type,
                 severity=severity,
                 status=CheckStatus.ERROR,
-                reason_code=ReasonCode.DATASET_ERROR,
+                reason_code=ReasonCode.ENGINE_ERROR,
                 message="Evaluator execution failed due to an unexpected internal error.",
                 metrics={
                     "exception_type": type(exc).__name__,
                 },
-                duration_ms=round(elapsed_ms, 2),
+                duration_ms=round(elapsed_ms),
             )
 
         elapsed_ms = (time.perf_counter() - start_time) * 1000
@@ -139,5 +139,5 @@ class BaseEvaluator(ABC):
             reason_code=reason,
             message=message,
             metrics=metrics,
-            duration_ms=round(elapsed_ms, 2),
+            duration_ms=round(elapsed_ms),
         )

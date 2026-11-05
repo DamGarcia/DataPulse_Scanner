@@ -20,20 +20,21 @@ from __future__ import annotations
 
 import math
 import re
-
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from src.datapulse.core.execution_context import QualityGateExecutionContext
-from src.datapulse.core.models.common import CheckStatus, ReasonCode, Severity
-from src.datapulse.core.models.results import CheckResult
 from src.datapulse.engine.evaluators.base_sql import BaseSqlEvaluator
 
+from src.datapulse.core.models.common import CheckStatus, ReasonCode, Severity
+from src.datapulse.core.models.results import CheckResult
 
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-def _validate_identifier(identifier: str    # Table, view, or column identifier
-                         ) -> str:
+def _validate_identifier(
+    identifier: str,  # Table, view, or column identifier
+) -> str:
     """
     Validates that a value can safely be used as a SQL identifier.
 
@@ -61,8 +62,9 @@ def _validate_identifier(identifier: str    # Table, view, or column identifier
     return identifier
 
 
-def _quote_identifier(identifier: str   # SQL identifier
-                      ) -> str:
+def _quote_identifier(
+    identifier: str,  # SQL identifier
+) -> str:
     """
     Produces a safely quoted SQL identifier.
 
@@ -95,10 +97,10 @@ class SqlNotNullEvaluator(BaseSqlEvaluator):
 
     def run_sql_check(
         self,
-        context: QualityGateExecutionContext,   # Active execution context containing the DuckDB connection and dataset reference
+        context: QualityGateExecutionContext,  # Active execution context containing the DuckDB connection and dataset reference
         *,
-        columns: Sequence[str], # Collection of column names to evaluate
-        max_null_ratio: float = 0.0,    # Max allowable null ratio expressed as value between 0.0 and 1.0 inclusive
+        columns: Sequence[str],  # Collection of column names to evaluate
+        max_null_ratio: float = 0.0,  # Max allowable null ratio expressed as value between 0.0 and 1.0 inclusive
         **kwargs: Any,  # Additional evaluator params supplied by execution framework
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """
@@ -129,50 +131,35 @@ class SqlNotNullEvaluator(BaseSqlEvaluator):
                 "max_null_ratio must be a finite value between 0.0 and 1.0."
             )
 
-        table_identifier = _quote_identifier(
-            context.virtual_table_identifier
-        )
+        table_identifier = _quote_identifier(context.virtual_table_identifier)
 
-        validated_columns = [
-            _quote_identifier(column_name)
-            for column_name in columns
-        ]
+        validated_columns = [_quote_identifier(column_name) for column_name in columns]
 
-        aggregate_expressions: list[str] = [
-            "COUNT(*) AS total_row_count"
-        ]
+        aggregate_expressions: list[str] = ["COUNT(*) AS total_row_count"]
 
         for index, column_identifier in enumerate(
             validated_columns,
             start=1,
         ):
             aggregate_expressions.append(
-                (
-                    f"COUNT(*) - COUNT({column_identifier}) "
-                    f"AS null_count_{index}"
-                )
+                f"COUNT(*) - COUNT({column_identifier}) AS null_count_{index}"
             )
 
         aggregate_query = (
-            f"SELECT {', '.join(aggregate_expressions)} "
-            f"FROM {table_identifier}"
+            f"SELECT {', '.join(aggregate_expressions)} FROM {table_identifier}"
         )
 
         try:
-            aggregate_row = (
-                context.duckdb_connection
-                .execute(aggregate_query)
-                .fetchone()
-            )
+            aggregate_row = context.duckdb_connection.execute(
+                aggregate_query
+            ).fetchone()
         except Exception as exc:
             raise RuntimeError(
                 "Failed to execute not-null quality evaluation."
             ) from exc
 
         if aggregate_row is None:
-            raise RuntimeError(
-                "Aggregate query returned no result."
-            )
+            raise RuntimeError("Aggregate query returned no result.")
 
         total_row_count = int(aggregate_row[0])
 
@@ -237,10 +224,10 @@ class SqlNotNullEvaluator(BaseSqlEvaluator):
 
 
 def evaluate_sql_not_null(
-    context: QualityGateExecutionContext,   # Active execution context containing the dataset view and DuckDB connection
-    columns: Sequence[str], # Columns to validate
-    max_null_ratio: float = 0.0,    # Max permitted ratio of null values
-    severity: Severity = Severity.CRITICAL, # Severity assigned to the resulting quality gate outcome
+    context: QualityGateExecutionContext,  # Active execution context containing the dataset view and DuckDB connection
+    columns: Sequence[str],  # Columns to validate
+    max_null_ratio: float = 0.0,  # Max permitted ratio of null values
+    severity: Severity = Severity.CRITICAL,  # Severity assigned to the resulting quality gate outcome
     **kwargs: Any,  # Additional evaluator params forwarded unchanged
 ) -> CheckResult:
     """

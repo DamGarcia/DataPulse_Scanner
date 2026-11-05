@@ -2,12 +2,64 @@
 
 from __future__ import annotations
 
-from typing import Any, Sequence
+import logging
+import re
+from collections.abc import Sequence
+from typing import Any
 
-from src.datapulse.core.execution_context import QualityGateExecutionContext
-from src.datapulse.core.models.common import CheckStatus, ReasonCode, Severity
-from src.datapulse.core.models.results import CheckResult
-from src.datapulse.engine.evaluators.base_sql import BaseSqlEvaluator
+from datapulse.core.models.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.models.results import CheckResult
+from datapulse.engine.evaluators.duckdb_base_evaluator import BaseSqlEvaluator
+from datapulse.engine.runtime_execution_context import QualityGateExecutionContext
+
+logger = logging.getLogger(__name__)
+
+# Strict pattern permitting only standard alphanumeric characters and underscores
+# to prevent identifier-based SQL injection and malformed query execution.
+_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _validate_identifier(
+    identifier: str,  # Table, view, or column identifier
+) -> str:
+    """Validates that a value can safely be used as a SQL identifier.
+
+    DuckDB and standard SQL engines do not support parameterization of identifiers
+    (such as table/view names and column identifiers). Validation is required
+    to ensure only safe characters enter dynamically constructed queries.
+
+    Returns:
+        The validated identifier string.
+
+    Raises:
+        ValueError:
+            If the identifier is empty or contains unsupported characters.
+    """
+    if not identifier:
+        raise ValueError("SQL identifier cannot be empty.")
+
+    if not _IDENTIFIER_PATTERN.fullmatch(identifier):
+        raise ValueError(
+            f"Invalid SQL identifier: '{identifier}'. "
+            "Only alphanumeric characters and underscores are permitted."
+        )
+
+    return identifier
+
+
+def _quote_identifier(
+    identifier: str,  # Raw identifier string
+) -> str:
+    """Produces a safely quoted SQL identifier using double quotes.
+
+    Validation is executed beforehand to guarantee that only sanitized
+    identifiers are formatted into query strings.
+
+    Returns:
+        Double-quoted SQL identifier.
+    """
+    validated = _validate_identifier(identifier)
+    return f'"{validated}"'
 
 
 class SqlUniqueEvaluator(BaseSqlEvaluator):
@@ -23,24 +75,40 @@ class SqlUniqueEvaluator(BaseSqlEvaluator):
         columns: Sequence[str],
         **kwargs: Any,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        view_name: str = context.virtual_table_identifier
-        columns_csv: str = ", ".join(columns)
+        """Executes the relational uniqueness check against the virtual DuckDB view."""
+        if not columns:
+            raise ValueError(
+                "At least one column must be supplied for uniqueness evaluation."
+            )
+
+        # Securely validate and quote the virtual table/view identifier
+        view_name: str = _quote_identifier(context.virtual_table_identifier)
+
+        # Securely validate and quote each target column identifier
+        validated_columns = [_quote_identifier(col) for col in columns]
+        columns_csv: str = ", ".join(validated_columns)
 
         # Single-pass query comparing total rows against distinct rows
         query: str = f"""
-        SELECT 
+        SELECT
             COUNT(*) AS total_rows,
             COUNT(DISTINCT ({columns_csv})) AS distinct_rows
         FROM {view_name};
         """
-        total_rows, distinct_rows = context.duckdb_connection.execute(query).fetchone()
+        result_row = context.duckdb_connection.execute(query).fetchone()
+        if result_row is None:
+            raise RuntimeError(
+                f"DuckDB uniqueness query on view '{context.virtual_table_identifier}' returned no result rows."
+            )
+
+        total_rows, distinct_rows = result_row
 
         duplicate_count: int = total_rows - distinct_rows
         if duplicate_count == 0:
             return (
                 CheckStatus.PASSED,
                 None,
-                f"Columns ({columns_csv}) satisfy the unique constraint with 0 duplicates.",
+                f"Columns ({', '.join(columns)}) satisfy the unique constraint with 0 duplicates.",
                 {"total_rows": total_rows, "distinct_rows": distinct_rows},
             )
 
@@ -64,7 +132,7 @@ class SqlUniqueEvaluator(BaseSqlEvaluator):
         return (
             CheckStatus.FAILED,
             ReasonCode.DUPLICATES_FOUND,
-            f"Detected {duplicate_count} duplicate record(s) on columns ({columns_csv}).",
+            f"Detected {duplicate_count} duplicate record(s) on columns ({', '.join(columns)}).",
             metrics,
         )
 
@@ -75,7 +143,7 @@ def evaluate_sql_unique(
     severity: Severity = Severity.CRITICAL,
     **kwargs: Any,
 ) -> CheckResult:
-    """Convenience functional wrapper for SqlUniqueEvaluator."""
+    """Convenience functional wrapper delegating to BaseSqlEvaluator.evaluate()."""
     return SqlUniqueEvaluator().evaluate(
         context=context,
         severity=severity,

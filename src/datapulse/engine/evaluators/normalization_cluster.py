@@ -28,6 +28,12 @@ from time import perf_counter
 from typing import Any
 
 import pandas as pd
+from src.datapulse.engine.evaluators.pandas_base_evaluator import (
+    BaseEvaluator,
+)
+from src.datapulse.engine.logging.cluster_events import (
+    ClusterLogEvent,
+)
 
 from src.datapulse.core.models.common import (
     CheckStatus,
@@ -35,12 +41,6 @@ from src.datapulse.core.models.common import (
     Severity,
 )
 from src.datapulse.core.models.results import CheckResult
-from src.datapulse.engine.evaluators.pandas_base_evaluator import (
-    BaseEvaluator,
-)
-from src.datapulse.engine.logging.cluster_events import (
-    ClusterLogEvent,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +62,10 @@ class ClusterEvaluator(BaseEvaluator):
     MAX_VALUE_LENGTH: int = 10_000
     MAX_REPORTED_CLUSTERS: int = 20
 
-    def _normalize_key(self, value: str # Raw categorical value
-                       ) -> str:
+    def _normalize_key(
+        self,
+        value: str,  # Raw categorical value
+    ) -> str:
         """
         Produce a canonical grouping key.
 
@@ -95,10 +97,10 @@ class ClusterEvaluator(BaseEvaluator):
 
     def run_check(
         self,
-        df: pd.DataFrame,   # Dataset under evaluation
-        column: str,    # Target categorical column
+        df: pd.DataFrame,  # Dataset under evaluation
+        column: str,  # Target categorical column
         *,
-        include_cluster_values: bool = False,   # When enabled, returns raw cluster variants. Intended for controlled diagnostic scenarios only.
+        include_cluster_values: bool = False,  # When enabled, returns raw cluster variants. Intended for controlled diagnostic scenarios only.
         **kwargs: Any,
     ) -> tuple[
         CheckStatus,
@@ -180,9 +182,7 @@ class ClusterEvaluator(BaseEvaluator):
 
         detected_clusters: list[dict[str, Any]] = []
 
-        for normalized_key, variants in (
-            normalized_values_by_key.items()
-        ):
+        for normalized_key, variants in normalized_values_by_key.items():
             if len(variants) < 2:
                 continue
 
@@ -216,10 +216,7 @@ class ClusterEvaluator(BaseEvaluator):
             return (
                 CheckStatus.PASSED,
                 None,
-                (
-                    f"No normalization clusters detected in "
-                    f"column '{column}'."
-                ),
+                (f"No normalization clusters detected in column '{column}'."),
                 {
                     "unique_values_inspected": len(unique_values),
                     "cluster_count": 0,
@@ -233,9 +230,7 @@ class ClusterEvaluator(BaseEvaluator):
             "cluster_count": len(detected_clusters),
             "duration_ms": duration_ms,
             "skipped_empty_keys": skipped_empty_keys,
-            "clusters": detected_clusters[
-                : self.MAX_REPORTED_CLUSTERS
-            ],
+            "clusters": detected_clusters[: self.MAX_REPORTED_CLUSTERS],
         }
 
         logger.info(
@@ -270,9 +265,9 @@ class ClusterEvaluator(BaseEvaluator):
 
 
 def evaluate_cluster(
-    df: pd.DataFrame,   # Dataset under evaluation
-    column: str,    # Target categorical column
-    severity: Severity = Severity.CRITICAL, # Severity assigned to any resulting finding
+    df: pd.DataFrame,  # Dataset under evaluation
+    column: str,  # Target categorical column
+    severity: Severity = Severity.CRITICAL,  # Severity assigned to any resulting finding
     **kwargs: Any,
 ) -> CheckResult:
     """
