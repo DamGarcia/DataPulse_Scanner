@@ -1,27 +1,27 @@
-from enum import Enum
-from typing import List
+from enum import StrEnum
+
 from pydantic import BaseModel, Field, field_validator
 
-class EnvironmentTier(str, Enum):
+
+class EnvironmentTier(StrEnum):
     DEV = "DEV"
     TEST = "TEST"
     UAT = "UAT"
     PROD = "PROD"
 
+
 class HealthCheckRequest(BaseModel):
-    target_request_ids: List[int] = Field(
-        ..., 
-        description="List of positive numeric request IDs to evaluate"
+    target_request_ids: list[int] = Field(
+        ..., description="List of positive numeric request IDs to evaluate"
     )
     target_environment: EnvironmentTier = Field(
-        default=EnvironmentTier.PROD,
-        description="Target promotion environment tier"
+        default=EnvironmentTier.PROD, description="Target promotion environment tier"
     )
     source_system_name: str = Field(
-        default="ERA", 
-        min_length=1, 
+        default="ERA",
+        min_length=1,
         strip_whitespace=True,
-        description="Source system identifier"
+        description="Source system identifier",
     )
 
     @field_validator("target_request_ids", mode="before")
@@ -34,7 +34,9 @@ class HealthCheckRequest(BaseModel):
             numeric_ids = []
             for part in parts:
                 if not part.isdigit():
-                    raise ValueError(f"Invalid request_id '{part}' - must be numeric only.")
+                    raise ValueError(
+                        f"Invalid request_id '{part}' - must be numeric only."
+                    )
                 numeric_ids.append(int(part))
             return numeric_ids
         return v

@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
 import pandas as pd
+from datapulse.core.services.config.specifications import SuiteSpec
+from datapulse.engine.runtime_execution_context import QualityGateExecutionContext
+from datapulse.engine.check_registry import CheckRegistry
 
-from src.datapulse.config.specifications import CsvDataset, SuiteSpec
-from src.datapulse.core.execution_context import ExecutionContext
 from src.datapulse.core.models.results import CheckResult, Run
-from src.datapulse.core.registry import CheckRegistry
 
 
 class ExecutionEngine:
@@ -31,14 +31,14 @@ class ExecutionEngine:
 
     def execute_suite(self, suite: SuiteSpec, df: pd.DataFrame) -> Run:
         """Execute all configured checks in a suite and aggregate results into a Run."""
-        started_at: datetime = datetime.now(timezone.utc)
+        started_at: datetime = datetime.now(UTC)
         connection: duckdb.DuckDBPyConnection = duckdb.connect(database=":memory:")
         view_name: str = f"view_{suite.dataset.name}"
 
         # Register DataFrame into out-of-core DuckDB engine
         connection.register(view_name, df)
 
-        context = ExecutionContext(
+        QualityGateExecutionContext(
             connection=connection,
             view_name=view_name,
             suite=suite,
@@ -75,12 +75,14 @@ class ExecutionEngine:
                 )
             else:
                 # Default dispatch
-                result = handler(df=df, column=getattr(check_spec, "column", df.columns[0]))
+                result = handler(
+                    df=df, column=getattr(check_spec, "column", df.columns[0])
+                )
 
             results.append(result)
 
         connection.close()
-        finished_at: datetime = datetime.now(timezone.utc)
+        finished_at: datetime = datetime.now(UTC)
 
         return Run.from_results(
             suite_name=suite.name,

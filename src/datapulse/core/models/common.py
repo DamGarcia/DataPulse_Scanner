@@ -21,25 +21,25 @@ UtcDatetime = datetime
 class CheckStatus(StrEnum):
     """Lifecycle execution status representing the final outcome of an individual check."""
 
-    PASSED = "PASSED"    # Evaluated constraint satisfied
-    FAILED = "FAILED"    # Data quality boundary breached
-    ERROR = "ERROR"      # Infrastructure, missing column, or configuration crash
+    PASSED = "PASSED"  # Evaluated constraint satisfied
+    FAILED = "FAILED"  # Data quality boundary breached
+    ERROR = "ERROR"  # Infrastructure, missing column, or configuration crash
 
 
 class Severity(StrEnum):
     """Severity tier determining CI/CD build blocking behavior on check failure."""
 
-    INFO = "INFO"   # Recorded for observability; never blocks pipelines.
-    WARNING = "WARNING" # Generates alert notifications; non-blocking.
-    CRITICAL = "CRITICAL"   # Infrastructure, missing column, or configuration crash
+    INFO = "INFO"  # Recorded for observability; never blocks pipelines.
+    WARNING = "WARNING"  # Generates alert notifications; non-blocking.
+    CRITICAL = "CRITICAL"  # Infrastructure, missing column, or configuration crash
 
 
 class ExitCode(StrEnum):
     """Operating system exit codes returned by the runner process upon completion."""
 
-    OK = "OK"                      # All checks passed or warnings only
-    CHECKS_FAILED = "CHECKS_FAILED" # One or more CRITICAL checks failed
-    RUN_ERROR = "RUN_ERROR"        # System, schema mismatch, or runtime unhandled exception
+    OK = "OK"  # All checks passed or warnings only
+    CHECKS_FAILED = "CHECKS_FAILED"  # One or more CRITICAL checks failed
+    RUN_ERROR = "RUN_ERROR"  # System, schema mismatch, or runtime unhandled exception
 
 
 class ReasonCode(StrEnum):
@@ -53,12 +53,20 @@ class ReasonCode(StrEnum):
     COLUMN_MISSING = "COLUMN_MISSING"
     SCHEMA_CHANGED = "SCHEMA_CHANGED"
     DRIFT_EXCEEDED = "DRIFT_EXCEEDED"
-    
+
     # Text, Pattern, and Reference Consistency:
-    UNAPPROVED_VALUE_FOUND = "UNAPPROVED_VALUE_FOUND"          # Cross-table reference check failure
-    SPELLING_CLUSTERS_DETECTED = "SPELLING_CLUSTERS_DETECTED"  # Punctuation/case clustering variations
-    TYPOGRAPHICAL_NEAR_MATCH = "TYPOGRAPHICAL_NEAR_MATCH"      # Pairwise Levenshtein distance flags
-    PATTERN_ANOMALIES_FOUND = "PATTERN_ANOMALIES_FOUND"        # Formatting/special character exceptions
+    UNAPPROVED_VALUE_FOUND = (
+        "UNAPPROVED_VALUE_FOUND"  # Cross-table reference check failure
+    )
+    SPELLING_CLUSTERS_DETECTED = (
+        "SPELLING_CLUSTERS_DETECTED"  # Punctuation/case clustering variations
+    )
+    TYPOGRAPHICAL_NEAR_MATCH = (
+        "TYPOGRAPHICAL_NEAR_MATCH"  # Pairwise Levenshtein distance flags
+    )
+    PATTERN_ANOMALIES_FOUND = (
+        "PATTERN_ANOMALIES_FOUND"  # Formatting/special character exceptions
+    )
 
     # -------------------------------------------------------------------------
     # ERROR: Configuration, Plugin, and Execution Failures (Operational/System Errors)

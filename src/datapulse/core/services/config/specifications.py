@@ -1,4 +1,4 @@
-"""Define dataset and advanced check specifications for cross-table comparison, 
+"""Define dataset and advanced check specifications for cross-table comparison,
 clustering, Levenshtein matching, and pattern anomalies."""
 
 from collections import Counter

@@ -2,10 +2,16 @@ from __future__ import annotations
 
 import datetime
 import uuid
-from pathlib import Path
+
 import duckdb
+from datapulse.checks.base import (
+    BaseCheck,
+    CheckContext,
+    CheckResult,
+    CheckStatus,
+    Severity,
+)
 from jinja2 import Template
-from datapulse.checks.base import BaseCheck, CheckContext, CheckResult, CheckStatus, Severity
 
 HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="en">
@@ -83,8 +89,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 </html>
 """
 
+
 class HealthRunner:
-    def __init__(self, suite_name: str, target_path: str, checks: list[BaseCheck]) -> None:
+    def __init__(
+        self, suite_name: str, target_path: str, checks: list[BaseCheck]
+    ) -> None:
         self.suite_name = suite_name
         self.target_path = target_path
         self.checks = checks
@@ -92,14 +101,22 @@ class HealthRunner:
 
     def run(self) -> tuple[int, list[CheckResult], str]:
         view_name = f"target_{uuid.uuid4().hex[:8]}"
-        
+
         # Zero-copy DuckDB view registration
         if self.target_path.endswith(".parquet"):
-            self.connection.execute(f"CREATE VIEW {view_name} AS SELECT * FROM read_parquet('{self.target_path}')")
+            self.connection.execute(
+                f"CREATE VIEW {view_name} AS SELECT * FROM read_parquet('{self.target_path}')"
+            )
         else:
-            self.connection.execute(f"CREATE VIEW {view_name} AS SELECT * FROM read_csv_auto('{self.target_path}')")
+            self.connection.execute(
+                f"CREATE VIEW {view_name} AS SELECT * FROM read_csv_auto('{self.target_path}')"
+            )
 
-        context = CheckContext(connection=self.connection, view_name=view_name, target_path=self.target_path)
+        context = CheckContext(
+            connection=self.connection,
+            view_name=view_name,
+            target_path=self.target_path,
+        )
         results: list[CheckResult] = []
         has_critical_failure = False
         has_error = False
@@ -111,7 +128,10 @@ class HealthRunner:
                 res = check.execute(context)
                 res = check.post_check(context, res)
                 results.append(res)
-                if res.status == CheckStatus.FAILED and res.severity == Severity.CRITICAL:
+                if (
+                    res.status == CheckStatus.FAILED
+                    and res.severity == Severity.CRITICAL
+                ):
                     has_critical_failure = True
             except Exception as err:
                 has_error = True
@@ -141,5 +161,5 @@ class HealthRunner:
             exit_code=exit_code,
             results=results,
             total_duration_ms=total_duration,
-            execution_timestamp=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            execution_timestamp=datetime.datetime.now(datetime.UTC).isoformat(),
         )

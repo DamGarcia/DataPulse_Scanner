@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import json
 from pathlib import Path
 
-from datapulse.models.results import CheckResult
+from datapulse.core.models.results import CheckResult
 
 
 class ReportWriter:

@@ -64,7 +64,7 @@ _STATUS_FOR_EXIT: Mapping[ExitCode, CheckStatus] = {
 
 class CheckResult(BaseModel):
     """Immutable result outcome for a single evaluator execution.
-    
+
     Attributes:
         check_name: Distinct name assigned to this check execution.
         check_type: Family identifier of the check evaluator (e.g., 'not_null').
@@ -104,15 +104,15 @@ class CheckResult(BaseModel):
 
 def derive_exit_code(results: Iterable[CheckResult]) -> ExitCode:
     """Computes final operating system exit code via strict priority precedence.
-    
+
     Precedence Order:
     1. ERROR outranks all: any unhandled exception yields RUN_ERROR.
     2. Any CRITICAL check FAILED yields CHECKS_FAILED.
     3. Otherwise, yields OK (including WARNING or INFO failures).
-    
+
     Args:
         results: Collection of evaluated CheckResult instances.
-        
+
     Returns:
         ExitCode: The resulting exit code enumeration value.
     """
@@ -126,7 +126,7 @@ def derive_exit_code(results: Iterable[CheckResult]) -> ExitCode:
 
 class Run(BaseModel):
     """Master record representing the holistic execution of a test suite run.
-    
+
     Attributes:
         run_id: Unique UUID assigned to this evaluation run.
         suite_name: Identifier of the executing validation suite.
