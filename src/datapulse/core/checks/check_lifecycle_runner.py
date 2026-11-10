@@ -1,6 +1,4 @@
 """
-Check Lifecycle Runner
-
 Orchestrates execution of DataPulse validation checks by enforcing
 the framework lifecycle contract:
 
@@ -20,11 +18,6 @@ Responsibilities:
     - Prevent individual checks from implementing
       framework-level concerns
 
-Relationship:
-    - Consumes BaseCheck implementations
-    - Operates on ExecutionContext instances
-    - Produces CheckResult instances
-
 Design Rationale:
     Validation implementations should focus exclusively on
     business rules and data quality logic. Operational concerns
@@ -37,8 +30,8 @@ from __future__ import annotations
 import logging
 from time import perf_counter
 
-from src.datapulse.core.models.results import CheckResult
-from src.datapulse.engine.runtime_execution_context import ExecutionContext
+from datapulse.core.models.results import CheckResult
+from datapulse.engine.runtime_execution_context import QualityGateExecutionContext
 
 from .check_contract import BaseCheck
 
@@ -73,8 +66,8 @@ class CheckLifecycleRunner:
 
     def run(
         self,
-        check: BaseCheck,   # Validation implementation to execute
-        context: ExecutionContext,  # Runtime execution context
+        check: BaseCheck,  # Validation implementation to execute
+        context: QualityGateExecutionContext,  # Runtime execution context
     ) -> CheckResult:
         """
         Execute a validation check through its complete lifecycle.
@@ -119,10 +112,7 @@ class CheckLifecycleRunner:
             )
 
             self._logger.info(
-                (
-                    "Completed validation check '%s' "
-                    "in %.2f ms"
-                ),
+                ("Completed validation check '%s' in %.2f ms"),
                 check.name,
                 duration_ms,
             )
@@ -136,10 +126,7 @@ class CheckLifecycleRunner:
             )
 
             self._logger.exception(
-                (
-                    "Validation check '%s' failed "
-                    "after %.2f ms"
-                ),
+                ("Validation check '%s' failed after %.2f ms"),
                 check.name,
                 duration_ms,
             )

@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
-from src.datapulse.core.models.results import CheckResult, Run
+import duckdb
+
+from datapulse.core.models.results import Run
 
 logger = logging.getLogger(__name__)
 
@@ -15,13 +17,15 @@ logger = logging.getLogger(__name__)
 class QualityGateAuditLedgerRepository:
     """Manages append-only persistence of validation runs and individual check findings."""
 
-    def __init__(self, database_path: Path | str = "datapulse_audit_ledger.duckdb") -> None:
+    def __init__(
+        self, database_path: Path | str = "datapulse_audit_ledger.duckdb"
+    ) -> None:
         self.database_path: str = str(database_path)
         self._initialize_ledger_tables()
 
     def _get_connection(self) -> Any:
         """Establish a connection to the persistent DuckDB storage file."""
-        import duckdb
+
         return duckdb.connect(database=self.database_path)
 
     def _initialize_ledger_tables(self) -> None:
@@ -107,6 +111,9 @@ class QualityGateAuditLedgerRepository:
                         finding.duration_ms,
                     ],
                 )
-            logger.info("Validation run %s successfully persisted to audit ledger.", validation_run.run_id)
+            logger.info(
+                "Validation run %s successfully persisted to audit ledger.",
+                validation_run.run_id,
+            )
         finally:
             con.close()
