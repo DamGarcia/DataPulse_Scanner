@@ -469,7 +469,7 @@ class LoaderRegistry:
     New data sources can be added without changing workflow code.
     """
 
-    _registry: Dict[
+    _registry: dict[
         type[BaseDatasetSpec],
         type[BaseDatasetLoader],
     ] = {}

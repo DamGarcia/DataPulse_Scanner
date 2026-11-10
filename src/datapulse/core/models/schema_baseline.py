@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from src.datapulse.core.models.common import ColumnName, Identifier, UtcDatetime
+from datapulse.core.models.common import ColumnName, Identifier, UtcDatetime
 
 
 class BaselineOrigin(StrEnum):

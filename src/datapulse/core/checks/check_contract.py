@@ -24,7 +24,7 @@ Relationship:
     telemetry, auditing, and error handling.
 
 Key Dependencies:
-    - ExecutionContext
+    - QualityGateExecutionContext
     - CheckResult
     - Severity
 """
@@ -34,9 +34,9 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 
-from src.datapulse.core.models.common import Severity
-from src.datapulse.core.models.results import CheckResult
-from src.datapulse.engine.runtime_execution_context import ExecutionContext
+from datapulse.core.models.common import Severity
+from datapulse.core.models.results import CheckResult
+from datapulse.engine.runtime_execution_context import QualityGateExecutionContext
 
 
 class BaseCheck(ABC):
@@ -61,18 +61,13 @@ class BaseCheck(ABC):
           possible.
     """
 
-    def __init__(self, name: str, severity: Severity) -> None:
+    def __init__(
+        self,
+        name: str,  # Human-readable identifier user for reporting, logging, and audit records
+        severity: Severity,  # Business impact classification associated with validation failures
+    ) -> None:
         """
         Initialize check metadata.
-
-        Args:
-            name:
-                Human-readable identifier used for reporting,
-                logging, and audit records.
-
-            severity:
-                Business impact classification associated with
-                validation failures.
 
         Raises:
             ValueError:
@@ -124,7 +119,10 @@ class BaseCheck(ABC):
         return self._logger
 
     @abstractmethod
-    def pre_check(self, context: ExecutionContext) -> None:
+    def pre_check(
+        self,
+        context: QualityGateExecutionContext,  # Runtime execution state supplied by the framework
+    ) -> None:
         """
         Validate execution prerequisites.
 
@@ -135,10 +133,6 @@ class BaseCheck(ABC):
         Implementations should keep this phase lightweight and
         avoid performing expensive analytical computations.
 
-        Args:
-            context:
-                Runtime execution state supplied by the framework.
-
         Raises:
             Exception:
                 Implementations may raise domain-specific validation
@@ -147,7 +141,10 @@ class BaseCheck(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def execute(self, context: ExecutionContext) -> CheckResult:
+    def execute(
+        self,
+        context: QualityGateExecutionContext,  # Runtime execution state supplied by the framework
+    ) -> CheckResult:
         """
         Execute validation logic.
 
@@ -158,10 +155,6 @@ class BaseCheck(ABC):
             - Called only after successful completion of pre_check().
             - Should contain validation logic only.
             - Should not perform orchestration responsibilities.
-
-        Args:
-            context:
-                Runtime execution state supplied by the framework.
 
         Returns:
             CheckResult containing validation outcome details.
@@ -175,8 +168,8 @@ class BaseCheck(ABC):
 
     def post_check(
         self,
-        context: ExecutionContext,
-        result: CheckResult,
+        context: QualityGateExecutionContext,  # Runtime execution context
+        result: CheckResult,  # Validation result produced by execute()
     ) -> CheckResult:
         """
         Enrich the validation result before publication.
@@ -187,13 +180,6 @@ class BaseCheck(ABC):
 
         The default implementation returns the original result
         unchanged.
-
-        Args:
-            context:
-                Runtime execution state.
-
-            result:
-                Validation result produced by execute().
 
         Returns:
             The original or enriched CheckResult.

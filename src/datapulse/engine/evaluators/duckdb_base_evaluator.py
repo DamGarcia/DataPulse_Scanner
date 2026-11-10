@@ -17,8 +17,8 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 from datapulse.engine.runtime_execution_context import QualityGateExecutionContext
-from src.datapulse.core.models.common import CheckStatus, ReasonCode, Severity
-from src.datapulse.core.models.results import CheckResult
+from datapulse.core.models.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.models.results import CheckResult
 
 logger = logging.getLogger(__name__)
 

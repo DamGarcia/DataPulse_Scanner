@@ -15,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from src.datapulse.core.models.common import ColumnName, Identifier, Severity
+from datapulse.core.models.common import ColumnName, Identifier, Severity
 
 
 class _SpecModel(BaseModel):

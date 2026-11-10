@@ -1,6 +1,4 @@
 """
-Check Exceptions
-
 Defines the exception hierarchy used throughout the DataPulse
 validation framework.
 
@@ -19,12 +17,6 @@ Design Principles:
       infrastructure information.
     - Detailed diagnostics should be captured through logging
       and telemetry rather than exception text.
-
-Relationship:
-    - Raised by BaseCheck implementations.
-    - Consumed by CheckLifecycleRunner.
-    - Used by telemetry, auditing, and reporting components
-      to classify execution outcomes.
 """
 
 from __future__ import annotations

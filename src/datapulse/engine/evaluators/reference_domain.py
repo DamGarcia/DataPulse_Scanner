@@ -20,16 +20,16 @@ from difflib import SequenceMatcher
 from typing import Any
 
 import pandas as pd
-from src.datapulse.engine.evaluators.base_evaluator import (
-    BaseEvaluator,
-)
 
-from src.datapulse.core.models.common import (
+from datapulse.core.models.common import (
     CheckStatus,
     ReasonCode,
     Severity,
 )
-from src.datapulse.core.models.results import CheckResult
+from datapulse.core.models.results import CheckResult
+from datapulse.engine.evaluators.base_evaluator import (
+    BaseEvaluator,
+)
 
 MAX_DIAGNOSTIC_VALUES = 50
 MAX_UNAPPROVED_SAMPLE = 10

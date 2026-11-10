@@ -110,7 +110,15 @@ class BaseEvaluator(ABC):
                 column,
                 **kwargs,
             )
-        except (ArithmeticError, AttributeError, IndexError, KeyError, RuntimeError, TypeError, ValueError) as exc:
+        except (
+            ArithmeticError,
+            AttributeError,
+            IndexError,
+            KeyError,
+            RuntimeError,
+            TypeError,
+            ValueError,
+        ) as exc:
             elapsed_ms = (time.perf_counter() - start_time) * 1000
 
             # Avoid exposing raw exception text because it may contain

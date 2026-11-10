@@ -4,14 +4,15 @@ import datetime
 import uuid
 
 import duckdb
-from datapulse.checks.base import (
+from jinja2 import Template
+
+from datapulse.core.checks.check_contract import (
     BaseCheck,
     CheckContext,
     CheckResult,
     CheckStatus,
     Severity,
 )
-from jinja2 import Template
 
 HTML_TEMPLATE = """<!DOCTYPE html>
 <html lang="en">

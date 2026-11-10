@@ -65,6 +65,9 @@ ignore = ["E203",
 python_version = "3.11"
 strict = true
 plugins = ["pydantic.mypy"]
+mypy_path = "src"
+packages = ["datapulse"]
+explicit_package_bases = true
 warn_return_any = true
 warn_unused_configs = true
 
@@ -75,5 +78,5 @@ warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
 minversion = "7.0"
-adopts = "-ra -q --import-mode=importlib --cov=datapulse --cov-report=term-missing:skip-covered --cov-fail-under=85"
+addopts = "-ra -q --import-mode=importlib --cov=datapulse --cov-report=term-missing:skip-covered --cov-fail-under=85"
 testpaths = ["tests"]

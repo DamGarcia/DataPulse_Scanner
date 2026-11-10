@@ -17,18 +17,18 @@ import re
 from typing import Any
 
 import pandas as pd
-from src.datapulse.core.text_utils import lev_distance
-from src.datapulse.engine.evaluators.pandas_base_evaluator import (
+from datapulse.core.text_utils import lev_distance
+from datapulse.engine.evaluators.pandas_base_evaluator import (
     BaseEvaluator,
 )
 
-from src.datapulse.core.logging.events import LevenshteinNearMatchEvent
-from src.datapulse.core.models.common import (
+from datapulse.core.logging.events import LevenshteinNearMatchEvent
+from datapulse.core.models.common import (
     CheckStatus,
     ReasonCode,
     Severity,
 )
-from src.datapulse.core.models.results import CheckResult
+from datapulse.core.models.results import CheckResult
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +121,7 @@ class LevenshteinEvaluator(BaseEvaluator):
         try:
             if column not in df.columns:
                 logger.warning(
-                    LevenshteinNearMatchEvent.COLUMN_MISSING,
+                    LevenshteinNearMatchEvent.COLUMN_NOT_FOUND,
                     extra={
                         "check_name": self.check_name,
                         "column": column,

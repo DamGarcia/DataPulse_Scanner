@@ -28,19 +28,19 @@ from time import perf_counter
 from typing import Any
 
 import pandas as pd
-from src.datapulse.engine.evaluators.pandas_base_evaluator import (
+from datapulse.engine.evaluators.pandas_base_evaluator import (
     BaseEvaluator,
 )
-from src.datapulse.engine.logging.cluster_events import (
+from datapulse.engine.logging.cluster_events import (
     ClusterLogEvent,
 )
 
-from src.datapulse.core.models.common import (
+from datapulse.core.models.common import (
     CheckStatus,
     ReasonCode,
     Severity,
 )
-from src.datapulse.core.models.results import CheckResult
+from datapulse.core.models.results import CheckResult
 
 logger = logging.getLogger(__name__)
 

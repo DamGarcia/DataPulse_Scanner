@@ -5,6 +5,7 @@ from typing import Any
 
 import yaml
 from pydantic import ValidationError
+
 from datapulse.core.services.config.specifications import SuiteSpec
 
 

@@ -29,12 +29,12 @@ import logging
 import re
 from typing import Any
 
-from src.datapulse.core.execution_context import QualityGateExecutionContext
-from src.datapulse.engine.evaluators.base_sql import BaseSqlEvaluator
+from datapulse.engine.runtime_execution_context import QualityGateExecutionContext
+from datapulse.engine.evaluators.duckdb_base_evaluator import BaseSqlEvaluator
 
-from src.datapulse.core.models.common import CheckStatus, ReasonCode, Severity
-from src.datapulse.core.models.results import CheckResult
-from src.datapulse.core.models.schema_baseline import SchemaBaseline
+from datapulse.core.models.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.models.results import CheckResult
+from datapulse.core.models.schema_baseline import SchemaBaseline
 
 logger = logging.getLogger(__name__)
 

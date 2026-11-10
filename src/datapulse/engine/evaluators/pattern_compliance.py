@@ -29,16 +29,16 @@ import re
 from typing import Any
 
 import pandas as pd
-from src.datapulse.engine.evaluators.pandas_base_evaluator import BaseEvaluator
+from datapulse.engine.evaluators.pandas_base_evaluator import BaseEvaluator
 
-from src.datapulse.core.domain_patterns import (
+from datapulse.core.domain_patterns import (
     RE_EMBEDDED_UOM,
     RE_MULTI_SPACE,
     RE_SPECIAL_CHAR,
     is_valid_mdy_date,
 )
-from src.datapulse.core.models.common import CheckStatus, ReasonCode, Severity
-from src.datapulse.core.models.results import CheckResult
+from datapulse.core.models.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.models.results import CheckResult
 
 
 class PatternEvaluator(BaseEvaluator):

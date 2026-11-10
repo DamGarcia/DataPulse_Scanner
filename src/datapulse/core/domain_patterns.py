@@ -31,9 +31,7 @@ logger = logging.getLogger(__name__)
 
 RE_MULTI_SPACE = re.compile(r" {2,}")
 
-RE_SPECIAL_CHAR = re.compile(
-    r"[\u2013\u2014\u2018\u2019\u201c\u201d\u00ae\u00a0]"
-)
+RE_SPECIAL_CHAR = re.compile(r"[\u2013\u2014\u2018\u2019\u201c\u201d\u00ae\u00a0]")
 
 RE_EMBEDDED_UOM = re.compile(
     r"^[0-9.\-\s]+"
@@ -82,8 +80,9 @@ SPECIAL_CHARACTER_FLAGS: dict[str, str] = {
 }
 
 
-def is_valid_mdy_date(value: str    # Candidate date string
-                      ) -> bool:
+def is_valid_mdy_date(
+    value: str,  # Candidate date string
+) -> bool:
     """
     Validate a date using strict M/d/yyyy formatting rules.
 
@@ -145,8 +144,9 @@ def is_valid_mdy_date(value: str    # Candidate date string
     return True
 
 
-def inspect_special_characters(value: str   # Text value to inspect
-                               ) -> list[str]:
+def inspect_special_characters(
+    value: str,  # Text value to inspect
+) -> list[str]:
     """
     Detect Unicode typography characters known to cause matching,
     normalization, or interoperability issues.
@@ -180,8 +180,9 @@ def inspect_special_characters(value: str   # Text value to inspect
     return sorted(findings)
 
 
-def detect_date_format(value: str   # Candidate date string
-                       ) -> str | None:
+def detect_date_format(
+    value: str,  # Candidate date string
+) -> str | None:
     """
     Identify the first matching supported date format.
 

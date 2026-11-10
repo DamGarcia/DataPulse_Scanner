@@ -7,10 +7,9 @@ import logging
 from typing import Any
 
 from datapulse.engine.evaluators.levenshtein_near_match import evaluate_levenshtein
-from src.datapulse.engine.evaluators.reference_domain import evaluate_reference_domain
-
-from src.datapulse.engine.evaluators.normalization_cluster import evaluate_cluster
-from src.datapulse.engine.evaluators.pattern_compliance import evaluate_patterns
+from datapulse.engine.evaluators.normalization_cluster import evaluate_cluster
+from datapulse.engine.evaluators.pattern_compliance import evaluate_patterns
+from datapulse.engine.evaluators.reference_domain import evaluate_reference_domain
 
 logger = logging.getLogger(__name__)
 

@@ -23,11 +23,11 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
-from src.datapulse.core.execution_context import QualityGateExecutionContext
-from src.datapulse.engine.evaluators.base_sql import BaseSqlEvaluator
+from datapulse.core.execution_context import QualityGateExecutionContext
+from datapulse.engine.evaluators.base_sql import BaseSqlEvaluator
 
-from src.datapulse.core.models.common import CheckStatus, ReasonCode, Severity
-from src.datapulse.core.models.results import CheckResult
+from datapulse.core.models.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.models.results import CheckResult
 
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 

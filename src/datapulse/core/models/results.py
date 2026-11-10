@@ -20,7 +20,7 @@ from pydantic import (
     model_validator,
 )
 
-from src.datapulse.core.models.common import (
+from datapulse.core.models.common import (
     CheckStatus,
     ExitCode,
     Identifier,
