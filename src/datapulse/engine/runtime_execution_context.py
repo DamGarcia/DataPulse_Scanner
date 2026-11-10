@@ -1,61 +1,53 @@
-"""Runtime execution context bridging in-memory DataFrames and out-of-core DuckDB engines.
-
-This module implements the core Hexagonal Architecture adapter context. It encapsulates
-the database connection, registered virtual table metadata, dataset specifications,
-and underlying Pandas DataFrame buffers to allow zero-copy analytical execution.
-"""
+"""Runtime execution context bridging in-memory DataFrames and out-of-core DuckDB engines."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING
 
-import pandas as pd
-from datapulse.core.services.config.specifications import SuiteSpec
+# Annotation-only imports: keeping them out of runtime removes any circular-import
+# risk between engine/ and core/ and avoids loading pandas just to define a dataclass.
+if TYPE_CHECKING:
+    import duckdb
+    import pandas as pd
+
+    from datapulse.core.services.config.specifications import SuiteSpec
 
 
 @dataclass(frozen=True)
 class QualityGateExecutionContext:
-    """Encapsulates runtime resources and virtual view bindings for a single validation run.
-
-    Guarantees that DuckDB analytical queries operate on an isolated read-only
-    view without mutating or re-allocating the underlying in-memory Pandas DataFrame.
+    """Runtime resources and virtual view bindings for a single validation run.
 
     Attributes:
-        duckdb_connection: Active DuckDB connection handle (in-memory or persistent).
-        virtual_table_identifier: Name under which the tabular dataset is registered as a virtual view.
-        suite_specification: Complete declarative SuiteSpec governing the current validation run.
-        dataset_identifier: Logical identifier or UPN of the dataset being evaluated.
-        tabular_dataframe: Underlying Pandas DataFrame reference for fallback algorithmic evaluators.
+        duckdb_connection: Active DuckDB connection handle.
+        virtual_table_identifier: Name the DataFrame is registered under in DuckDB.
+        suite_specification: Declarative SuiteSpec governing this run.
+        dataset_identifier: Logical identifier of the dataset being evaluated.
+        tabular_dataframe: Pandas DataFrame for algorithmic (non-SQL) evaluators.
     """
 
-    duckdb_connection: Any  # duckdb.DuckDBPyConnection
+    duckdb_connection: duckdb.DuckDBPyConnection
     virtual_table_identifier: str
     suite_specification: SuiteSpec
     dataset_identifier: str
     tabular_dataframe: pd.DataFrame
 
+    # One stored fact, two read names: a property cannot be forgotten at
+    # construction time or drift out of sync with virtual_table_identifier.
+    @property
+    def view_name(self) -> str:
+        """Alias for `virtual_table_identifier`."""
+        return self.virtual_table_identifier
+
+    @property
+    def con(self) -> duckdb.DuckDBPyConnection:
+        """Alias for the active connection, for check implementations using `context.con`."""
+        return self.duckdb_connection
+
     def get_in_memory_dataframe(self) -> pd.DataFrame:
-        """Provide direct read access to the untouched in-memory Pandas DataFrame.
-
-        Used by granular algorithmic evaluators (e.g., Levenshtein distance, regex anomaly scans)
-        that require vectorized Python string processing rather than relational SQL aggregations.
-
-        Returns:
-            pd.DataFrame: The original, immutable DataFrame instance.
-        """
+        """Return the in-memory DataFrame for vectorized Python evaluators."""
         return self.tabular_dataframe
 
     def execute_sql_query(self, sql_query: str) -> pd.DataFrame:
-        """Execute a read-only analytical SQL query against the virtual DuckDB table.
-
-        Leverages DuckDB's vectorized query execution engine to run high-throughput scans
-        and aggregations directly over the virtual view, returning results as a Pandas DataFrame.
-
-        Args:
-            sql_query: ANSI SQL query string targeting `self.virtual_table_identifier`.
-
-        Returns:
-            pd.DataFrame: Query result set materialized as a Pandas DataFrame.
-        """
+        """Run a read-only SQL query against the registered view, returned as a DataFrame."""
         return self.duckdb_connection.execute(sql_query).df()
