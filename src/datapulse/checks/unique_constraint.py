@@ -1,4 +1,4 @@
-"""Evaluates uniqueness constraints using DuckDB distinct aggregate counts."""
+"""Evaluates uniqueness constraints using DuckDB distinct aggregate counts securely."""
 
 from __future__ import annotations
 
@@ -14,8 +14,9 @@ from datapulse.execution.runtime_execution_context import QualityGateExecutionCo
 
 logger = logging.getLogger(__name__)
 
-# Strict pattern permitting only standard alphanumeric characters and underscores
-# to prevent identifier-based SQL injection and malformed query execution.
+# Strict regex pattern permitting only standard alphanumeric characters and underscores.
+# DEFENSE: Prevents SQL identifier injection and malformed query execution by rejecting
+# spaces, semicolons, quotes, and comment tokens before string interpolation.
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -23,11 +24,6 @@ class SqlUniqueEvaluator(BaseCheck):
     """
     Evaluates that column values or column combinations contain zero duplicate records
     under the canonical BaseCheck execution contract.
-
-    Responsibilities:
-    - Stage 1 (pre_check): Validate table and column identifier safety and presence.
-    - Stage 2 (run_check): Execute relational uniqueness query and sample duplicates if found.
-    - Stage 3 (post_check): Enrich standardized quality-gate results.
     """
 
     def __init__(
@@ -51,10 +47,13 @@ class SqlUniqueEvaluator(BaseCheck):
         Stage 1: Validate structural prerequisites (identifier safety & column availability).
 
         Raises:
-            ValueError: If view or column identifiers are empty or contain unsupported characters.
+            ValueError: If view or column identifiers fail strict regex allowlisting.
         """
+        # Validate virtual table identifier to prevent root-level DDL/SQL injection
         view_name = context.virtual_table_identifier
         self._validate_identifier(view_name)
+
+        # Validate every target column identifier independently
         for col in self.columns:
             self._validate_identifier(col)
 
@@ -64,18 +63,16 @@ class SqlUniqueEvaluator(BaseCheck):
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """
         Stage 2: Execute core relational uniqueness check against the virtual DuckDB view.
-
-        Returns:
-            Tuple containing CheckStatus, ReasonCode (or None), message, and metrics payload.
         """
-        # Securely validate and quote the virtual table/view identifier
+        # Safely quote validated table/view identifier to handle reserved keywords securely
         view_name: str = self._quote_identifier(context.virtual_table_identifier)
 
-        # Securely validate and quote each target column identifier
+        # Safely quote each validated column identifier for composite aggregate grouping
         validated_columns = [self._quote_identifier(col) for col in self.columns]
         columns_csv: str = ", ".join(validated_columns)
 
-        # Single-pass query comparing total rows against distinct rows
+        # Single-pass query comparing total rows against distinct rows.
+        # NOTE: Identifiers are strictly quoted, while data telemetry flows via engine bindings where applicable.
         query: str = f"""
         SELECT
             COUNT(*) AS total_rows,
@@ -99,7 +96,7 @@ class SqlUniqueEvaluator(BaseCheck):
                 {"total_rows": total_rows, "distinct_rows": distinct_rows},
             )
 
-        # Retrieve a sample of duplicate occurrences for telemetry
+        # Retrieve a sample of duplicate occurrences for telemetry inspection
         sample_query: str = f"""
         SELECT {columns_csv}, COUNT(*) AS duplicate_occurrences
         FROM {view_name}
@@ -108,7 +105,12 @@ class SqlUniqueEvaluator(BaseCheck):
         LIMIT 5;
         """
         sample_df = context.duckdb_connection.execute(sample_query).df()
-        duplicate_samples: list[dict[str, Any]] = sample_df.to_dict(orient="records")
+
+        # Normalize dictionary keys to guarantee strict runtime string contracts
+        duplicate_samples: list[dict[str, Any]] = [
+            {str(key): value for key, value in record.items()}
+            for record in sample_df.to_dict(orient="records")
+        ]
 
         metrics: dict[str, Any] = {
             "total_rows": total_rows,
@@ -125,12 +127,13 @@ class SqlUniqueEvaluator(BaseCheck):
 
     @staticmethod
     def _validate_identifier(
-        identifier: str,  # Table, view, or column identifier
+        identifier: str,  # Table, view, or column identifier string
     ) -> str:
-        """Validates that a value can safely be used as a SQL identifier."""
+        """Validates that a value can safely be used as a SQL structural identifier."""
         if not identifier:
             raise ValueError("SQL identifier cannot be empty.")
 
+        # Match against allowlist regex to eliminate injection vectors before formatting
         if not _IDENTIFIER_PATTERN.fullmatch(identifier):
             raise ValueError(
                 f"Invalid SQL identifier: '{identifier}'. "
@@ -141,9 +144,9 @@ class SqlUniqueEvaluator(BaseCheck):
 
     def _quote_identifier(
         self,
-        identifier: str,  # Raw identifier string
+        identifier: str,  # Raw validated identifier string
     ) -> str:
-        """Produces a safely quoted SQL identifier using double quotes."""
+        """Produces a safely double-quoted SQL identifier to neutralize reserved keyword collisions."""
         validated = self._validate_identifier(identifier)
         return f'"{validated}"'
 

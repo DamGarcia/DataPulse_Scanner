@@ -280,7 +280,7 @@ def evaluate_cluster(
     include_cluster_values: bool = False,  # Option to include raw variants
     connection: duckdb.DuckDBPyConnection
     | None = None,  # Optional active DuckDB connection
-    spec: SuiteSpec | None = None,  # Optional suite specification
+    spec: SuiteSpec,  # Optional suite specification
     target_path: str = "in_memory_dataset",  # Logical dataset path identifier
     view_name: str = "eval_view",  # Virtual table view name
     **kwargs: Any,
@@ -294,23 +294,23 @@ def evaluate_cluster(
     """
     # Initialize connection and spec safely if not provided by an orchestrator
     active_con = connection if connection is not None else duckdb.connect(":memory:")
-    active_spec = (
-        spec
-        if spec is not None
-        else SuiteSpec(
-            name="adhoc_cluster_suite",
-            checks=(
-                ClusterDetectionCheckSpec(
-                    name="adhoc_cluster_check",
-                    severity=severity,
-                    description=f"Ad-hoc cluster detection for column '{column}'",
-                    type="cluster_detection",
-                    columns=(column,),
-                ),
-            ),
-            dataset=df,
-        )
-    )
+    # active_spec = (
+    #     spec
+    #     if spec is not None
+    #     else SuiteSpec(
+    #         name="adhoc_cluster_suite",
+    #         checks=(
+    #             ClusterDetectionCheckSpec(
+    #                 name="adhoc_cluster_check",
+    #                 severity=severity,
+    #                 description=f"Ad-hoc cluster detection for column '{column}'",
+    #                 type="cluster_detection",
+    #                 columns=(column,),
+    #             ),
+    #         ),
+    #         dataset=df,
+    #     )
+    # )
 
     # Construct execution context utilizing initialize_context() classmethod contract
     context = QualityGateExecutionContext.initialize_context(
