@@ -5,6 +5,7 @@ from enum import StrEnum
 
 class NumericDriftEvent(StrEnum):
     """The event types for numeric drift events."""
+
     EVALUATION_STARTED = "evaluation_started"
     EVALUATION_COMPLETED = "evaluation_completed"
     BASELINE_MISSING = "baseline_statistic_missing"
@@ -15,6 +16,7 @@ class NumericDriftEvent(StrEnum):
 
 class LevenshteinNearMatchEvent(StrEnum):
     """The event types for Levenshtein near match events."""
+
     EVALUATION_STARTED = "evaluation_started"
     EVALUATION_COMPLETED = "evaluation_completed"
     CONFIGURATION_INVALID = "configuration_invalid"

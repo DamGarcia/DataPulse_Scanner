@@ -163,7 +163,7 @@ class SuiteSpec(_SpecModel):
     """A suite of checks to run against a dataset, with a unique name."""
 
     name: Identifier
-    dataset: CsvDataset
+    dataset: CsvDataset | Any
     checks: Annotated[tuple[CheckSpec, ...], Field(min_length=1)]
 
     @model_validator(mode="after")
