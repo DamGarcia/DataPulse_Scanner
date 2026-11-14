@@ -7,10 +7,10 @@ import re
 from collections.abc import Sequence
 from typing import Any
 
-from datapulse.core.models.common import CheckStatus, ReasonCode, Severity
-from datapulse.core.models.results import CheckResult
-from datapulse.engine.evaluators.duckdb_base_evaluator import BaseSqlEvaluator
-from datapulse.engine.runtime_execution_context import QualityGateExecutionContext
+from datapulse.core.check_contract import BaseCheck
+from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.results import CheckResult
+from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 
 logger = logging.getLogger(__name__)
 
@@ -19,73 +19,60 @@ logger = logging.getLogger(__name__)
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-def _validate_identifier(
-    identifier: str,  # Table, view, or column identifier
-) -> str:
-    """Validates that a value can safely be used as a SQL identifier.
-
-    DuckDB and standard SQL engines do not support parameterization of identifiers
-    (such as table/view names and column identifiers). Validation is required
-    to ensure only safe characters enter dynamically constructed queries.
-
-    Returns:
-        The validated identifier string.
-
-    Raises:
-        ValueError:
-            If the identifier is empty or contains unsupported characters.
+class SqlUniqueEvaluator(BaseCheck):
     """
-    if not identifier:
-        raise ValueError("SQL identifier cannot be empty.")
+    Evaluates that column values or column combinations contain zero duplicate records
+    under the canonical BaseCheck execution contract.
 
-    if not _IDENTIFIER_PATTERN.fullmatch(identifier):
-        raise ValueError(
-            f"Invalid SQL identifier: '{identifier}'. "
-            "Only alphanumeric characters and underscores are permitted."
-        )
-
-    return identifier
-
-
-def _quote_identifier(
-    identifier: str,  # Raw identifier string
-) -> str:
-    """Produces a safely quoted SQL identifier using double quotes.
-
-    Validation is executed beforehand to guarantee that only sanitized
-    identifiers are formatted into query strings.
-
-    Returns:
-        Double-quoted SQL identifier.
+    Responsibilities:
+    - Stage 1 (pre_check): Validate table and column identifier safety and presence.
+    - Stage 2 (run_check): Execute relational uniqueness query and sample duplicates if found.
+    - Stage 3 (post_check): Enrich standardized quality-gate results.
     """
-    validated = _validate_identifier(identifier)
-    return f'"{validated}"'
 
-
-class SqlUniqueEvaluator(BaseSqlEvaluator):
-    """Check: Validates that column values or column combinations contain zero duplicate records."""
-
-    check_name: str = "unique_constraint_check"
-    check_type: str = "unique"
-
-    def run_sql_check(
+    def __init__(
         self,
-        context: QualityGateExecutionContext,
-        *,
-        columns: Sequence[str],
-        **kwargs: Any,
-    ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """Executes the relational uniqueness check against the virtual DuckDB view."""
+        columns: Sequence[str],  # Target columns to evaluate for uniqueness
+        severity: Severity = Severity.CRITICAL,  # Business impact classification for failures
+        name: str = "unique_constraint_check",  # Human-readable identifier for reporting
+    ) -> None:
+        super().__init__(name=name, severity=severity)
         if not columns:
             raise ValueError(
                 "At least one column must be supplied for uniqueness evaluation."
             )
+        self.columns = list(columns)
 
+    def pre_check(
+        self,
+        context: QualityGateExecutionContext,  # Standardized runtime execution state
+    ) -> None:
+        """
+        Stage 1: Validate structural prerequisites (identifier safety & column availability).
+
+        Raises:
+            ValueError: If view or column identifiers are empty or contain unsupported characters.
+        """
+        view_name = context.virtual_table_identifier
+        self._validate_identifier(view_name)
+        for col in self.columns:
+            self._validate_identifier(col)
+
+    def run_check(
+        self,
+        context: QualityGateExecutionContext,  # Standardized runtime execution state
+    ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+        """
+        Stage 2: Execute core relational uniqueness check against the virtual DuckDB view.
+
+        Returns:
+            Tuple containing CheckStatus, ReasonCode (or None), message, and metrics payload.
+        """
         # Securely validate and quote the virtual table/view identifier
-        view_name: str = _quote_identifier(context.virtual_table_identifier)
+        view_name: str = self._quote_identifier(context.virtual_table_identifier)
 
         # Securely validate and quote each target column identifier
-        validated_columns = [_quote_identifier(col) for col in columns]
+        validated_columns = [self._quote_identifier(col) for col in self.columns]
         columns_csv: str = ", ".join(validated_columns)
 
         # Single-pass query comparing total rows against distinct rows
@@ -108,7 +95,7 @@ class SqlUniqueEvaluator(BaseSqlEvaluator):
             return (
                 CheckStatus.PASSED,
                 None,
-                f"Columns ({', '.join(columns)}) satisfy the unique constraint with 0 duplicates.",
+                f"Columns ({', '.join(self.columns)}) satisfy the unique constraint with 0 duplicates.",
                 {"total_rows": total_rows, "distinct_rows": distinct_rows},
             )
 
@@ -132,9 +119,33 @@ class SqlUniqueEvaluator(BaseSqlEvaluator):
         return (
             CheckStatus.FAILED,
             ReasonCode.DUPLICATES_FOUND,
-            f"Detected {duplicate_count} duplicate record(s) on columns ({', '.join(columns)}).",
+            f"Detected {duplicate_count} duplicate record(s) on columns ({', '.join(self.columns)}).",
             metrics,
         )
+
+    @staticmethod
+    def _validate_identifier(
+        identifier: str,  # Table, view, or column identifier
+    ) -> str:
+        """Validates that a value can safely be used as a SQL identifier."""
+        if not identifier:
+            raise ValueError("SQL identifier cannot be empty.")
+
+        if not _IDENTIFIER_PATTERN.fullmatch(identifier):
+            raise ValueError(
+                f"Invalid SQL identifier: '{identifier}'. "
+                "Only alphanumeric characters and underscores are permitted."
+            )
+
+        return identifier
+
+    def _quote_identifier(
+        self,
+        identifier: str,  # Raw identifier string
+    ) -> str:
+        """Produces a safely quoted SQL identifier using double quotes."""
+        validated = self._validate_identifier(identifier)
+        return f'"{validated}"'
 
 
 def evaluate_sql_unique(
@@ -143,10 +154,9 @@ def evaluate_sql_unique(
     severity: Severity = Severity.CRITICAL,
     **kwargs: Any,
 ) -> CheckResult:
-    """Convenience functional wrapper delegating to BaseSqlEvaluator.evaluate()."""
-    return SqlUniqueEvaluator().evaluate(
-        context=context,
-        severity=severity,
+    """Convenience functional wrapper delegating to BaseCheck.evaluate()."""
+    evaluator = SqlUniqueEvaluator(
         columns=columns,
-        **kwargs,
+        severity=severity,
     )
+    return evaluator.evaluate(context)

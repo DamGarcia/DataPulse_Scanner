@@ -1,30 +1,29 @@
 """Built-in validation checks for DataPulse.
 
 This module provides concrete implementations of validation checks adhering
-to the BaseCheck lifecycle contract. All checks utilize centralized domain
-exceptions, secure SQL identifier validation to prevent injection, and
-structured Ruff-compliant formatting.
+to the canonical BaseCheck lifecycle contract (pre_check -> run_check -> post_check).
+All checks utilize centralized domain exceptions, secure SQL identifier validation,
+and delegate metric wrapping and duration timing to BaseCheck.evaluate().
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from time import perf_counter
+from typing import Any
 
-from datapulse.core.checks.check_contract import BaseCheck
-from datapulse.core.checks.check_exceptions import (
+from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
     CheckValidationError,
 )
-from datapulse.core.models.common import (
+from datapulse.core.common import (
     CheckStatus,
     ReasonCode,
     Severity,
 )
-from datapulse.core.models.results import CheckResult
-from datapulse.engine.runtime_execution_context import QualityGateExecutionContext
+from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +66,7 @@ class NullCountCheck(BaseCheck):
             raise CheckConfigurationError("max_allowed_nulls must be non-negative.")
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
+        """Stage 1: Verify SQL identifiers and ensure target column exists in DuckDB catalog."""
         validate_sql_identifier(context.view_name, "view name")
         validate_sql_identifier(self.column_name, "column name")
 
@@ -89,8 +89,10 @@ class NullCountCheck(BaseCheck):
                 f"does not exist in dataset view '{context.view_name}'."
             )
 
-    def execute(self, context: QualityGateExecutionContext) -> CheckResult:
-        execution_start_time = perf_counter()
+    def run_check(
+        self, context: QualityGateExecutionContext
+    ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+        """Stage 2: Execute null-count aggregation query and return status tuple."""
         null_count_query = (
             f"SELECT COUNT(*) "
             f'FROM "{context.view_name}" '
@@ -118,21 +120,12 @@ class NullCountCheck(BaseCheck):
             f"Column '{self.column_name}' contains {null_count} NULL values "
             f"(allowed <= {self.max_allowed_nulls})."
         )
-        duration_ms = max(0, int((perf_counter() - execution_start_time) * 1000))
+        metrics = {
+            "null_count": null_count,
+            "max_allowed_nulls": self.max_allowed_nulls,
+        }
 
-        return CheckResult(
-            check_name=self.name,
-            check_type="null_count",
-            severity=self.severity,
-            status=status,
-            reason_code=failure_reason,
-            message=result_message,
-            metrics={
-                "null_count": null_count,
-                "max_allowed_nulls": self.max_allowed_nulls,
-            },
-            duration_ms=duration_ms,
-        )
+        return status, failure_reason, result_message, metrics
 
 
 class UniqueCountCheck(BaseCheck):
@@ -162,6 +155,7 @@ class UniqueCountCheck(BaseCheck):
         self.max_allowed_duplicates = max_allowed_duplicates
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
+        """Stage 1: Validate identifiers and ensure all target columns exist."""
         validate_sql_identifier(context.view_name, "view name")
         for col in self.column_names:
             validate_sql_identifier(col, "column name")
@@ -180,8 +174,10 @@ class UniqueCountCheck(BaseCheck):
                     f"{ReasonCode.COLUMN_MISSING}: Column '{col}' does not exist in dataset view '{context.view_name}'."
                 )
 
-    def execute(self, context: QualityGateExecutionContext) -> CheckResult:
-        execution_start_time = perf_counter()
+    def run_check(
+        self, context: QualityGateExecutionContext
+    ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+        """Stage 2: Execute uniqueness evaluation query and return status tuple."""
         cols_quoted = ", ".join(f'"{col}"' for col in self.column_names)
 
         # Calculate duplicate count via total rows minus distinct rows
@@ -209,21 +205,12 @@ class UniqueCountCheck(BaseCheck):
             f"Columns {self.column_names} contain {duplicate_count} duplicate records "
             f"(allowed <= {self.max_allowed_duplicates})."
         )
-        duration_ms = max(0, int((perf_counter() - execution_start_time) * 1000))
+        metrics = {
+            "duplicate_count": duplicate_count,
+            "max_allowed_duplicates": self.max_allowed_duplicates,
+        }
 
-        return CheckResult(
-            check_name=self.name,
-            check_type="unique_count",
-            severity=self.severity,
-            status=status,
-            reason_code=failure_reason,
-            message=result_message,
-            metrics={
-                "duplicate_count": duplicate_count,
-                "max_allowed_duplicates": self.max_allowed_duplicates,
-            },
-            duration_ms=duration_ms,
-        )
+        return status, failure_reason, result_message, metrics
 
 
 class RowCountCheck(BaseCheck):
@@ -248,10 +235,13 @@ class RowCountCheck(BaseCheck):
         self.max_rows = max_rows
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
+        """Stage 1: Validate dataset view identifier prior to counting."""
         validate_sql_identifier(context.view_name, "view name")
 
-    def execute(self, context: QualityGateExecutionContext) -> CheckResult:
-        execution_start_time = perf_counter()
+    def run_check(
+        self, context: QualityGateExecutionContext
+    ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+        """Stage 2: Execute row count query and return status tuple."""
         query = f'SELECT COUNT(*) FROM "{context.view_name}"'
 
         try:
@@ -276,19 +266,10 @@ class RowCountCheck(BaseCheck):
             f"Dataset row count is {row_count} "
             f"(expected bounds: min={self.min_rows}, max={self.max_rows})."
         )
-        duration_ms = max(0, int((perf_counter() - execution_start_time) * 1000))
+        metrics = {
+            "row_count": row_count,
+            "min_rows": self.min_rows,
+            "max_rows": self.max_rows,
+        }
 
-        return CheckResult(
-            check_name=self.name,
-            check_type="row_count",
-            severity=self.severity,
-            status=status,
-            reason_code=failure_reason,
-            message=result_message,
-            metrics={
-                "row_count": row_count,
-                "min_rows": self.min_rows,
-                "max_rows": self.max_rows,
-            },
-            duration_ms=duration_ms,
-        )
+        return status, failure_reason, result_message, metrics

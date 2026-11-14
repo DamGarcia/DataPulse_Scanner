@@ -39,8 +39,10 @@ def _quote_identifier(identifier: str) -> str:
 
 class SqlNotNullEvaluator(BaseCheck):
     """
-    Canonical not-null quality check inheriting from BaseCheck.
-    Enforces three-stage lifecycle orchestration (pre_check, run_check, post_check).
+    Responsibilities:
+    - Stage 1 (pre_check):Verify column existence and validate max_null_ratio parameter.
+    - Stage 2 (run_check): Execute vectorized aggregate null evaluation query and compute null ratios.
+    - Stage 3 (post_check): Enrich standardized quality-gate results.
     """
 
     def __init__(

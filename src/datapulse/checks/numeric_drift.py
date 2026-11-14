@@ -30,7 +30,11 @@ def _validate_sql_identifier(identifier: str) -> str:
 
 
 class NumericBaselineDriftEvaluator(BaseCheck):
-    """Canonical numeric drift evaluator inheriting from BaseCheck."""
+    """Responsibilities:
+    - Stage 1 (pre_check): Validate threshold bounds, column presence, and schema baseline availability.
+    - Stage 2 (run_check): Compute runtime aggregation mean stats and evaluate against baseline for drift detection.
+    - Stage 3 (post_check): Format drift evaluation metrics and enrich standardized quality-gate results with event data.
+    """
 
     def __init__(
         self,
