@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from datapulse.core.results import CheckResult
+from datapulse.core.check_result import CheckResult
 
 
 class ReportWriter:

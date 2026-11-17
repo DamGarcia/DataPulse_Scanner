@@ -1,118 +1,148 @@
-"""DataPulse Execution Engine: Orchestrates checks against DuckDB and Pandas."""
+"""DataPulse CLI: thin presentation layer over QualityGateExecutionContext.
 
-from __future__ import annotations
+The CLI loads a suite, delegates execution, renders the Run, and translates the
+domain ExitCode into a POSIX integer. It contains no validation or fail-fast logic.
+"""
 
-import hashlib
-import json
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from pathlib import Path
+from types import MappingProxyType
+from typing import Final
 
-import duckdb
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
 
-from datapulse.core.results import CheckResult, Run
+from datapulse.core.check_result import Run
+from datapulse.core.common import CheckStatus, ExitCode
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
-from datapulse.plugins.check_registry import CheckRegistry
-from datapulse.spec.specifications import (
-    CheckSpec,
-    ClusterDetectionCheckSpec,
-    DataPatternAnomalyCheckSpec,
-    LevenshteinMatchCheckSpec,
-    PluginCheckSpec,
-    SuiteSpec,
+from datapulse.spec.yaml_loader import load_suite
+
+app = typer.Typer(
+    name="datapulse",
+    help="Developer-first out-of-core data quality and observability platform.",
+    add_completion=False,
+)
+# Diagnostics go to stderr so CI can capture reports (stdout) separately from errors.
+console = Console()
+err_console = Console(stderr=True)
+
+# ExitCode is a StrEnum (domain vocabulary), so the POSIX integers are mapped explicitly here.
+_POSIX_EXIT: Final[Mapping[ExitCode, int]] = MappingProxyType(
+    {
+        ExitCode.OK: 0,
+        ExitCode.CHECKS_FAILED: 1,
+        ExitCode.RUN_ERROR: 2,
+    }
+)
+_FALLBACK_EXIT: Final[int] = _POSIX_EXIT[ExitCode.RUN_ERROR]
+
+_STATUS_STYLE: Final[Mapping[CheckStatus, str]] = MappingProxyType(
+    {
+        CheckStatus.PASSED: "green",
+        CheckStatus.FAILED: "orange",
+        CheckStatus.ERROR: "bold red",
+    }
 )
 
-if TYPE_CHECKING:
-    import pandas as pd
 
-# Plugin params are splatted next to these keywords. A collision would raise an
-# opaque "multiple values for keyword argument" TypeError, so we reject it up front.
-_RESERVED_PLUGIN_KWARGS: frozenset[str] = frozenset({"df", "severity"})
+def _to_posix(code: ExitCode) -> int:
+    """Translate a domain ExitCode to a process exit status."""
+    # Fail closed: an unmapped code must block a pipeline, never pass it.
+    return _POSIX_EXIT.get(code, _FALLBACK_EXIT)
 
 
-class ExecutionEngine:
-    """Core orchestration engine dispatching checks across the execution lifecycle."""
+def _render_run(run: Run, planned_checks: int) -> None:
+    """Print a per-check table and a summary that exposes skipped checks."""
+    table = Table(title=f"Suite: {run.suite_name}  ·  Dataset: {run.dataset_name}")
+    for column in ("Check", "Severity", "Status", "Reason", "ms"):
+        table.add_column(column)
 
-    def __init__(self, registry: CheckRegistry | None = None) -> None:
-        self.registry: CheckRegistry = registry or CheckRegistry()
+    for r in run.results:
+        style = _STATUS_STYLE[r.status]
+        table.add_row(
+            r.check_name,
+            r.severity.value,
+            f"[{style}]{r.status.value}[/{style}]",
+            r.reason_code.value if r.reason_code else "-",
+            str(r.duration_ms),
+        )
+    console.print(table)
 
-    @staticmethod
-    def _calculate_spec_hash(suite: SuiteSpec) -> str:
-        """Compute deterministic SHA256 signature of the executed SuiteSpec."""
-        spec_dict: dict[str, Any] = suite.model_dump(mode="json")
-        encoded_spec: bytes = json.dumps(spec_dict, sort_keys=True).encode("utf-8")
-        return hashlib.sha256(encoded_spec).hexdigest()
-
-    def _dispatch_check(self, check_spec: CheckSpec, df: pd.DataFrame) -> CheckResult:
-        """Route one check spec to its handler using its concrete spec class."""
-        handler = self.registry.resolve(check_spec.type)
-
-        # isinstance (not `type == "..."`) so Mypy narrows the union per branch.
-        if isinstance(check_spec, DataPatternAnomalyCheckSpec):
-            return handler(
-                df=df,
-                column=check_spec.column,
-                severity=check_spec.severity,
-                pattern=check_spec.pattern,
-                max_anomaly_ratio=check_spec.max_anomaly_ratio,
-            )
-        if isinstance(check_spec, LevenshteinMatchCheckSpec):
-            return handler(
-                df=df,
-                column=check_spec.column,
-                severity=check_spec.severity,
-                max_distance=check_spec.max_distance,
-            )
-        if isinstance(check_spec, ClusterDetectionCheckSpec):
-            # Known limitation: only the first column is evaluated; the spec allows several.
-            return handler(
-                df=df,
-                column=check_spec.columns[0],
-                severity=check_spec.severity,
-                min_cluster_similarity=check_spec.min_similarity_ratio,
-            )
-        if isinstance(check_spec, PluginCheckSpec):
-            collisions = _RESERVED_PLUGIN_KWARGS & check_spec.params.keys()
-            if collisions:
-                raise ValueError(
-                    f"plugin check {check_spec.name!r} params use reserved keys: "
-                    f"{sorted(collisions)}"
-                )
-            return handler(df=df, severity=check_spec.severity, **check_spec.params)
-
-        # Fail loudly instead of the old getattr(..., df.columns[0]) fallback, which
-        # silently evaluated the wrong column for specs that expose `columns`.
-        raise NotImplementedError(
-            f"no dispatch wired for check type {check_spec.type!r}"
+    # With fail-fast, len(results) < planned_checks is the only trace of skipped checks.
+    skipped = planned_checks - len(run.results)
+    if skipped > 0:
+        console.print(
+            f"[yellow]{skipped} of {planned_checks} checks were NOT executed "
+            f"(fail-fast stopped the run).[/yellow]"
         )
 
-    def execute_suite(self, suite: SuiteSpec, df: pd.DataFrame) -> Run:
-        """Execute all configured checks in a suite and aggregate results into a Run."""
-        started_at: datetime = datetime.now(UTC)
-        connection: duckdb.DuckDBPyConnection = duckdb.connect(database=":memory:")
-        view_name: str = f"view_{suite.dataset.name}"
 
-        try:
-            connection.register(view_name, df)
-            context = QualityGateExecutionContext(
-                duckdb_connection=connection,
-                virtual_table_identifier=view_name,
-                suite_specification=suite,
-                dataset_identifier=suite.dataset.name,
-                tabular_dataframe=df,
-            )
-            frame = context.get_in_memory_dataframe()
-            results: list[CheckResult] = [
-                self._dispatch_check(spec, frame) for spec in suite.checks
-            ]
-        finally:
-            # A raising handler must not leak the connection.
-            connection.close()
-
-        return Run.from_results(
-            suite_name=suite.name,
-            dataset_name=suite.dataset.name,
-            spec_sha256=self._calculate_spec_hash(suite),
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-            results=results,
+@app.command()
+def version() -> None:
+    """Display current DataPulse engine version."""
+    console.print(
+        Panel.fit(
+            "[bold cyan]DataPulse[/bold cyan] Engine [green]v0.1.0[/green]\n"
+            "[dim]Out-of-core Data Quality & Observability Gate[/dim]",
+            border_style="cyan",
         )
+    )
+    raise typer.Exit(code=_POSIX_EXIT[ExitCode.OK])
+
+
+@app.command()
+def run(
+    config_path: Path = typer.Argument(
+        ...,
+        help="Path to the YAML suite configuration file.",
+        exists=True,
+        file_okay=True,
+        dir_okay=False,
+        readable=True,
+        resolve_path=True,
+    ),
+    fail_fast: bool = typer.Option(
+        False,
+        "--fail-fast",
+        help="Stop after the first check that ends in ERROR (infrastructure/engine faults). "
+        "Data-quality FAILED results do not stop the run.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Validate the suite configuration without executing any checks.",
+    ),
+) -> None:
+    """Run a data-quality suite from a YAML configuration."""
+
+    # Stage 1: configuration boundary. load_suite normalizes all failures to ValueError.
+    try:
+        suite = load_suite(config_path)
+    except ValueError as exc:
+        err_console.print(f"[bold red]Configuration error:[/bold red] {exc}")
+        raise typer.Exit(code=_POSIX_EXIT[ExitCode.RUN_ERROR]) from exc
+
+    if dry_run:
+        console.print(
+            f"[green]✓[/green] Suite [bold]{suite.name}[/bold] is valid: "
+            f"{len(suite.checks)} checks against dataset [bold]{suite.dataset.name}[/bold]."
+        )
+        raise typer.Exit(code=_POSIX_EXIT[ExitCode.OK])
+
+    # Stage 2: execution. The engine converts per-check faults into ERROR results;
+    # anything that still escapes (e.g. data source cannot be opened) is a run-level fault.
+    try:
+        outcome = QualityGateExecutionContext().execute_suite(suite, fail_fast=fail_fast)
+    except Exception as exc:  # noqa: BLE001 - last-resort boundary, mapped to RUN_ERROR
+        err_console.print(f"[bold red]Execution engine error:[/bold red] {exc}")
+        raise typer.Exit(code=_POSIX_EXIT[ExitCode.RUN_ERROR]) from exc
+
+    # Stage 3: report, then exit with the code the domain model already derived.
+    _render_run(outcome, planned_checks=len(suite.checks))
+    raise typer.Exit(code=_to_posix(outcome.exit_code))
+
+
+if __name__ == "__main__":
+    app()

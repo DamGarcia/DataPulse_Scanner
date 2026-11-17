@@ -1,6 +1,6 @@
 """Defines the unified BaseCheck abstract contract combining three-stage lifecycle
-orchestration, controlled execution boundaries, timing instrumentation, and
-normalized exception handling into a single module of responsibility.
+orchestration, polymorphic spec instantiation, controlled execution boundaries,
+timing instrumentation, and normalized exception handling.
 """
 
 from __future__ import annotations
@@ -8,15 +8,22 @@ from __future__ import annotations
 import logging
 import time
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import TYPE_CHECKING, Any, Self
 
+from datapulse.core.check_result import CheckResult
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.core.results import CheckResult
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
+from datapulse.spec.specifications import CheckSpec, PluginCheckSpec
+
+if TYPE_CHECKING:
+    pass
 
 
 class BaseCheck(ABC):
     """Unified abstract contract for all DataPulse validation checks."""
+
+    # Prevent untyped plugin `params` dicts from colliding with core audit identity fields
+    _RESERVED_PLUGIN_KEYS: frozenset[str] = frozenset({"name", "severity"})
 
     def __init__(
         self,
@@ -25,11 +32,9 @@ class BaseCheck(ABC):
     ) -> None:
         """Initialize and validate check metadata constraints."""
         if not name or not name.strip():
-            # Enforce non-empty identifiers to maintain reliable audit logs
             raise ValueError("Check name cannot be empty.")
 
         if not isinstance(severity, Severity):
-            # Guarantee type safety for severity levels
             raise TypeError("severity must be a Severity value.")
 
         self._name = name.strip()
@@ -51,10 +56,43 @@ class BaseCheck(ABC):
         """Provides a logger for derived implementations."""
         return self._logger
 
+    @classmethod
+    def from_spec(
+        cls,
+        spec: CheckSpec,
+        **runtime_deps: Any,
+    ) -> Self:
+        """Construct a check instance from a declarative CheckSpec.
+
+        Default behavior:
+            Unpacks `PluginCheckSpec.params` directly into `cls(...)` so third-party
+            plugins only need to subclass `BaseCheck` and implement `pre_check` / `run_check`.
+            Built-in checks override this method to bind strongly typed spec models
+            (e.g., `NotNullCheckSpec`, `DriftCheckSpec`) and `runtime_deps`.
+        """
+        if not isinstance(spec, PluginCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} uses the default PluginCheckSpec loader and cannot "
+                f"instantiate from {type(spec).__name__}. Override `from_spec` for built-in specs."
+            )
+
+        collisions = cls._RESERVED_PLUGIN_KEYS & spec.params.keys()
+        if collisions:
+            raise ValueError(
+                f"Plugin check {spec.name!r} params use reserved keys: "
+                f"{sorted(collisions)}"
+            )
+
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            **spec.params,
+        )
+
     @abstractmethod
     def pre_check(
         self,
-        context: QualityGateExecutionContext,  # Standardized runtime execution state
+        context: QualityGateExecutionContext,
     ) -> None:
         """Validate execution prerequisites (e.g., column presence in catalog)."""
         raise NotImplementedError
@@ -62,29 +100,24 @@ class BaseCheck(ABC):
     @abstractmethod
     def run_check(
         self,
-        context: QualityGateExecutionContext,  # Standardized runtime execution state
+        context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """Execute core validation logic and return raw status tuples."""
         raise NotImplementedError
 
     def post_check(
         self,
-        context: QualityGateExecutionContext,  # Standardized runtime execution state
-        result: CheckResult,  # Canonical validation result produced by evaluate()
+        context: QualityGateExecutionContext,
+        result: CheckResult,
     ) -> CheckResult:
         """Enrich the validation result before publication."""
         return result
 
     def evaluate(
         self,
-        context: QualityGateExecutionContext,  # Standardized runtime execution state
+        context: QualityGateExecutionContext,
     ) -> CheckResult:
-        """Execute the complete check lifecycle within a controlled execution boundary.
-
-        Centralizes exception normalization across pre_check, run_check, and post_check,
-        ensuring all failures map safely to canonical CheckResult statuses.
-        """
-        # Start high-precision performance timer for SLA and telemetry tracking
+        """Execute the complete check lifecycle within a controlled execution boundary."""
         start_time = time.perf_counter()
 
         # Stage 1: Prerequisite validation
@@ -126,7 +159,6 @@ class BaseCheck(ABC):
 
         elapsed_ms = (time.perf_counter() - start_time) * 1000
 
-        # Construct initial canonical result object
         initial_result = CheckResult(
             check_name=self._name,
             check_type=self.__class__.__name__,

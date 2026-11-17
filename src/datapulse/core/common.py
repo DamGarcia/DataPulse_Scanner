@@ -53,6 +53,7 @@ class ReasonCode(StrEnum):
     COLUMN_MISSING = "COLUMN_MISSING"
     SCHEMA_CHANGED = "SCHEMA_CHANGED"
     DRIFT_EXCEEDED = "DRIFT_EXCEEDED"
+    ROW_COUNT_OUT_OF_BOUNDS = "ROW_COUNT_OUT_OF_BOUNDS"
 
     # Text, Pattern, and Reference Consistency:
     UNAPPROVED_VALUE_FOUND = (
