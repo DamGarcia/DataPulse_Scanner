@@ -6,8 +6,7 @@ import datetime
 
 from jinja2 import Environment, PackageLoader, select_autoescape
 
-from datapulse.core.common import CheckStatus, Severity
-from datapulse.core.results import CheckResult
+from datapulse.core.check_result import CheckResult
 
 
 class HtmlReportGenerator:
