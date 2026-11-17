@@ -4,7 +4,6 @@ import time
 
 import numpy as np
 import pandas as pd
-
 from datapulse.engine.evaluators.cross_table import evaluate_cross_table
 from datapulse.engine.evaluators.pattern import evaluate_patterns
 
