@@ -1,34 +1,40 @@
-"""
-Provides column-level data quality validation focused on structural
-formatting and pattern compliance checks.
+"""Provides column-level data quality validation focused on structural
+formatting and pattern compliance checks via dialect-agnostic SQL pushdown.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any
-
-import pandas as pd
+from typing import Any, Self
 
 from datapulse.checks.domain_patterns import (
-    RE_EMBEDDED_UOM,
-    RE_MULTI_SPACE,
-    RE_SPECIAL_CHAR,
-    is_valid_mdy_date,
+    EMBEDDED_UOM_PATTERN,
+    MULTI_SPACE_PATTERN,
+    SPECIAL_CHAR_PATTERN,
+    SURROUNDING_WHITESPACE_PATTERN,
 )
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.core.results import CheckResult
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
+from datapulse.spec.specifications import CheckSpec, DataPatternAnomalyCheckSpec
+
+# Strict allowlist to prevent SQL injection when interpolating table or column names
+_SAFE_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+
+# Portable SQL-compatible regex constants (replacing Python-only domain_patterns helpers)
+_SQL_MULTI_SPACE_PATTERN = r"\s{2,}"
+_SQL_SURROUNDING_WS_PATTERN = r"^\s+|\s+$"
+_SQL_SPECIAL_CHAR_PATTERN = r"[^a-zA-Z0-9\s\-_.]"
+_SQL_EMBEDDED_UOM_PATTERN = r"(?i)\b\d+(\.\d+)?\s*(mg|ml|kg|g|mcg|l)\b"
 
 
-class PatternEvaluator(BaseCheck):
-    """Evaluates column-level pattern and formatting compliance.
+class PatternComplianceCheck(BaseCheck):
+    """Evaluates column-level pattern and formatting compliance using SQL pushdown.
 
     Responsibilities:
-    - Stage 1 (pre_check): Validate target column identifier safety and presence.
-    - Stage 2 (run_check): Execute pattern compliance checks and calculate anomaly ratios.
-    - Stage 3 (post_check): Enrich standardized quality-gate results.
+    - Stage 1 (pre_check): Validate target column identifier safety and catalog presence.
+    - Stage 2 (run_check): Execute single-pass SQL pattern compliance aggregations.
+    - Stage 3 (post_check): Inherit standardized result enrichment from BaseCheck.
     """
 
     def __init__(
@@ -56,29 +62,126 @@ class PatternEvaluator(BaseCheck):
         self.max_anomaly_ratio = max_anomaly_ratio
         self.extra_kwargs = kwargs
 
+    @classmethod
+    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        """Instantiate PatternComplianceCheck from a declarative DataPatternAnomalyCheckSpec."""
+        if not isinstance(spec, DataPatternAnomalyCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} expects DataPatternAnomalyCheckSpec, got {type(spec).__name__}."
+            )
+        # Forward all optional rule flags if present on the spec rather than dropping them
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            column=spec.column,
+            pattern=spec.pattern,
+            check_whitespace=getattr(spec, "check_whitespace", True),
+            check_special_chars=getattr(spec, "check_special_chars", False),
+            check_embedded_uom=getattr(spec, "check_embedded_uom", False),
+            audit_date_formats=getattr(spec, "audit_date_formats", False),
+            max_anomaly_ratio=spec.max_anomaly_ratio,
+        )
+
+    def _format_identifier(self, identifier: str, dialect: str) -> str:
+        """Validate and quote identifiers according to the active engine dialect."""
+        if (
+            not identifier
+            or not identifier.strip()
+            or not _SAFE_IDENTIFIER_RE.match(identifier)
+        ):
+            raise ValueError(f"Invalid or unsafe SQL identifier: '{identifier}'")
+        quote_char = "`" if dialect == "databricks" else '"'
+        return ".".join(
+            f"{quote_char}{part}{quote_char}" for part in identifier.split(".")
+        )
+
     def pre_check(self, context: QualityGateExecutionContext) -> None:
-        """Stage 1: Validate structural prerequisites before running core checks.
+        """Stage 1: Validate structural prerequisites via catalog metadata before running queries.
 
         Raises:
-            ValueError: If the target column is missing from the dataset.
+            ValueError: If the column identifier is invalid or missing from the target relation.
         """
-        df = context.get_in_memory_dataframe()
         if not self.column or not self.column.strip():
             raise ValueError("Target column identifier cannot be empty.")
 
-        if self.column not in df.columns:
-            # Fail fast to prevent downstream KeyError during metric calculation
-            raise ValueError(f"Column '{self.column}' does not exist in the dataframe.")
+        self._format_identifier(context.view_name, context.dialect)
+        self._format_identifier(self.column, context.dialect)
+
+        # Query schema metadata via context instead of loading an in-memory DataFrame
+        existing_columns = context.get_table_columns()
+        if self.column not in existing_columns:
+            raise ValueError(
+                f"Column '{self.column}' does not exist in target relation '{context.view_name}'."
+            )
 
     def run_check(
         self,
         context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """Stage 2: Execute core pattern-compliance validation against the dataframe column."""
-        df = context.get_in_memory_dataframe()
-        raw_series: pd.Series = df[self.column].dropna().astype(str)
-        total_records: int = len(raw_series)
+        """Stage 2: Execute single-pass SQL pattern compliance validation against the relation."""
+        safe_table = self._format_identifier(context.view_name, context.dialect)
+        safe_col = self._format_identifier(self.column, context.dialect)
 
+        # Normalize to STRING/VARCHAR so regex predicates work uniformly on numeric/date columns
+        col_expr = f"CAST({safe_col} AS STRING)"
+        conditions: dict[str, str] = {}
+
+        if self.pattern:
+            try:
+                re.compile(self.pattern)
+            except re.error as exc:
+                raise ValueError(
+                    f"Invalid regex pattern supplied for column '{self.column}'."
+                ) from exc
+            conditions["regex_mismatch_count"] = (
+                f"NOT ({context.sql_regex_match(col_expr, self.pattern)})"
+            )
+
+        if self.check_whitespace:
+            conditions["multi_spacing_count"] = context.sql_regex_match(
+                col_expr, _SQL_MULTI_SPACE_PATTERN
+            )
+            conditions["surrounding_whitespace_count"] = context.sql_regex_match(
+                col_expr, _SQL_SURROUNDING_WS_PATTERN
+            )
+
+        if self.check_special_chars:
+            conditions["unexpected_special_chars"] = context.sql_regex_match(
+                col_expr, _SQL_SPECIAL_CHAR_PATTERN
+            )
+
+        if self.check_embedded_uom:
+            conditions["embedded_uom_count"] = context.sql_regex_match(
+                col_expr, _SQL_EMBEDDED_UOM_PATTERN
+            )
+
+        if self.audit_date_formats:
+            # Delegate dialect-specific MM/DD/YYYY validation (try_strptime vs try_to_date)
+            conditions["non_conforming_date_count"] = (
+                f"NOT ({context.sql_valid_mdy_date(col_expr)})"
+            )
+
+        # Build a single-pass SELECT so multi-terabyte Databricks tables are scanned only once
+        metric_selects = [f"COUNT({safe_col}) AS total_records"]
+        for metric_name, predicate in conditions.items():
+            metric_selects.append(
+                f"COALESCE(SUM(CASE WHEN {safe_col} IS NOT NULL AND ({predicate}) THEN 1 ELSE 0 END), 0) AS {metric_name}"
+            )
+
+        if conditions:
+            combined_predicate = " OR ".join(
+                f"({pred})" for pred in conditions.values()
+            )
+            metric_selects.append(
+                f"COALESCE(SUM(CASE WHEN {safe_col} IS NOT NULL AND ({combined_predicate}) THEN 1 ELSE 0 END), 0) AS affected_rows"
+            )
+        else:
+            metric_selects.append("0 AS affected_rows")
+
+        query = f"SELECT {', '.join(metric_selects)} FROM {safe_table}"
+        result_row = context.con.execute(query).fetchone()
+
+        total_records = int(result_row[0]) if result_row else 0
         if total_records == 0:
             return (
                 CheckStatus.PASSED,
@@ -88,87 +191,14 @@ class PatternEvaluator(BaseCheck):
             )
 
         anomalies: dict[str, int] = {}
-        affected_mask = pd.Series(False, index=raw_series.index)
+        for idx, metric_name in enumerate(conditions.keys(), start=1):
+            hits = int(result_row[idx])
+            if hits > 0:
+                anomalies[metric_name] = hits
 
-        if self.pattern:
-            try:
-                compiled_pattern = re.compile(self.pattern)
-            except re.error as exc:
-                raise ValueError(
-                    f"Invalid regex pattern supplied for column '{self.column}'."
-                ) from exc
-
-            mismatch_mask = ~raw_series.str.contains(
-                compiled_pattern,
-                regex=True,
-                na=False,
-            )
-            regex_mismatch: int = int(mismatch_mask.sum())
-
-            if regex_mismatch > 0:
-                anomalies["regex_mismatch_count"] = regex_mismatch
-                affected_mask |= mismatch_mask
-
-        if self.check_whitespace:
-            multi_space_mask = raw_series.str.contains(
-                RE_MULTI_SPACE,
-                regex=True,
-                na=False,
-            )
-            surrounding_whitespace_mask = raw_series.str.contains(
-                r"^\s+|\s+$",
-                regex=True,
-                na=False,
-            )
-
-            multi_space_hits: int = int(multi_space_mask.sum())
-            surrounding_whitespace_hits: int = int(surrounding_whitespace_mask.sum())
-
-            if multi_space_hits > 0:
-                anomalies["multi_spacing_count"] = multi_space_hits
-                affected_mask |= multi_space_mask
-
-            if surrounding_whitespace_hits > 0:
-                anomalies["surrounding_whitespace_count"] = surrounding_whitespace_hits
-                affected_mask |= surrounding_whitespace_mask
-
-        if self.check_special_chars:
-            special_mask = raw_series.str.contains(
-                RE_SPECIAL_CHAR,
-                regex=True,
-                na=False,
-            )
-            special_hits: int = int(special_mask.sum())
-
-            if special_hits > 0:
-                anomalies["unexpected_special_chars"] = special_hits
-                affected_mask |= special_mask
-
-        if self.check_embedded_uom:
-            uom_mask = raw_series.str.contains(
-                RE_EMBEDDED_UOM,
-                regex=True,
-                na=False,
-            )
-            uom_hits: int = int(uom_mask.sum())
-
-            if uom_hits > 0:
-                anomalies["embedded_uom_count"] = uom_hits
-                affected_mask |= uom_mask
-
-        if self.audit_date_formats:
-            invalid_values = {
-                value for value in raw_series.unique() if not is_valid_mdy_date(value)
-            }
-            invalid_dates: int = len(invalid_values)
-
-            if invalid_dates > 0:
-                anomalies["non_conforming_date_count"] = invalid_dates
-                affected_mask |= raw_series.isin(invalid_values)
-
-        total_violations: int = sum(anomalies.values())
-        affected_rows: int = int(affected_mask.sum())
-        anomaly_ratio: float = affected_rows / total_records
+        affected_rows = int(result_row[-1])
+        total_violations = sum(anomalies.values())
+        anomaly_ratio = affected_rows / total_records
 
         if anomaly_ratio <= self.max_anomaly_ratio:
             return (
@@ -200,24 +230,3 @@ class PatternEvaluator(BaseCheck):
             ),
             metrics,
         )
-
-
-def evaluate_patterns(
-    context: QualityGateExecutionContext,
-    column: str,
-    name: str = "pattern_audit_check",
-    severity: Severity = Severity.CRITICAL,
-    **kwargs: Any,
-) -> CheckResult:
-    """Execute pattern validation using the canonical BaseCheck framework.
-
-    Instantiates the PatternEvaluator and delegates execution through the
-    protected .evaluate() lifecycle template method.
-    """
-    evaluator = PatternEvaluator(
-        name=name,
-        severity=severity,
-        column=column,
-        **kwargs,
-    )
-    return evaluator.evaluate(context)

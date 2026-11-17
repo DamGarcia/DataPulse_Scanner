@@ -1,5 +1,5 @@
 """
-SQL-based quality gate responsible for validating column completeness
+SQL-based quality gate responsible for validating columns completeness
 requirements against datasets exposed through a DuckDB-backed execution
 context, fully aligned with the canonical BaseCheck contract.
 """
@@ -8,16 +8,16 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Sequence
-from typing import Any
+from typing import Any, Self
 
+from datapulse.checks.domain_patterns import _IDENTIFIER_PATTERN
 from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.core.results import CheckResult
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
+from datapulse.spec.specifications import CheckSpec, NotNullCheckSpec
 
-_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
+ColumnName = str
 
 def _validate_identifier(identifier: str) -> str:
     """Validates that a value can safely be used as a SQL identifier."""
@@ -25,7 +25,7 @@ def _validate_identifier(identifier: str) -> str:
         raise ValueError("SQL identifier cannot be empty.")
     if not _IDENTIFIER_PATTERN.fullmatch(identifier):
         raise ValueError(
-            f"Invalid SQL identifier: '{identifier}퀵. "
+            f"Invalid SQL identifier: '{identifier}'. "
             "Only alphanumeric characters and underscores are permitted."
         )
     return identifier
@@ -37,10 +37,10 @@ def _quote_identifier(identifier: str) -> str:
     return f'"{validated}"'
 
 
-class SqlNotNullEvaluator(BaseCheck):
+class SqlNotNullCheck(BaseCheck):
     """
     Responsibilities:
-    - Stage 1 (pre_check):Verify column existence and validate max_null_ratio parameter.
+    - Stage 1 (pre_check): Verify columns existence and validate max_null_ratio parameter.
     - Stage 2 (run_check): Execute vectorized aggregate null evaluation query and compute null ratios.
     - Stage 3 (post_check): Enrich standardized quality-gate results.
     """
@@ -49,21 +49,55 @@ class SqlNotNullEvaluator(BaseCheck):
         self,
         name: str = "not_null_aggregate_check",
         severity: Severity = Severity.CRITICAL,
-        columns: Sequence[str] | None = None,
+        *,
+        columns: tuple[ColumnName, ...],
         max_null_ratio: float = 0.0,
     ) -> None:
         super().__init__(name=name, severity=severity)
-        self.columns = list(columns) if columns else []
-        self.max_null_ratio = max_null_ratio
+
+        if not columns:
+            raise CheckConfigurationError("At least one column must be supplied.")
+
+        if (
+            not isinstance(max_null_ratio, (int, float))
+            or isinstance(max_null_ratio, bool)
+            or not math.isfinite(max_null_ratio)
+            or not 0.0 <= max_null_ratio <= 1.0
+        ):
+            raise CheckConfigurationError("max_null_ratio must be between 0.0 and 1.0.")
+
+        cleaned_columns = []
+
+        for col in columns:
+            if not col or not col.strip():
+                raise CheckConfigurationError("Column names must not be empty.")
+            cleaned_columns.append(col.strip())
+
+        self.columns = tuple(cleaned_columns)
+        self.max_null_ratio = float(max_null_ratio)
+
+    @classmethod
+    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        if not isinstance(spec, NotNullCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} expects NotNullCheckSpec, got {type(spec).__name__}."
+            )
+
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            columns=spec.columns,
+            max_null_ratio=spec.max_null_ratio,
+        )
 
     def pre_check(
         self,
         context: QualityGateExecutionContext,
     ) -> None:
-        """Stage 1: Verify structural prerequisites and column existence."""
+        """Stage 1: Verify structural prerequisites and columns existence."""
         if not self.columns:
             raise ValueError(
-                "At least one column must be supplied for not-null evaluation."
+                "At least one columns must be supplied for not-null evaluation."
             )
 
         if (
@@ -75,21 +109,21 @@ class SqlNotNullEvaluator(BaseCheck):
                 "max_null_ratio must be a finite value between 0.0 and 1.0."
             )
 
-        # Verify columns exist in the active DuckDB virtual view catalog
+        # Verify columnss exist in the active DuckDB virtual view catalog
         view_name = context.virtual_table_identifier
         schema_query = f"DESCRIBE {view_name}"
         try:
             schema_df = context.duckdb_connection.execute(schema_query).df()
-            existing_columns = set(schema_df["column_name"].tolist())
+            existing_columnss = set(schema_df["columns_name"].tolist())
         except Exception as exc:
             raise RuntimeError(
                 f"Failed to inspect view schema for '{view_name}'."
             ) from exc
 
         for col in self.columns:
-            if col not in existing_columns:
+            if col not in existing_columnss:
                 raise KeyError(
-                    f"Column '{col}' does not exist in dataset view '{view_name}'."
+                    f"columns '{col}' does not exist in dataset view '{view_name}'."
                 )
 
     def run_check(
@@ -131,20 +165,20 @@ class SqlNotNullEvaluator(BaseCheck):
                 "Dataset contains zero rows; not-null evaluation skipped.",
                 {
                     "total_rows": 0,
-                    "evaluated_columns": self.columns,
+                    "evaluated_columnss": self.columns,
                 },
             )
 
         threshold_violations: dict[str, dict[str, Any]] = {}
 
-        for index, column_name in enumerate(self.columns, start=1):
+        for index, columns_name in enumerate(self.columns, start=1):
             null_count = int(aggregate_row[index])
-            null_ratio = round(null_count / total_row_count, 4)
+            null_ratio = null_count / total_row_count
 
             if null_ratio > self.max_null_ratio:
-                threshold_violations[column_name] = {
+                threshold_violations[columns_name] = {
                     "null_count": null_count,
-                    "null_ratio": null_ratio,
+                    "null_ratio": round(null_ratio, 4),
                     "allowed_threshold": self.max_null_ratio,
                 }
 
@@ -153,12 +187,12 @@ class SqlNotNullEvaluator(BaseCheck):
                 CheckStatus.PASSED,
                 None,
                 (
-                    f"All evaluated columns comply with the configured "
+                    f"All evaluated columnss comply with the configured "
                     f"null-ratio threshold ({self.max_null_ratio})."
                 ),
                 {
                     "total_rows": total_row_count,
-                    "evaluated_columns": self.columns,
+                    "evaluated_columnss": self.columns,
                     "max_null_ratio": self.max_null_ratio,
                 },
             )
@@ -166,34 +200,16 @@ class SqlNotNullEvaluator(BaseCheck):
         metrics: dict[str, Any] = {
             "total_rows": total_row_count,
             "max_null_ratio": self.max_null_ratio,
-            "failing_column_count": len(threshold_violations),
-            "failing_columns": threshold_violations,
+            "failing_columns_count": len(threshold_violations),
+            "failing_columnss": threshold_violations,
         }
 
         return (
             CheckStatus.FAILED,
             ReasonCode.NULL_THRESHOLD_EXCEEDED,
             (
-                f"{len(threshold_violations)} column(s) exceeded "
+                f"{len(threshold_violations)} columns(s) exceeded "
                 f"the maximum null ratio of {self.max_null_ratio}."
             ),
             metrics,
         )
-
-
-def evaluate_sql_not_null(
-    context: QualityGateExecutionContext,
-    columns: Sequence[str],
-    max_null_ratio: float = 0.0,
-    severity: Severity = Severity.CRITICAL,
-    **kwargs: Any,
-) -> CheckResult:
-    """
-    Convenience wrapper invoking the canonical BaseCheck.evaluate() lifecycle.
-    """
-    checker = SqlNotNullEvaluator(
-        columns=columns,
-        max_null_ratio=max_null_ratio,
-        severity=severity,
-    )
-    return checker.evaluate(context)

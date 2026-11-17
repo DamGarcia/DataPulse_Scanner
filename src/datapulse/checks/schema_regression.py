@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
+from typing import Any, Self
 
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.core.results import CheckResult
 from datapulse.core.schema_baseline import SchemaBaseline
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
+from datapulse.spec.specifications import CheckSpec, SchemaRegressionCheckSpec
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-class SqlSchemaRegressionEvaluator(BaseCheck):
+class SchemaRegressionCheck(BaseCheck):
     """
     Evaluates schema compatibility between a runtime dataset and an approved
     SchemaBaseline under the canonical BaseCheck execution contract.
@@ -47,6 +47,22 @@ class SqlSchemaRegressionEvaluator(BaseCheck):
         super().__init__(name=name, severity=severity)
         self.schema_baseline = schema_baseline
         self.allow_added_columns = allow_added_columns
+
+    @classmethod
+    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        if not isinstance(spec, SchemaRegressionCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} expects SchemaRegressionCheckSpec, got {type(spec).__name__}."
+            )
+        baseline = runtime_deps.get("schema_baseline")
+        if baseline is None:
+            raise ValueError(f"{cls.__name__} requires 'schema_baseline' in runtime_deps.")
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            schema_baseline=baseline,
+            allow_added_columns=spec.allow_added_columns,
+        )
 
     def pre_check(
         self,
@@ -206,21 +222,3 @@ class SqlSchemaRegressionEvaluator(BaseCheck):
         """Ensure no duplicate column names exist in the runtime schema dictionary."""
         if len(columns) != len(set(columns)):
             raise ValueError("Duplicate column names detected in runtime schema.")
-
-
-def evaluate_sql_schema_regression(
-    context: QualityGateExecutionContext,  # Runtime execution context
-    schema_baseline: SchemaBaseline,  # Approved schema definition used for comparison
-    allow_added_columns: bool = True,  # Controls whether schema expansion is treated as drift
-    severity: Severity = Severity.CRITICAL,  # Severity assigned to quality gate outcome
-    **kwargs: Any,
-) -> CheckResult:
-    """
-    Functional entry point delegating to the canonical BaseCheck template method (.evaluate).
-    """
-    evaluator = SqlSchemaRegressionEvaluator(
-        schema_baseline=schema_baseline,
-        allow_added_columns=allow_added_columns,
-        severity=severity,
-    )
-    return evaluator.evaluate(context)

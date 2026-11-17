@@ -8,14 +8,13 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Self
 
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.core.events import NumericDriftEvent
-from datapulse.core.results import CheckResult
 from datapulse.core.schema_baseline import SchemaBaseline
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
+from datapulse.spec.specifications import CheckSpec, DriftCheckSpec
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +28,7 @@ def _validate_sql_identifier(identifier: str) -> str:
     return identifier
 
 
-class NumericBaselineDriftEvaluator(BaseCheck):
+class NumericBaselineDriftCheck(BaseCheck):
     """Responsibilities:
     - Stage 1 (pre_check): Validate threshold bounds, column presence, and schema baseline availability.
     - Stage 2 (run_check): Compute runtime aggregation mean stats and evaluate against baseline for drift detection.
@@ -48,6 +47,20 @@ class NumericBaselineDriftEvaluator(BaseCheck):
         self.columns = list(columns) if columns else []
         self.schema_baseline = schema_baseline
         self.threshold = threshold
+
+    @classmethod
+    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        if not isinstance(spec, DriftCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} expects DriftCheckSpec, got {type(spec).__name__}."
+            )
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            columns=spec.columns,
+            schema_baseline=runtime_deps.get("schema_baseline"),
+            threshold=spec.threshold,
+        )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         """Stage 1: Validate structural prerequisites and schema baseline availability."""
@@ -154,21 +167,3 @@ class NumericBaselineDriftEvaluator(BaseCheck):
             f"Detected statistical drift in {len(drifted_columns)} of {len(evaluated_columns)} evaluated column(s).",
             metrics,
         )
-
-
-def evaluate_numeric_drift(
-    context: QualityGateExecutionContext,
-    columns: Sequence[str],
-    schema_baseline: SchemaBaseline,
-    threshold: float = 0.15,
-    severity: Severity = Severity.CRITICAL,
-    **kwargs: Any,
-) -> CheckResult:
-    """Convenience functional wrapper invoking the canonical BaseCheck.evaluate() lifecycle"""
-    checker = NumericBaselineDriftEvaluator(
-        columns=columns,
-        schema_baseline=schema_baseline,
-        threshold=threshold,
-        severity=severity,
-    )
-    return checker.evaluate(context)

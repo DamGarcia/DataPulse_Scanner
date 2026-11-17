@@ -14,10 +14,7 @@ import logging
 import re
 import unicodedata
 from collections import defaultdict
-from typing import Any
-
-import duckdb
-import pandas as pd
+from typing import Any, Self
 
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.common import (
@@ -29,14 +26,13 @@ from datapulse.core.events import (
     ClusterLogEvent,
     ClusterLogField,
 )
-from datapulse.core.results import CheckResult
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
-from datapulse.spec.specifications import ClusterDetectionCheckSpec, SuiteSpec
+from datapulse.spec.specifications import CheckSpec, ClusterDetectionCheckSpec
 
 logger = logging.getLogger(__name__)
 
 
-class ClusterEvaluator(BaseCheck):
+class NormalizationClusterCheck(BaseCheck):
     """
     Identifies inconsistent formatting in categorical columns
     by detecting different values that normalize to the same standardized representation.
@@ -53,7 +49,7 @@ class ClusterEvaluator(BaseCheck):
     def __init__(
         self,
         column: str,  # Target categorical column to evaluate
-        name: str = "categorical_cluster_check",  # Human-readable check identifier
+        name: str = "cluster_detection",  # Human-readable check identifier
         severity: Severity = Severity.CRITICAL,  # Business impact classification
         include_cluster_values: bool = False,  # Whether to include raw variants in metrics
     ) -> None:
@@ -89,6 +85,18 @@ class ClusterEvaluator(BaseCheck):
         )
 
         return normalized.casefold().strip()
+
+    @classmethod
+    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        if not isinstance(spec, ClusterDetectionCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} expects ClusterDetectionCheckSpec, got {type(spec).__name__}."
+            )
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            column=spec.columns[0],
+        )
 
     def pre_check(
         self,
@@ -270,62 +278,3 @@ class ClusterEvaluator(BaseCheck):
             ),
             base_metrics,
         )
-
-
-def evaluate_cluster(
-    df: pd.DataFrame,  # Dataset under evaluation
-    column: str,  # Target categorical column
-    severity: Severity = Severity.CRITICAL,  # Severity assigned to check findings
-    name: str = "categorical_cluster_check",  # Check identifier name
-    include_cluster_values: bool = False,  # Option to include raw variants
-    connection: duckdb.DuckDBPyConnection
-    | None = None,  # Optional active DuckDB connection
-    spec: SuiteSpec,  # Optional suite specification
-    target_path: str = "in_memory_dataset",  # Logical dataset path identifier
-    view_name: str = "eval_view",  # Virtual table view name
-    **kwargs: Any,
-) -> CheckResult:
-    """
-    Execute normalization cluster detection by initializing the QualityGateExecutionContext
-    via initialize_context() and invoking BaseCheck.evaluate().
-
-    Returns:
-        Standardized immutable CheckResult.
-    """
-    # Initialize connection and spec safely if not provided by an orchestrator
-    active_con = connection if connection is not None else duckdb.connect(":memory:")
-    # active_spec = (
-    #     spec
-    #     if spec is not None
-    #     else SuiteSpec(
-    #         name="adhoc_cluster_suite",
-    #         checks=(
-    #             ClusterDetectionCheckSpec(
-    #                 name="adhoc_cluster_check",
-    #                 severity=severity,
-    #                 description=f"Ad-hoc cluster detection for column '{column}'",
-    #                 type="cluster_detection",
-    #                 columns=(column,),
-    #             ),
-    #         ),
-    #         dataset=df,
-    #     )
-    # )
-
-    # Construct execution context utilizing initialize_context() classmethod contract
-    context = QualityGateExecutionContext.initialize_context(
-        connection=active_con,
-        view_name=view_name,
-        spec=active_spec,
-        target_path=target_path,
-        dataframe=df,
-    )
-
-    evaluator = ClusterEvaluator(
-        column=column,
-        name=name,
-        severity=severity,
-        include_cluster_values=include_cluster_values,
-    )
-
-    return evaluator.evaluate(context)

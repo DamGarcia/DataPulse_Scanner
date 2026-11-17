@@ -1,16 +1,15 @@
 """Built-in validation checks for DataPulse.
 
-This module provides concrete implementations of validation checks adhering
-to the canonical BaseCheck lifecycle contract (pre_check -> run_check -> post_check).
-All checks utilize centralized domain exceptions, secure SQL identifier validation,
-and delegate metric wrapping and duration timing to BaseCheck.evaluate().
+Provides concrete implementations of foundational structural checks adhering
+to the canonical BaseCheck lifecycle contract (from_spec -> pre_check -> run_check -> post_check).
 """
 
 from __future__ import annotations
 
-import logging
 import re
-from typing import Any
+from typing import Annotated, Any, Self
+
+from pydantic import Field
 
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
@@ -20,22 +19,26 @@ from datapulse.core.check_exceptions import (
 )
 from datapulse.core.common import (
     CheckStatus,
+    ColumnName,
     ReasonCode,
     Severity,
 )
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
+from datapulse.spec.specifications import (
+    CheckSpec,
+    RowCountCheckSpec,
+    UniqueCheckSpec,
+)
 
-logger = logging.getLogger(__name__)
-
-# Strict identifier pattern to prevent SQL injection in DuckDB dynamic DDL/DML
+# Strict allowlist to prevent SQL injection when interpolating identifiers into DuckDB SQL
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def validate_sql_identifier(identifier: str, identifier_type: str) -> None:
-    """Validate SQL identifiers used in dynamically generated queries.
+    """Validate SQL identifiers before interpolating them into dynamic DuckDB queries.
 
-    DuckDB does not support parameterization of table, view, or column identifiers,
-    requiring rigorous regex allowlisting prior to query construction.
+    DuckDB does not support bind parameters for table, view, or column identifiers;
+    strict allowlisting prevents injection before query construction.
     """
     if not _IDENTIFIER_PATTERN.fullmatch(identifier):
         raise CheckConfigurationError(
@@ -43,144 +46,98 @@ def validate_sql_identifier(identifier: str, identifier_type: str) -> None:
         )
 
 
-class NullCountCheck(BaseCheck):
-    """Validates that the number of NULL values in a dataset column does not exceed a threshold."""
+def _fetch_view_columns(context: QualityGateExecutionContext) -> set[str]:
+    """Verify the target view exists in DuckDB and return its available column names.
 
-    def __init__(
-        self,
-        name: str,
-        severity: Severity,
-        column_name: str,
-        max_allowed_nulls: int = 0,
-    ) -> None:
-        super().__init__(name, severity)
-        self._validate_configuration(column_name, max_allowed_nulls)
-        self.column_name = column_name
-        self.max_allowed_nulls = max_allowed_nulls
+    Centralizes catalog inspection so all built-in checks fail fast with consistent
+    domain exceptions during Stage 1 (`pre_check`) before running expensive scans.
+    """
+    validate_sql_identifier(context.view_name, "view name")
 
-    @staticmethod
-    def _validate_configuration(column_name: str, max_allowed_nulls: int) -> None:
-        if not column_name or not column_name.strip():
-            raise CheckConfigurationError("column_name must not be empty.")
-        if max_allowed_nulls < 0:
-            raise CheckConfigurationError("max_allowed_nulls must be non-negative.")
+    column_lookup_query = (
+        "SELECT columns FROM information_schema.columns WHERE table_name = ?"
+    )
+    try:
+        column_rows = context.con.execute(
+            column_lookup_query, [context.view_name]
+        ).fetchall()
+    except Exception as exc:
+        raise CheckExecutionError(
+            f"Failed to query information_schema for view '{context.view_name}'."
+        ) from exc
 
-    def pre_check(self, context: QualityGateExecutionContext) -> None:
-        """Stage 1: Verify SQL identifiers and ensure target column exists in DuckDB catalog."""
-        validate_sql_identifier(context.view_name, "view name")
-        validate_sql_identifier(self.column_name, "column name")
-
-        column_lookup_query = (
-            "SELECT column_name FROM information_schema.columns WHERE table_name = ?"
-        )
-        try:
-            column_rows = context.con.execute(
-                column_lookup_query, [context.view_name]
-            ).fetchall()
-        except Exception as exc:
-            raise CheckExecutionError(
-                f"Failed to query information_schema for view '{context.view_name}'."
-            ) from exc
-
-        available_columns = {row[0] for row in column_rows}
-        if self.column_name not in available_columns:
-            raise CheckValidationError(
-                f"{ReasonCode.COLUMN_MISSING}: Configured column '{self.column_name}' "
-                f"does not exist in dataset view '{context.view_name}'."
-            )
-
-    def run_check(
-        self, context: QualityGateExecutionContext
-    ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """Stage 2: Execute null-count aggregation query and return status tuple."""
-        null_count_query = (
-            f"SELECT COUNT(*) "
-            f'FROM "{context.view_name}" '
-            f'WHERE "{self.column_name}" IS NULL'
+    if not column_rows:
+        # Raising a non-structural error lets BaseCheck.evaluate() map this to DATASET_NOT_FOUND
+        raise CheckExecutionError(
+            f"Dataset view '{context.view_name}' does not exist or has no columns."
         )
 
-        try:
-            query_result = context.con.execute(null_count_query).fetchone()
-            if query_result is None:
-                raise CheckExecutionError("Null-count query returned no result.")
-            null_count = query_result[0]
-            if not isinstance(null_count, int):
-                raise CheckExecutionError("Unexpected result type returned from query.")
-        except Exception as exc:
-            if isinstance(exc, CheckExecutionError):
-                raise
-            raise CheckExecutionError(
-                f"Failed to execute null-count validation for column '{self.column_name}'."
-            ) from exc
-
-        passed = null_count <= self.max_allowed_nulls
-        status = CheckStatus.PASSED if passed else CheckStatus.FAILED
-        failure_reason = None if passed else ReasonCode.NULL_THRESHOLD_EXCEEDED
-        result_message = (
-            f"Column '{self.column_name}' contains {null_count} NULL values "
-            f"(allowed <= {self.max_allowed_nulls})."
-        )
-        metrics = {
-            "null_count": null_count,
-            "max_allowed_nulls": self.max_allowed_nulls,
-        }
-
-        return status, failure_reason, result_message, metrics
-
+    return {row[0] for row in column_rows}
 
 class UniqueCountCheck(BaseCheck):
-    """Validates that duplicate values in specified columns do not exceed a threshold."""
+    """Validates that duplicate values across specified columns do not exceed a threshold."""
 
     def __init__(
         self,
         name: str,
         severity: Severity,
-        column_names: list[str],
+        columnss: Annotated[tuple[ColumnName, ...], Field(min_length=1)],
         max_allowed_duplicates: int = 0,
     ) -> None:
         super().__init__(name, severity)
-        if not column_names:
-            raise CheckConfigurationError("column_names list must not be empty.")
-        for col in column_names:
+        if not columnss:
+            raise CheckConfigurationError("columnss list must not be empty.")
+
+        cleaned_columns: list[str] = []
+
+        for col in columnss:
             if not col or not col.strip():
                 raise CheckConfigurationError(
                     "Column names within list must not be empty."
                 )
+            cleaned_columns.append(col.strip())
+
         if max_allowed_duplicates < 0:
             raise CheckConfigurationError(
                 "max_allowed_duplicates must be non-negative."
             )
 
-        self.column_names = column_names
+        self.columnss = tuple(cleaned_columns)
         self.max_allowed_duplicates = max_allowed_duplicates
 
+    @classmethod
+    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        """Bind a strongly typed UniqueCheckSpec into a UniqueCountCheck instance."""
+        if not isinstance(spec, UniqueCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} requires UniqueCheckSpec, got {type(spec).__name__}."
+            )
+
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            columnss=spec.columns,
+            max_allowed_duplicates=getattr(spec, "max_allowed_duplicates", 0),
+        )
+
     def pre_check(self, context: QualityGateExecutionContext) -> None:
-        """Stage 1: Validate identifiers and ensure all target columns exist."""
-        validate_sql_identifier(context.view_name, "view name")
-        for col in self.column_names:
+        """Stage 1: Validate all target identifiers and verify columns exist in catalog."""
+        for col in self.columnss:
             validate_sql_identifier(col, "column name")
 
-        column_lookup_query = (
-            "SELECT column_name FROM information_schema.columns WHERE table_name = ?"
-        )
-        column_rows = context.con.execute(
-            column_lookup_query, [context.view_name]
-        ).fetchall()
-        available_columns = {row[0] for row in column_rows}
-
-        for col in self.column_names:
+        available_columns = _fetch_view_columns(context)
+        for col in self.columnss:
             if col not in available_columns:
                 raise CheckValidationError(
-                    f"{ReasonCode.COLUMN_MISSING}: Column '{col}' does not exist in dataset view '{context.view_name}'."
+                    f"{ReasonCode.COLUMN_MISSING}: Column '{col}' "
+                    f"does not exist in dataset view '{context.view_name}'."
                 )
 
     def run_check(
         self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """Stage 2: Execute uniqueness evaluation query and return status tuple."""
-        cols_quoted = ", ".join(f'"{col}"' for col in self.column_names)
-
-        # Calculate duplicate count via total rows minus distinct rows
+        """Stage 2: Execute duplicate-count query and return raw outcome tuple."""
+        cols_quoted = ", ".join(f'"{col}"' for col in self.columnss)
         query = (
             f'SELECT (SELECT COUNT(*) FROM "{context.view_name}") - '
             f'(SELECT COUNT(*) FROM (SELECT DISTINCT {cols_quoted} FROM "{context.view_name}"))'
@@ -188,8 +145,10 @@ class UniqueCountCheck(BaseCheck):
 
         try:
             query_result = context.con.execute(query).fetchone()
-            if query_result is None:
-                raise CheckExecutionError("Duplicate-count query returned no result.")
+            if query_result is None or not isinstance(query_result[0], int):
+                raise CheckExecutionError(
+                    "Duplicate-count query returned an invalid result."
+                )
             duplicate_count = query_result[0]
         except Exception as exc:
             if isinstance(exc, CheckExecutionError):
@@ -202,7 +161,7 @@ class UniqueCountCheck(BaseCheck):
         status = CheckStatus.PASSED if passed else CheckStatus.FAILED
         failure_reason = None if passed else ReasonCode.DUPLICATES_FOUND
         result_message = (
-            f"Columns {self.column_names} contain {duplicate_count} duplicate records "
+            f"Columns {self.columnss} contain {duplicate_count} duplicate records "
             f"(allowed <= {self.max_allowed_duplicates})."
         )
         metrics = {
@@ -234,20 +193,34 @@ class RowCountCheck(BaseCheck):
         self.min_rows = min_rows
         self.max_rows = max_rows
 
+    @classmethod
+    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        """Bind a strongly typed RowCountCheckSpec into a RowCountCheck instance."""
+        if not isinstance(spec, RowCountCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} requires RowCountCheckSpec, got {type(spec).__name__}."
+            )
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            min_rows=spec.min_rows,
+            max_rows=spec.max_rows,
+        )
+
     def pre_check(self, context: QualityGateExecutionContext) -> None:
-        """Stage 1: Validate dataset view identifier prior to counting."""
-        validate_sql_identifier(context.view_name, "view name")
+        """Stage 1: Verify view identifier safety and confirm view exists in DuckDB catalog."""
+        _fetch_view_columns(context)
 
     def run_check(
         self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """Stage 2: Execute row count query and return status tuple."""
+        """Stage 2: Execute row count query and return raw outcome tuple."""
         query = f'SELECT COUNT(*) FROM "{context.view_name}"'
 
         try:
             query_result = context.con.execute(query).fetchone()
-            if query_result is None:
-                raise CheckExecutionError("Row count query returned no result.")
+            if query_result is None or not isinstance(query_result[0], int):
+                raise CheckExecutionError("Row count query returned an invalid result.")
             row_count = query_result[0]
         except Exception as exc:
             if isinstance(exc, CheckExecutionError):
@@ -261,7 +234,8 @@ class RowCountCheck(BaseCheck):
             passed = False
 
         status = CheckStatus.PASSED if passed else CheckStatus.FAILED
-        failure_reason = None if passed else ReasonCode.SCHEMA_CHANGED
+        # Use a volume/threshold reason code rather than SCHEMA_CHANGED
+        failure_reason = None if passed else ReasonCode.ROW_COUNT_OUT_OF_BOUNDS
         result_message = (
             f"Dataset row count is {row_count} "
             f"(expected bounds: min={self.min_rows}, max={self.max_rows})."

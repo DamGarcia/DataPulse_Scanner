@@ -13,10 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
-
-import duckdb
-import pandas as pd
+from typing import Any, Self
 
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.common import (
@@ -25,9 +22,8 @@ from datapulse.core.common import (
     Severity,
 )
 from datapulse.core.events import LevenshteinNearMatchEvent
-from datapulse.core.results import CheckResult
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
-from datapulse.spec.specifications import SuiteSpec
+from datapulse.spec.specifications import CheckSpec, LevenshteinNearMatchCheckSpec
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +66,7 @@ def lev_distance(left: str, right: str) -> int:
     return previous_row[-1]
 
 
-class LevenshteinEvaluator(BaseCheck):
+class LevenshteinNearMatchCheck(BaseCheck):
     """
     Detects typographical near-matches among distinct values in a column.
 
@@ -116,6 +112,19 @@ class LevenshteinEvaluator(BaseCheck):
         return (
             left_non_numeric == right_non_numeric
             and left_numeric_tokens != right_numeric_tokens
+        )
+
+    @classmethod
+    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        if not isinstance(spec, LevenshteinNearMatchCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} expects LevenshteinMatchCheckSpec, got {type(spec).__name__}."
+            )
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            column=spec.column,
+            max_distance=spec.max_distance,
         )
 
     def pre_check(
@@ -302,35 +311,3 @@ class LevenshteinEvaluator(BaseCheck):
             f"Detected {len(near_match_pairs)} typographical near-match anomaly pair(s) in column '{self.column}'.",
             metrics,
         )
-
-
-def evaluate_levenshtein(
-    connection: duckdb.DuckDBPyConnection,  # Explicit active DuckDB connection
-    spec: SuiteSpec,  # Validated declarative suite specification
-    df: pd.DataFrame,  # Source DataFrame for algorithmic evaluation
-    column: str,  # Column targeted for Levenshtein distance analysis
-    severity: Severity,  # Severity assigned upon validation failure
-    **kwargs: Any,  # Additional configuration (e.g., max_distance)
-) -> CheckResult:
-    """Execute the Levenshtein near-match evaluator via the canonical BaseCheck interface."""
-
-    # Initialize execution context statically using explicit runtime handles instead of unbound 'self' references
-    context = QualityGateExecutionContext.initialize_context(
-        connection=connection,
-        view_name="view_levenshtein_evaluation",
-        spec=spec,
-        target_path="in_memory_dataset",
-        dataframe=df,
-    )
-
-    # Instantiate the concrete LevenshteinEvaluator subclass adhering to BaseCheck contract
-    evaluator = LevenshteinEvaluator(
-        name="levenshtein_near_match_check",
-        column=column,
-        severity=severity,
-        max_distance=kwargs.get("max_distance", 1),
-        max_distinct_threshold=kwargs.get("max_distinct_threshold", 2000),
-    )
-
-    # Delegate execution to BaseCheck.evaluate() to capture precise duration_ms and normalized exceptions
-    return evaluator.evaluate(context)

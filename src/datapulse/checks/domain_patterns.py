@@ -1,60 +1,84 @@
-"""
-Provides reusable regular expressions and validation utilities used by
-data quality, normalization, and ingestion workflows.
+"""Reusable regular expressions and validation utilities for DataPulse workflows.
 
 Responsibilities:
-- Detect formatting anomalies that commonly impact matching operations.
-- Identify Unicode typography characters that may introduce data quality issues.
-- Classify common date string formats.
-- Validate strict domain-specific date requirements.
+- Expose dialect-portable raw regex strings as the single source of truth for
+  SQL pushdown checks (DuckDB, Databricks Unity Catalog) and Python evaluators.
+- Provide pre-compiled ``re.Pattern`` aliases for zero-overhead Python matching.
+- Detect Unicode typography characters that break joins or string normalization.
+- Classify common date string formats and validate strict MM/DD/YYYY dates.
 
 Design Considerations:
-- All regular expressions are compiled once at module import time.
-- Patterns are intentionally simple to avoid regex backtracking risks.
-- Validation functions do not mutate input values.
-- Logging is limited to sanitized diagnostic information to avoid
-  accidental disclosure of business or user-provided data.
-
-This module performs validation and detection only.
+- All regex strings avoid PCRE-only constructs (lookbehinds, backreferences,
+  POSIX bracket classes like ``[:alnum:]``) so patterns behave identically in
+  DuckDB (RE2) and Databricks SQL (Java regex / Photon RE2).
+- Validation functions are pure, stateless, and never mutate caller inputs.
+- Diagnostic logs emit metadata only (never raw field values) to prevent PII leaks.
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from datetime import date
+from datetime import datetime
+
+__all__ = [
+    "CRITERIA_SYMBOLS_PATTERN",
+    "DATE_FORMAT_PATTERNS",
+    "EMBEDDED_UOM_PATTERN",
+    "MDY_DATE_FORMAT",
+    "MDY_DATE_PATTERN",
+    "MULTI_SPACE_PATTERN",
+    "RE_CRITERIA_SYMBOLS",
+    "RE_EMBEDDED_UOM",
+    "RE_MULTI_SPACE",
+    "RE_SLASH_SPACING",
+    "RE_SPECIAL_CHAR",
+    "RE_SURROUNDING_WHITESPACE",
+    "SLASH_SPACING_PATTERN",
+    "SPECIAL_CHARACTER_FLAGS",
+    "SPECIAL_CHAR_PATTERN",
+    "SURROUNDING_WHITESPACE_PATTERN",
+    "detect_date_format",
+    "inspect_special_characters",
+    "is_valid_mdy_date",
+]
 
 logger = logging.getLogger(__name__)
 
-# Formatting anomaly detection patterns
+# =====================================================================
+# 1. Canonical Raw Regex Strings (Single Source of Truth: SQL & Python)
+# =====================================================================
+# Keep patterns strictly compatible with both RE2 (DuckDB/Photon) and Java regex (Databricks).
+MULTI_SPACE_PATTERN: str = r"\s{2,}"
+SURROUNDING_WHITESPACE_PATTERN: str = r"^\s+|\s+$"
+SPECIAL_CHAR_PATTERN: str = r"[^a-zA-Z0-9\s\-_.]"
+EMBEDDED_UOM_PATTERN: str = r"(?i)\b\d+(\.\d+)?\s*(mg|ml|kg|g|mcg|l)\b"
 
-RE_MULTI_SPACE = re.compile(r" {2,}")
+# Literal UTF-8 symbols (>=, <=, en-dash) are portable across Python, DuckDB RE2, and Java regex.
+CRITERIA_SYMBOLS_PATTERN: str = r"[≥≤–]|\d\s+%"
+SLASH_SPACING_PATTERN: str = r"\d\s*/\s*\d"
 
-RE_SPECIAL_CHAR = re.compile(r"[\u2013\u2014\u2018\u2019\u201c\u201d\u00ae\u00a0]")
+# Canonical date format metadata shared across Python validators and SQL pushdown helpers.
+MDY_DATE_FORMAT: str = "%m/%d/%Y"
+MDY_DATE_PATTERN: str = r"^\d{2}/\d{2}/\d{4}$"
 
-RE_EMBEDDED_UOM = re.compile(
-    r"^[0-9.\-\s]+"
-    r"(mg/[mM][lL]"
-    r"|\s*%\s*$"
-    r"|\s*[pP][hH]$"
-    r"|\s*[kK][dD][aA]$"
-    r"|\s*[cC][fF][uU]$"
-    r"|\s*[mM][pP][aA]$"
-    r"|\s*[cC][pP]$)"
-)
+# =====================================================================
+# 2. Pre-Compiled Python Patterns (Derived from Canonical Strings)
+# =====================================================================
+RE_MULTI_SPACE: re.Pattern[str] = re.compile(MULTI_SPACE_PATTERN)
+RE_SURROUNDING_WHITESPACE: re.Pattern[str] = re.compile(SURROUNDING_WHITESPACE_PATTERN)
+RE_SPECIAL_CHAR: re.Pattern[str] = re.compile(SPECIAL_CHAR_PATTERN)
+RE_EMBEDDED_UOM: re.Pattern[str] = re.compile(EMBEDDED_UOM_PATTERN)
+RE_CRITERIA_SYMBOLS: re.Pattern[str] = re.compile(CRITERIA_SYMBOLS_PATTERN)
+RE_SLASH_SPACING: re.Pattern[str] = re.compile(SLASH_SPACING_PATTERN)
 
-RE_CRITERIA_SYMBOLS = re.compile(r"[\u2265\u2264\u2013]|\d\s+%")
-
-RE_SLASH_SPACING = re.compile(r"\d\s*/\s*\d")
-
-
-# Date format classification patterns.
-#
-# These patterns are intended for format recognition only and should not
-# be treated as calendar validation.
-
+# =====================================================================
+# 3. Date Format Classification & Typography Lookup Tables
+# =====================================================================
+# Structural format recognition only; does not guarantee valid calendar dates (e.g., Feb 30).
 DATE_FORMAT_PATTERNS: dict[str, re.Pattern[str]] = {
     "YYYY-MM-DD": re.compile(r"^\d{4}-\d{2}-\d{2}$"),
+    "MM/DD/YYYY": re.compile(MDY_DATE_PATTERN),
     "DD/MM/YYYY": re.compile(r"^\d{2}/\d{2}/\d{4}$"),
     "DD-Mon-YYYY": re.compile(r"^\d{1,2}-[A-Za-z]{3}-\d{4}$"),
     "DD Mon YYYY": re.compile(r"^\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}$"),
@@ -63,10 +87,7 @@ DATE_FORMAT_PATTERNS: dict[str, re.Pattern[str]] = {
     "DD.MM.YYYY": re.compile(r"^\d{2}\.\d{2}\.\d{4}$"),
 }
 
-
-# Centralized mapping ensures the regex definition and descriptive
-# reporting remain synchronized.
-
+# Maps typographic Unicode code points to human-readable diagnostic messages.
 SPECIAL_CHARACTER_FLAGS: dict[str, str] = {
     "\u2013": "en-dash instead of hyphen",
     "\u2014": "em-dash instead of hyphen",
@@ -79,89 +100,35 @@ SPECIAL_CHARACTER_FLAGS: dict[str, str] = {
 }
 
 
-def is_valid_mdy_date(
-    value: str,  # Candidate date string
-) -> bool:
-    """
-    Validate a date using strict M/d/yyyy formatting rules.
+# =====================================================================
+# 4. Pure Python Validation & Classification Helpers
+# =====================================================================
+def is_valid_mdy_date(value: str) -> bool:
+    """Validate whether a string represents a real calendar date in MM/DD/YYYY format.
 
-    Business Rules:
-    - Month and day must not contain leading zeros.
-    - Year must contain exactly four digits.
-    - Accepted year range is 1900-2100 inclusive.
-    - Input must represent a valid calendar date.
-
-    Examples:
-        1/5/2024   -> True
-        01/5/2024  -> False
-        2/29/2024  -> True
-        2/29/2023  -> False
+    Args:
+        value: Candidate date string to validate.
 
     Returns:
-        True when the value satisfies all formatting and calendar
-        validation requirements; otherwise False.
+        True if ``value`` parses cleanly as a valid MM/DD/YYYY calendar date; False otherwise.
     """
     if not isinstance(value, str):
-        logger.debug(
-            "Date validation failed: unsupported input type",
-            extra={"input_type": type(value).__name__},
-        )
         return False
-
-    parts = value.strip().split("/")
-
-    if len(parts) != 3:
-        return False
-
-    month_s, day_s, year_s = parts
-
-    # Business requirement: no zero-padded month/day values.
-    if len(month_s) > 1 and month_s.startswith("0"):
-        return False
-
-    if len(day_s) > 1 and day_s.startswith("0"):
-        return False
-
-    if len(year_s) != 4:
-        return False
-
     try:
-        month = int(month_s)
-        day = int(day_s)
-        year = int(year_s)
+        datetime.strptime(value.strip(), MDY_DATE_FORMAT)
+        return True
     except ValueError:
         return False
 
-    if not 1900 <= year <= 2100:
-        return False
 
-    try:
-        date(year, month, day)
-    except ValueError:
-        return False
+def inspect_special_characters(value: str) -> list[str]:
+    """Detect Unicode typography characters known to cause join or normalization mismatches.
 
-    return True
-
-
-def inspect_special_characters(
-    value: str,  # Text value to inspect
-) -> list[str]:
-    """
-    Detect Unicode typography characters known to cause matching,
-    normalization, or interoperability issues.
-
-    These characters are frequently introduced by word processors,
-    document exports, copy/paste operations, and external vendor
-    systems that use typographic punctuation rather than plain ASCII.
+    Args:
+        value: Text value to inspect.
 
     Returns:
-        A list of human-readable issue descriptions. An empty list
-        indicates no supported special-character issues were found.
-
-    Notes:
-        - The input value is not modified.
-        - Duplicate findings are removed.
-        - Returned messages are intended for validation reporting.
+        Sorted list of unique human-readable issue descriptions, or an empty list if clean.
     """
     if not isinstance(value, str):
         logger.debug(
@@ -170,33 +137,32 @@ def inspect_special_characters(
         )
         return []
 
-    findings: set[str] = set()
-
-    for character, description in SPECIAL_CHARACTER_FLAGS.items():
-        if character in value:
-            findings.add(description)
-
+    findings = {
+        description
+        for character, description in SPECIAL_CHARACTER_FLAGS.items()
+        if character in value
+    }
     return sorted(findings)
 
 
-def detect_date_format(
-    value: str,  # Candidate date string
-) -> str | None:
-    """
-    Identify the first matching supported date format.
+def detect_date_format(value: str) -> str | None:
+    """Identify the first matching structural date format pattern for a candidate string.
 
-    This function performs format classification only and does not
-    validate whether the date represents a valid calendar value.
+    Note:
+        Because ``MM/DD/YYYY`` and ``DD/MM/YYYY`` share the same numeric shape
+        (``^\\d{2}/\\d{2}/\\d{4}$``), ambiguous slash-separated dates will match
+        ``MM/DD/YYYY`` first based on dictionary insertion order.
+
+    Args:
+        value: Candidate date string.
 
     Returns:
-        The format name from DATE_FORMAT_PATTERNS when a match is found;
-        otherwise None.
+        Matching format label from ``DATE_FORMAT_PATTERNS``, or None if unrecognized.
     """
     if not isinstance(value, str):
         return None
 
     candidate = value.strip()
-
     for format_name, pattern in DATE_FORMAT_PATTERNS.items():
         if pattern.fullmatch(candidate):
             return format_name

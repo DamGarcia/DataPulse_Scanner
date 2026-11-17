@@ -5,12 +5,12 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Self
 
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.core.results import CheckResult
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
+from datapulse.spec.specifications import CheckSpec, UniqueCheckSpec
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-class SqlUniqueEvaluator(BaseCheck):
+class SqlUniqueCheck(BaseCheck):
     """
     Evaluates that column values or column combinations contain zero duplicate records
     under the canonical BaseCheck execution contract.
@@ -38,6 +38,18 @@ class SqlUniqueEvaluator(BaseCheck):
                 "At least one column must be supplied for uniqueness evaluation."
             )
         self.columns = list(columns)
+
+    @classmethod
+    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        if not isinstance(spec, UniqueCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} expects UniqueCheckSpec, got {type(spec).__name__}."
+            )
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            columns=spec.columns,
+        )
 
     def pre_check(
         self,
@@ -149,17 +161,3 @@ class SqlUniqueEvaluator(BaseCheck):
         """Produces a safely double-quoted SQL identifier to neutralize reserved keyword collisions."""
         validated = self._validate_identifier(identifier)
         return f'"{validated}"'
-
-
-def evaluate_sql_unique(
-    context: QualityGateExecutionContext,
-    columns: Sequence[str],
-    severity: Severity = Severity.CRITICAL,
-    **kwargs: Any,
-) -> CheckResult:
-    """Convenience functional wrapper delegating to BaseCheck.evaluate()."""
-    evaluator = SqlUniqueEvaluator(
-        columns=columns,
-        severity=severity,
-    )
-    return evaluator.evaluate(context)

@@ -10,9 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from difflib import SequenceMatcher
-from typing import Any
-
-import pandas as pd
+from typing import Any, Self
 
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.common import (
@@ -20,8 +18,8 @@ from datapulse.core.common import (
     ReasonCode,
     Severity,
 )
-from datapulse.core.results import CheckResult
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
+from datapulse.spec.specifications import CheckSpec, CrossTableComparisonCheckSpec
 
 MAX_DIAGNOSTIC_VALUES = 50
 MAX_UNAPPROVED_SAMPLE = 10
@@ -56,7 +54,7 @@ def find_best_match(
     return best_match, best_score
 
 
-class ReferenceDomainEvaluator(BaseCheck):
+class ReferenceDomainCheck(BaseCheck):
     """Validates dataset values against an approved reference domain.
 
     Responsibilities:
@@ -91,6 +89,25 @@ class ReferenceDomainEvaluator(BaseCheck):
             normalize_domain_value(v) for v in self.approved_values
         }
         self._approved_display_values = [str(v).strip() for v in self.approved_values]
+
+    @classmethod
+    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        if not isinstance(spec, CrossTableComparisonCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} expects CrossTableComparisonCheckSpec, got {type(spec).__name__}."
+            )
+        approved_values = runtime_deps.get("approved_values")
+        if approved_values is None:
+            raise ValueError(
+                f"{cls.__name__} requires 'approved_values' in runtime_deps."
+            )
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            column=spec.compare_columns[0],
+            approved_values=approved_values,
+            max_mismatch_ratio=spec.max_mismatch_ratio,
+        )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         """Stage 1: Validate structural prerequisites before core execution.
@@ -187,26 +204,3 @@ class ReferenceDomainEvaluator(BaseCheck):
             f"Found {len(unapproved_values)} unapproved distinct value(s) in column '{self.column}'.",
             metrics,
         )
-
-
-def evaluate_reference_domain(
-    context: QualityGateExecutionContext,
-    column: str,
-    approved_values: Iterable[str],
-    name: str = "reference_domain_validation",
-    severity: Severity = Severity.CRITICAL,
-    **kwargs: Any,
-) -> CheckResult:
-    """Functional entry point for reference-domain validation.
-
-    Instantiates the ReferenceDomainEvaluator and delegates execution through
-    the protected .evaluate() lifecycle template method.
-    """
-    evaluator = ReferenceDomainEvaluator(
-        name=name,
-        severity=severity,
-        column=column,
-        approved_values=approved_values,
-        **kwargs,
-    )
-    return evaluator.evaluate(context)
