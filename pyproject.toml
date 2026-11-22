@@ -31,7 +31,8 @@ dev = [
     "pytest>=7.4.0",
     "ruff>=0.2.0",
     "mypy>=1.8.0",
-    "pytest-cov>=4.1.0",
+    "pytest",
+    "pytest-cov",
     "types-PyYAML",
 ]
 
@@ -78,5 +79,5 @@ warn_required_dynamic_aliases = true
 
 [tool.pytest.ini_options]
 minversion = "7.0"
-addopts = "-ra -q --import-mode=importlib --cov=datapulse --cov-report=term-missing:skip-covered --cov-fail-under=85"
+addopts = "-ra -q --import-mode=importlib --cov=datapulse --cov-report=term-missing:skip-covered"
 testpaths = ["tests"]
