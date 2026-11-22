@@ -14,18 +14,15 @@ from datapulse.checks.domain_patterns import (
     SURROUNDING_WHITESPACE_PATTERN,
 )
 from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.sql_utils import (
+    quote_column,
+    quote_relation,
+    validate_identifier,
+)
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, DataPatternAnomalyCheckSpec
-
-# Strict allowlist to prevent SQL injection when interpolating table or column names
-_SAFE_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
-
-# Portable SQL-compatible regex constants (replacing Python-only domain_patterns helpers)
-_SQL_MULTI_SPACE_PATTERN = r"\s{2,}"
-_SQL_SURROUNDING_WS_PATTERN = r"^\s+|\s+$"
-_SQL_SPECIAL_CHAR_PATTERN = r"[^a-zA-Z0-9\s\-_.]"
-_SQL_EMBEDDED_UOM_PATTERN = r"(?i)\b\d+(\.\d+)?\s*(mg|ml|kg|g|mcg|l)\b"
 
 
 class PatternComplianceCheck(BaseCheck):
@@ -69,7 +66,6 @@ class PatternComplianceCheck(BaseCheck):
             raise TypeError(
                 f"{cls.__name__} expects DataPatternAnomalyCheckSpec, got {type(spec).__name__}."
             )
-        # Forward all optional rule flags if present on the spec rather than dropping them
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -82,35 +78,49 @@ class PatternComplianceCheck(BaseCheck):
             max_anomaly_ratio=spec.max_anomaly_ratio,
         )
 
-    def _format_identifier(self, identifier: str, dialect: str) -> str:
-        """Validate and quote identifiers according to the active engine dialect."""
-        if (
-            not identifier
-            or not identifier.strip()
-            or not _SAFE_IDENTIFIER_RE.match(identifier)
-        ):
-            raise ValueError(f"Invalid or unsafe SQL identifier: '{identifier}'")
-        quote_char = "`" if dialect == "databricks" else '"'
+    @staticmethod
+    def _quote_for_dialect(
+        identifier: str,
+        dialect: str,
+        *,
+        is_relation: bool = False,
+    ) -> str:
+        """Validate via sql_utils primitives and quote for DuckDB (`"`) or Databricks (`` ` ``)."""
+        if dialect != "databricks":
+            return (
+                quote_relation(identifier) if is_relation else quote_column(identifier)
+            )
+
+        if not isinstance(identifier, str) or not identifier.strip():
+            raise CheckConfigurationError("SQL identifier cannot be empty.")
+
+        if not is_relation:
+            validated = validate_identifier(identifier, kind="column")
+            return f"`{validated.replace('`', '``')}`"
+
+        parts = identifier.split(".")
+        if len(parts) not in (1, 3):
+            raise CheckConfigurationError(
+                f"Invalid view name: '{identifier}'. Must be a single identifier "
+                "or a 3-part Unity Catalog identifier ('catalog.schema.table')."
+            )
+        kinds = ("view",) if len(parts) == 1 else ("catalog", "schema", "table")
         return ".".join(
-            f"{quote_char}{part}{quote_char}" for part in identifier.split(".")
+            f"`{validate_identifier(part, kind=kind).replace('`', '``')}`"
+            for part, kind in zip(parts, kinds, strict=True)
         )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         """Stage 1: Validate structural prerequisites via catalog metadata before running queries.
 
         Raises:
-            ValueError: If the column identifier is invalid or missing from the target relation.
+            CheckConfigurationError: If the column identifier is invalid or missing from the relation.
+            CheckExecutionError: If catalog inspection fails or the target relation has no columns.
         """
-        if not self.column or not self.column.strip():
-            raise ValueError("Target column identifier cannot be empty.")
-
-        self._format_identifier(context.view_name, context.dialect)
-        self._format_identifier(self.column, context.dialect)
-
-        # Query schema metadata via context instead of loading an in-memory DataFrame
+        self._quote_for_dialect(self.column, context.dialect, is_relation=False)
         existing_columns = context.get_table_columns()
         if self.column not in existing_columns:
-            raise ValueError(
+            raise CheckConfigurationError(
                 f"Column '{self.column}' does not exist in target relation '{context.view_name}'."
             )
 
@@ -119,8 +129,16 @@ class PatternComplianceCheck(BaseCheck):
         context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """Stage 2: Execute single-pass SQL pattern compliance validation against the relation."""
-        safe_table = self._format_identifier(context.view_name, context.dialect)
-        safe_col = self._format_identifier(self.column, context.dialect)
+        safe_table = self._quote_for_dialect(
+            context.view_name,
+            context.dialect,
+            is_relation=True,
+        )
+        safe_col = self._quote_for_dialect(
+            self.column,
+            context.dialect,
+            is_relation=False,
+        )
 
         # Normalize to STRING/VARCHAR so regex predicates work uniformly on numeric/date columns
         col_expr = f"CAST({safe_col} AS STRING)"
@@ -130,7 +148,7 @@ class PatternComplianceCheck(BaseCheck):
             try:
                 re.compile(self.pattern)
             except re.error as exc:
-                raise ValueError(
+                raise CheckConfigurationError(
                     f"Invalid regex pattern supplied for column '{self.column}'."
                 ) from exc
             conditions["regex_mismatch_count"] = (
@@ -139,20 +157,20 @@ class PatternComplianceCheck(BaseCheck):
 
         if self.check_whitespace:
             conditions["multi_spacing_count"] = context.sql_regex_match(
-                col_expr, _SQL_MULTI_SPACE_PATTERN
+                col_expr, MULTI_SPACE_PATTERN
             )
             conditions["surrounding_whitespace_count"] = context.sql_regex_match(
-                col_expr, _SQL_SURROUNDING_WS_PATTERN
+                col_expr, SURROUNDING_WHITESPACE_PATTERN
             )
 
         if self.check_special_chars:
             conditions["unexpected_special_chars"] = context.sql_regex_match(
-                col_expr, _SQL_SPECIAL_CHAR_PATTERN
+                col_expr, SPECIAL_CHAR_PATTERN
             )
 
         if self.check_embedded_uom:
             conditions["embedded_uom_count"] = context.sql_regex_match(
-                col_expr, _SQL_EMBEDDED_UOM_PATTERN
+                col_expr, EMBEDDED_UOM_PATTERN
             )
 
         if self.audit_date_formats:

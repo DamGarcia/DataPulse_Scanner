@@ -6,27 +6,18 @@ baseline using aggregate statistics computed in DuckDB, aligned with BaseCheck.
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Sequence
 from typing import Any, Self
 
 from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
 from datapulse.core.schema_baseline import SchemaBaseline
+from datapulse.core.sql_utils import quote_column, quote_relation
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, DriftCheckSpec
 
 logger = logging.getLogger(__name__)
-
-_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-
-
-def _validate_sql_identifier(identifier: str) -> str:
-    """Validates a SQL identifier before interpolation into a query."""
-    if not _IDENTIFIER_PATTERN.fullmatch(identifier):
-        raise ValueError(f"Invalid SQL identifier: {identifier!r}")
-    return identifier
-
 
 class NumericBaselineDriftCheck(BaseCheck):
     """Responsibilities:
@@ -73,21 +64,13 @@ class NumericBaselineDriftCheck(BaseCheck):
         if self.schema_baseline is None:
             raise ValueError("schema_baseline must be provided for drift evaluation.")
 
-        view_name = _validate_sql_identifier(context.virtual_table_identifier)
-        schema_query = f"DESCRIBE {view_name}"
-        try:
-            schema_df = context.duckdb_connection.execute(schema_query).df()
-            existing_columns = set(schema_df["column_name"].tolist())
-        except Exception as exc:
-            raise RuntimeError(
-                f"Failed to inspect view schema for '{view_name}'."
-            ) from exc
+        existing_columns = context.get_table_columns()
 
         for col in self.columns:
-            validated_col = _validate_sql_identifier(col)
-            if validated_col not in existing_columns:
-                raise KeyError(
-                    f"Column '{validated_col}' does not exist in dataset view '{view_name}'."
+            quote_column(col)
+            if col not in existing_columns:
+                raise CheckConfigurationError(
+                    f"Column '{col}' does not exist in dataset view '{context.view_name}'."
                 )
 
     def run_check(
@@ -95,10 +78,13 @@ class NumericBaselineDriftCheck(BaseCheck):
         context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """Stage 2: Compute runtime aggregate statistics and evaluate drift metrics."""
-        dataset_view_name = _validate_sql_identifier(context.virtual_table_identifier)
+        # RECOMMENDED REPLACEMENT (Using sql_utils quoting primitives)
+        quoted_relation = quote_relation(context.view_name)
         baseline = self.schema_baseline
         if baseline is None:
-            raise ValueError("schema_baseline must be provided for drift evaluation.")
+            raise CheckConfigurationError(
+                "schema_baseline must be provided for drift evaluation."
+            )
 
         baseline_stats_by_col = {col.name: col.stats for col in baseline.columns}
         drifted_columns: dict[str, dict[str, Any]] = {}
@@ -106,17 +92,17 @@ class NumericBaselineDriftCheck(BaseCheck):
         evaluated_columns: list[str] = []
 
         for column_name in self.columns:
-            validated_col = _validate_sql_identifier(column_name)
-            col_stats = baseline_stats_by_col.get(validated_col, {})
+            quoted_col = quote_column(column_name)
+            col_stats = baseline_stats_by_col.get(column_name, {})
 
             if "mean" not in col_stats:
-                columns_without_baseline.append(validated_col)
+                columns_without_baseline.append(column_name)
                 continue
 
             mean_query = f"""
-                SELECT AVG("{validated_col}") AS observed_mean
-                FROM "{dataset_view_name}"
-                WHERE "{validated_col}" IS NOT NULL
+                SELECT AVG({quoted_col}) AS observed_mean
+                FROM {quoted_relation}
+                WHERE {quoted_col} IS NOT NULL
             """
 
             mean_result = context.duckdb_connection.execute(mean_query).fetchone()
@@ -133,10 +119,10 @@ class NumericBaselineDriftCheck(BaseCheck):
                 else abs(observed_mean)
             )
 
-            evaluated_columns.append(validated_col)
+            evaluated_columns.append(quoted_col)
 
             if relative_drift > self.threshold:
-                drifted_columns[validated_col] = {
+                drifted_columns[quoted_col] = {
                     "expected_mean": round(baseline_mean, 4),
                     "observed_mean": round(observed_mean, 4),
                     "relative_drift": round(relative_drift, 4),

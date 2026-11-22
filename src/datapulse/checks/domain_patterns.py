@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 # 1. Canonical Raw Regex Strings (Single Source of Truth: SQL & Python)
 # =====================================================================
 # Keep patterns strictly compatible with both RE2 (DuckDB/Photon) and Java regex (Databricks).
+IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 MULTI_SPACE_PATTERN: str = r"\s{2,}"
 SURROUNDING_WHITESPACE_PATTERN: str = r"^\s+|\s+$"
 SPECIAL_CHAR_PATTERN: str = r"[^a-zA-Z0-9\s\-_.]"
