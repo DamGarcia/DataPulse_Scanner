@@ -38,7 +38,6 @@ class ClusterLogEvent(StrEnum):
     CLUSTERS_DETECTED = "clusters_detected"
     EVALUATION_FAILED = "evaluation_failed"
 
-
 class ClusterLogField(StrEnum):
     """Structured logging fields for normalization clusters."""
 

@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkabl
 import pandas as pd
 
 from datapulse.checks.domain_patterns import MDY_DATE_FORMAT
+from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
+from datapulse.core.sql_utils import quote_relation, validate_identifier
 
 if TYPE_CHECKING:
     from datapulse.spec.specifications import SuiteSpec
@@ -25,7 +27,9 @@ class SqlExecutionEngine(Protocol):
 
     def execute(self, query: str) -> Any:
         """Execute a read-only SQL query and return a cursor or result handle."""
-        raise NotImplementedError("SqlExecutionEngine.execute must be implemented by adapters.")
+        raise NotImplementedError(
+            "SqlExecutionEngine.execute must be implemented by adapters."
+        )
 
 
 class DatabricksSparkAdapter:
@@ -111,6 +115,31 @@ class QualityGateExecutionContext:
             )
         return self.tabular_dataframe
 
+    def format_relation(self, relation_name: str | None = None) -> str:
+        """Validate and quote a 1-part view or 3-part `catalog.schema.table` for the active dialect."""
+        target = (
+            self.virtual_table_identifier if relation_name is None else relation_name
+        )
+        if self.dialect == "duckdb":
+            return quote_relation(target)
+
+        if not isinstance(target, str) or not target.strip():
+            raise CheckConfigurationError("SQL view name cannot be empty.")
+
+        parts = target.split(".")
+        if len(parts) not in (1, 3):
+            raise CheckConfigurationError(
+                f"Invalid view name: '{target}'. Must be a single identifier "
+                "or a 3-part Unity Catalog identifier ('catalog.schema.table')."
+            )
+
+        kinds = ("view",) if len(parts) == 1 else ("catalog", "schema", "table")
+        quoted_parts = [
+            f"`{validate_identifier(part, kind=kind).replace('`', '``')}`"
+            for part, kind in zip(parts, kinds, strict=True)
+        ]
+        return ".".join(quoted_parts)
+
     def execute_sql_query(self, sql_query: str) -> pd.DataFrame:
         """Run a read-only SQL query against the active engine and return aggregated results as a DataFrame."""
         cursor = cast(Any, self.engine).execute(sql_query)
@@ -126,28 +155,61 @@ class QualityGateExecutionContext:
         return pd.DataFrame(rows, columns=columns)
 
     def get_table_columns(self) -> set[str]:
-        """Inspect target table/view schema across both DuckDB and Databricks Unity Catalog."""
-        safe_identifier = ".".join(
-            f'"{part}"' if self.dialect == "duckdb" else f"`{part}`"
-            for part in self.virtual_table_identifier.split(".")
-        )
-        rows = self.engine.execute(f"DESCRIBE {safe_identifier}").fetchall()
+        """Verify the target relation exists and return its available column names.
+
+        Centralizes dialect-aware catalog inspection across DuckDB and Databricks Unity
+        Catalog so checks fail fast with CheckExecutionError during Stage 1 (`pre_check`)
+        before executing expensive scans.
+
+        Raises:
+            CheckConfigurationError: If `virtual_table_identifier` is malformed.
+            CheckExecutionError: If the relation does not exist, cannot be inspected,
+                or exposes zero fields.
+        """
+        # Validate and quote outside the execution try-block so malformed identifiers
+        # surface as CheckConfigurationError rather than a missing-dataset error.
+        safe_identifier = self.format_relation()
+
+        try:
+            rows = self.engine.execute(f"DESCRIBE {safe_identifier}").fetchall()
+        except Exception as exc:
+            raise CheckExecutionError(
+                f"Failed to inspect schema for relation '{self.virtual_table_identifier}'."
+            ) from exc
+
         # Filter out Databricks partition metadata headers (e.g., '# Partition Information')
-        return {
+        columns = {
             str(row[0]).strip()
             for row in rows
             if row and row[0] and not str(row[0]).startswith("#")
         }
 
+        if not columns:
+            # Avoid the substring "column" so BaseCheck.evaluate() classifies this
+            # as ReasonCode.DATASET_NOT_FOUND rather than ReasonCode.COLUMN_MISSING.
+            raise CheckExecutionError(
+                f"Dataset relation '{self.virtual_table_identifier}' does not exist or is empty."
+            )
+
+        return columns
+
     def sql_regex_match(self, column_expr: str, pattern: str) -> str:
-        """Render a dialect-safe boolean regex match expression for DuckDB or Databricks SQL."""
-        escaped = pattern.replace("'", "''")
+        """Render a dialect-safe boolean regex match expression for DuckDB or Databricks SQL.
+
+        Note: `column_expr` must already be validated and quoted via `sql_utils.quote_column`.
+        """
         if self.dialect == "databricks":
+            # Databricks/Spark SQL treats backslash as an escape character inside '...' literals
+            escaped = pattern.replace("\\", "\\\\").replace("'", "''")
             return f"regexp_like({column_expr}, '{escaped}')"
+        escaped = pattern.replace("'", "''")
         return f"regexp_matches({column_expr}, '{escaped}')"
 
     def sql_valid_mdy_date(self, column_expr: str) -> str:
-        """Render a dialect-safe MM/DD/YYYY calendar date validation expression."""
+        """Render a dialect-safe MM/DD/YYYY calendar date validation expression.
+
+        Note: `column_expr` must already be validated and quoted via `sql_utils.quote_column`.
+        """
         if self.dialect == "databricks":
             return f"try_to_date({column_expr}, 'MM/dd/yyyy') IS NOT NULL"
         return f"try_strptime({column_expr}, '{MDY_DATE_FORMAT}') IS NOT NULL"

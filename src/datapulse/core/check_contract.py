@@ -18,7 +18,6 @@ from datapulse.spec.specifications import CheckSpec, PluginCheckSpec
 if TYPE_CHECKING:
     pass
 
-
 class BaseCheck(ABC):
     """Unified abstract contract for all DataPulse validation checks."""
 
