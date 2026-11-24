@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkabl
 
 import pandas as pd
 
-from datapulse.checks.domain_patterns import MDY_DATE_FORMAT
+from datapulse.core.domain_patterns import MDY_DATE_FORMAT
 from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
 from datapulse.core.sql_utils import quote_relation, validate_identifier
 
@@ -153,6 +153,52 @@ class QualityGateExecutionContext:
             else []
         )
         return pd.DataFrame(rows, columns=columns)
+
+    def get_column_types(self) -> dict[str, str]:
+        """Return a mapping of raw column names to raw engine data types for the target relation."""
+        safe_identifier = self.format_relation()
+
+        try:
+            if self.dialect == "databricks":
+                rows = self.engine.execute(f"DESCRIBE {safe_identifier}").fetchall()
+                pairs = [
+                    (str(row[0]).strip(), str(row[1]).strip())
+                    for row in rows
+                    if row
+                    and len(row) >= 2
+                    and row[0] is not None
+                    and str(row[0]).strip()
+                    and not str(row[0]).lstrip().startswith("#")
+                    and row[1] is not None
+                ]
+            else:
+                rows = self.engine.execute(
+                    f"PRAGMA table_info({safe_identifier});"
+                ).fetchall()
+                pairs = [
+                    (str(row[1]).strip(), str(row[2]).strip())
+                    for row in rows
+                    if row and len(row) >= 3 and row[1] is not None and row[2] is not None
+                ]
+        except Exception as exc:
+            raise CheckExecutionError(
+                f"Failed to inspect column types for relation '{self.virtual_table_identifier}'."
+            ) from exc
+
+        if not pairs:
+            raise CheckExecutionError(
+                f"Dataset relation '{self.virtual_table_identifier}' does not exist or is empty."
+            )
+
+        column_types: dict[str, str] = {}
+        for col_name, raw_dtype in pairs:
+            if col_name in column_types:
+                raise CheckExecutionError(
+                    f"Duplicate column '{col_name}' found while inspecting relation '{self.virtual_table_identifier}'."
+                )
+            column_types[col_name] = raw_dtype
+
+        return column_types
 
     def get_table_columns(self) -> set[str]:
         """Verify the target relation exists and return its available column names.
