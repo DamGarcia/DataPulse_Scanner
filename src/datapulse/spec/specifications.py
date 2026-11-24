@@ -241,25 +241,13 @@ class CrossTableComparisonCheckSpec(_CheckSpecBase):
 
 
 class ClusterDetectionCheckSpec(_CheckSpecBase):
-    """Detect clusters and outliers across numerical dimensions."""
+    """Detect formatting/spelling clusters across categorical string columns."""
 
     type: Literal["cluster_detection"]
     columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
-
-    # DBSCAN clustering parameters
-    eps: Annotated[float, Field(gt=0.0)] = 0.5
-    min_samples: Annotated[int, Field(ge=1)] = 5
-
-    # Cluster quality thresholds
-    min_similarity_ratio: Annotated[
-        float,
-        Field(ge=0.0, le=1.0),
-    ] = 0.8
-
-    max_outlier_ratio: Annotated[
-        float,
-        Field(ge=0.0, le=1.0),
-    ] = 0.05
+    include_cluster_values: bool = False
+    min_similarity_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.7
+    max_distinct_threshold: Annotated[int, Field(ge=2)] = 2000
 
 
 class LevenshteinNearMatchCheckSpec(_CheckSpecBase):
