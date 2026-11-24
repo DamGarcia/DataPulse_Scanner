@@ -16,7 +16,10 @@ from datapulse.core.check_exceptions import (
     CheckExecutionError,
     CheckValidationError,
 )
-from datapulse.core.check_validation import validate_non_negative_int, validate_row_bounds
+from datapulse.core.check_validation import (
+    validate_non_negative_int,
+    validate_row_bounds,
+)
 from datapulse.core.common import (
     CheckStatus,
     ColumnName,
