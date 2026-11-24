@@ -7,15 +7,15 @@ from __future__ import annotations
 import re
 from typing import Any, Self
 
+from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_exceptions import CheckConfigurationError
+from datapulse.core.common import CheckStatus, ReasonCode, Severity
 from datapulse.core.domain_patterns import (
     EMBEDDED_UOM_PATTERN,
     MULTI_SPACE_PATTERN,
     SPECIAL_CHAR_PATTERN,
     SURROUNDING_WHITESPACE_PATTERN,
 )
-from datapulse.core.check_contract import BaseCheck
-from datapulse.core.check_exceptions import CheckConfigurationError
-from datapulse.core.common import CheckStatus, ReasonCode, Severity
 from datapulse.core.sql_utils import (
     quote_column,
     quote_relation,

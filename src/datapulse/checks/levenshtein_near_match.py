@@ -1,27 +1,29 @@
 """
-Identifies distinct values within a column that differ by a small
-Levenshtein edit distance, which may indicate typographical errors,
-data-entry inconsistencies, or unintended duplicates.
+Identifies string values within a column that appear to be typographical
+near-matches against approved reference values using Levenshtein edit distance.
 
 Architectural Role:
-- Modernized data quality check implementation conforming to BaseCheck contract.
-- Performs bounded pairwise similarity analysis against normalized distinct column values.
-- Emits standardized DataPulse check results and operational telemetry events.
+- Data quality check implementation conforming to the BaseCheck contract.
+- Fetches distinct non-empty column values via SQL pushdown on QualityGateExecutionContext.
+- Evaluates candidate values against reference values under distance and violation-ratio bounds.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Sequence
 from typing import Any, Self
 
 from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.core.common import (
     CheckStatus,
     ReasonCode,
     Severity,
 )
 from datapulse.core.events import LevenshteinNearMatchEvent
+from datapulse.core.sql_utils import quote_column
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, LevenshteinNearMatchCheckSpec
 
@@ -68,33 +70,39 @@ def lev_distance(left: str, right: str) -> int:
 
 class LevenshteinNearMatchCheck(BaseCheck):
     """
-    Detects typographical near-matches among distinct values in a column.
+    Detects typographical near-matches against reference values in a column.
 
     Responsibilities:
-    - Stage 1 (pre_check): Validate target column existence and configuration parameters.
-    - Stage 2 (run_check): Execute bounded pairwaise Levenshtein distance evaluation and collect near-match pairs.
-    - Stage 3 (post_check): Enrich standardized quality-gate results.
+    - Stage 1 (pre_check): Validate configuration parameters and target column presence.
+    - Stage 2 (run_check): Query distinct values via SQL and evaluate against reference values.
+    - Stage 3 (post_check): Inherit default enrichment from BaseCheck unless overridden.
     """
 
     MAX_VALUE_LENGTH: int = 256
+    MAX_REPORTED_PAIRS: int = 20
 
     def __init__(
         self,
         name: str = "Levenshtein Near-Match Check",
         severity: Severity = Severity.CRITICAL,
         column: str = "value",
-        max_distance: int = 1,
+        reference_values: Sequence[str] = (),
+        max_distance: int = 2,
+        max_violation_ratio: float = 0.0,
         max_distinct_threshold: int = 2000,
     ) -> None:
-        """Initialize check identity, severity, and runtime configurations."""
+        """Initialize check identity, severity, and runtime configuration."""
         super().__init__(name=name, severity=severity)
 
         if not column or not column.strip():
-            # Enforce non-empty column target to prevent runtime index errors
-            raise ValueError("Evaluation column name cannot be empty.")
+            raise CheckConfigurationError("Evaluation column name cannot be empty.")
 
         self.column = column
+        self.reference_values: tuple[str, ...] = tuple(
+            str(value).strip() for value in reference_values if str(value).strip()
+        )
         self.max_distance = max_distance
+        self.max_violation_ratio = max_violation_ratio
         self.max_distinct_threshold = max_distinct_threshold
 
     def _is_numeric_variant(
@@ -102,7 +110,7 @@ class LevenshteinNearMatchCheck(BaseCheck):
         left_value: str,
         right_value: str,
     ) -> bool:
-        """Determine whether two values differ only in numeric content."""
+        """Determine whether two strings differ only in numeric tokens."""
         left_numeric_tokens: str = "".join(re.findall(r"\d+", left_value))
         right_numeric_tokens: str = "".join(re.findall(r"\d+", right_value))
 
@@ -116,37 +124,41 @@ class LevenshteinNearMatchCheck(BaseCheck):
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        """Instantiate LevenshteinNearMatchCheck from a LevenshteinNearMatchCheckSpec."""
+        cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
+
         if not isinstance(spec, LevenshteinNearMatchCheckSpec):
             raise TypeError(
-                f"{cls.__name__} expects LevenshteinMatchCheckSpec, got {type(spec).__name__}."
+                f"{cls.__name__} expects LevenshteinNearMatchCheckSpec, "
+                f"got {type(spec).__name__}."
             )
+
         return cls(
             name=spec.name,
             severity=spec.severity,
             column=spec.column,
+            reference_values=spec.reference_values,
             max_distance=spec.max_distance,
+            max_violation_ratio=spec.max_violation_ratio,
         )
 
     def pre_check(
         self,
-        context: QualityGateExecutionContext,  # Standardized runtime execution state
+        context: QualityGateExecutionContext,
     ) -> None:
-        """
-        Stage 1: Validate structural prerequisites before heavy execution.
-
-        Raises:
-            KeyError: If target column is missing from the dataset.
-            ValueError: If configuration parameters are invalid.
-        """
-        df = context.get_in_memory_dataframe()
-
-        if self.column not in df.columns:
+        """Stage 1: Validate configuration and confirm target column exists."""
+        if not self.reference_values:
             logger.warning(
-                LevenshteinNearMatchEvent.COLUMN_NOT_FOUND,
-                extra={"check_name": self.name, "column": self.column},
+                LevenshteinNearMatchEvent.CONFIGURATION_INVALID,
+                extra={
+                    "check_name": self.name,
+                    "column": self.column,
+                    "parameter": "reference_values",
+                },
             )
-            # Raise KeyError so BaseCheck.evaluate() cleanly catches and maps to COLUMN_MISSING
-            raise KeyError(f"Column '{self.column}' does not exist in dataframe.")
+            raise CheckConfigurationError(
+                "reference_values must contain at least one non-empty value."
+            )
 
         if (
             isinstance(self.max_distance, bool)
@@ -162,7 +174,25 @@ class LevenshteinNearMatchCheck(BaseCheck):
                     "value": self.max_distance,
                 },
             )
-            raise ValueError("max_distance must be a positive integer.")
+            raise CheckConfigurationError("max_distance must be a positive integer.")
+
+        if (
+            isinstance(self.max_violation_ratio, bool)
+            or not isinstance(self.max_violation_ratio, (int, float))
+            or not (0.0 <= float(self.max_violation_ratio) <= 1.0)
+        ):
+            logger.warning(
+                LevenshteinNearMatchEvent.CONFIGURATION_INVALID,
+                extra={
+                    "check_name": self.name,
+                    "column": self.column,
+                    "parameter": "max_violation_ratio",
+                    "value": self.max_violation_ratio,
+                },
+            )
+            raise CheckConfigurationError(
+                "max_violation_ratio must be between 0.0 and 1.0."
+            )
 
         if (
             isinstance(self.max_distinct_threshold, bool)
@@ -178,38 +208,51 @@ class LevenshteinNearMatchCheck(BaseCheck):
                     "value": self.max_distinct_threshold,
                 },
             )
-            raise ValueError("max_distinct_threshold must be greater than 1.")
+            raise CheckConfigurationError(
+                "max_distinct_threshold must be greater than 1."
+            )
+
+        columns = context.get_table_columns()
+        if self.column not in columns:
+            logger.warning(
+                LevenshteinNearMatchEvent.COLUMN_NOT_FOUND,
+                extra={"check_name": self.name, "column": self.column},
+            )
+            raise KeyError(f"Column '{self.column}' does not exist in relation.")
 
     def run_check(
         self,
-        context: QualityGateExecutionContext,  # Standardized runtime execution state
+        context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """
-        Stage 2: Execute core Levenshtein near-match evaluation logic.
-
-        Returns:
-            Standard DataPulse raw status tuple for canonical result packaging.
-        """
-        df = context.get_in_memory_dataframe()
-
+        """Stage 2: Fetch distinct column values via SQL and evaluate near-matches."""
         logger.info(
             LevenshteinNearMatchEvent.EVALUATION_STARTED,
             extra={
                 "check_name": self.name,
                 "column": self.column,
                 "max_distance": self.max_distance,
+                "max_violation_ratio": self.max_violation_ratio,
                 "max_distinct_threshold": self.max_distinct_threshold,
             },
         )
 
+        relation_sql = context.format_relation()
+        column_sql = quote_column(self.column)
+        query = (
+            f"SELECT DISTINCT CAST({column_sql} AS VARCHAR) AS val "
+            f"FROM {relation_sql} "
+            f"WHERE {column_sql} IS NOT NULL "
+            f"AND TRIM(CAST({column_sql} AS VARCHAR)) <> ''"
+        )
+        result_df = context.execute_sql_query(query)
+
         unique_values: list[str] = sorted(
             {
                 str(value).strip()
-                for value in df[self.column].dropna().unique()
+                for value in result_df["val"].dropna().tolist()
                 if str(value).strip()
             }
         )
-
         distinct_count: int = len(unique_values)
 
         if distinct_count > self.max_distinct_threshold:
@@ -222,56 +265,56 @@ class LevenshteinNearMatchCheck(BaseCheck):
                     "threshold": self.max_distinct_threshold,
                 },
             )
-
             return (
                 CheckStatus.ERROR,
                 ReasonCode.ENGINE_ERROR,
                 (
                     f"Cardinality ({distinct_count}) exceeds "
-                    f"limit ({self.max_distinct_threshold}) for "
-                    "pairwise comparison."
+                    f"limit ({self.max_distinct_threshold}) for evaluation."
                 ),
                 {"distinct_count": distinct_count},
             )
 
         near_match_pairs: list[dict[str, Any]] = []
+        violating_values: set[str] = set()
         comparisons_performed: int = 0
         skipped_length: int = 0
         skipped_numeric: int = 0
 
-        for left_index in range(distinct_count):
-            for right_index in range(left_index + 1, distinct_count):
-                left_value: str = unique_values[left_index]
-                right_value: str = unique_values[right_index]
+        for candidate in unique_values:
+            if len(candidate) > self.MAX_VALUE_LENGTH:
+                skipped_length += 1
+                continue
 
-                # Prune pairs where string length variance exceeds allowable threshold
-                if abs(len(left_value) - len(right_value)) > self.max_distance:
+            for reference in self.reference_values:
+                if len(reference) > self.MAX_VALUE_LENGTH:
                     skipped_length += 1
                     continue
 
-                # Prune oversized strings to protect pipeline memory and CPU budgets
-                if (
-                    len(left_value) > self.MAX_VALUE_LENGTH
-                    or len(right_value) > self.MAX_VALUE_LENGTH
-                ):
+                if abs(len(candidate) - len(reference)) > self.max_distance:
                     skipped_length += 1
                     continue
 
-                if self._is_numeric_variant(left_value, right_value):
+                if self._is_numeric_variant(candidate, reference):
                     skipped_numeric += 1
                     continue
 
                 comparisons_performed += 1
-                edit_distance: int = lev_distance(left_value, right_value)
+                edit_distance: int = lev_distance(candidate, reference)
 
                 if 0 < edit_distance <= self.max_distance:
+                    violating_values.add(candidate)
                     near_match_pairs.append(
                         {
-                            "source": left_value,
-                            "target": right_value,
+                            "source": candidate,
+                            "target": reference,
                             "edit_distance": edit_distance,
                         }
                     )
+
+        violation_ratio: float = (
+            len(violating_values) / distinct_count if distinct_count > 0 else 0.0
+        )
 
         logger.info(
             LevenshteinNearMatchEvent.EVALUATION_COMPLETED,
@@ -281,38 +324,43 @@ class LevenshteinNearMatchCheck(BaseCheck):
                 "distinct_count": distinct_count,
                 "comparisons_performed": comparisons_performed,
                 "near_match_count": len(near_match_pairs),
+                "violating_value_count": len(violating_values),
+                "violation_ratio": round(violation_ratio, 4),
                 "skipped_length": skipped_length,
                 "skipped_numeric": skipped_numeric,
             },
         )
 
-        if not near_match_pairs:
-            return (
-                CheckStatus.PASSED,
-                None,
-                f"No typographical near-matches found in column '{self.column}'.",
-                {
-                    "distinct_count": distinct_count,
-                    "pair_count": 0,
-                    "comparisons_performed": comparisons_performed,
-                    "skipped_length": skipped_length,
-                    "skipped_numeric": skipped_numeric,
-                },
-            )
-
         metrics: dict[str, Any] = {
             "distinct_count": distinct_count,
             "pair_count": len(near_match_pairs),
+            "violating_value_count": len(violating_values),
+            "violation_ratio": round(violation_ratio, 4),
+            "max_violation_ratio": self.max_violation_ratio,
             "comparisons_performed": comparisons_performed,
             "skipped_length": skipped_length,
             "skipped_numeric": skipped_numeric,
-            # Bound payload size to prevent oversized result objects
-            "pairs": near_match_pairs[:20],
+            "pairs": near_match_pairs[: self.MAX_REPORTED_PAIRS],
         }
 
+        if violation_ratio > self.max_violation_ratio:
+            return (
+                CheckStatus.FAILED,
+                ReasonCode.TYPOGRAPHICAL_NEAR_MATCH,
+                (
+                    f"Detected {len(near_match_pairs)} near-match pair(s) across "
+                    f"{len(violating_values)} distinct value(s) in column '{self.column}' "
+                    f"(violation_ratio={violation_ratio:.4f} > {self.max_violation_ratio})."
+                ),
+                metrics,
+            )
+
         return (
-            CheckStatus.FAILED,
-            ReasonCode.TYPOGRAPHICAL_NEAR_MATCH,
-            f"Detected {len(near_match_pairs)} typographical near-match anomaly pair(s) in column '{self.column}'.",
+            CheckStatus.PASSED,
+            None,
+            (
+                f"Near-match violation ratio within threshold for column '{self.column}' "
+                f"(violation_ratio={violation_ratio:.4f} <= {self.max_violation_ratio})."
+            ),
             metrics,
         )

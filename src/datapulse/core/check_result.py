@@ -52,6 +52,7 @@ ALLOWED_REASONS: Mapping[CheckStatus, frozenset[ReasonCode | None]] = {
             ReasonCode.ENGINE_ERROR,
             ReasonCode.PLUGIN_LOAD_FAILED,
             ReasonCode.UNKNOWN_CHECK_TYPE,
+            ReasonCode.CONFIGURATION_INVALID
         }
     ),
 }
