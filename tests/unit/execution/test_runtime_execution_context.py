@@ -1,0 +1,98 @@
+"""Pin QualityGateExecutionContext: relation quoting and catalog inspection.
+
+The context is the single place that turns a view name into SQL text and asks
+the database what columns exist. Checks trust it, so it is tested on its own,
+without involving any check class.
+"""
+
+import pytest
+
+from datapulse.core.check_exceptions import (
+    CheckConfigurationError,
+    CheckExecutionError,
+)
+from datapulse.execution.runtime_execution_context import EngineDialect
+from tests.unit.check_test_support import (
+    DIALECT_VIEW_NAMES,
+    MockConnection,
+    build_runtime_context,
+    seed_sample_view,
+)
+
+EXPECTED_QUOTED_RELATION: dict[EngineDialect, str] = {
+    "duckdb": '"target_view"',
+    "databricks": "`catalog`.`schema`.`target_view`",
+}
+
+
+# ============================================================================
+# Relation quoting
+# ============================================================================
+@pytest.mark.parametrize("dialect", ["duckdb", "databricks"])
+def test_format_relation_dialect_quoting(dialect: EngineDialect):
+    """Verify relation identifier quoting for DuckDB and Databricks dialects."""
+    runtime_context = build_runtime_context(
+        MockConnection(result=(0,)), DIALECT_VIEW_NAMES[dialect], dialect=dialect
+    )
+
+    assert runtime_context.format_relation() == EXPECTED_QUOTED_RELATION[dialect]
+
+
+# ============================================================================
+# Catalog inspection (get_table_columns)
+# ============================================================================
+def test_get_table_columns_returns_available_columns(con):
+    """Return available columns for a valid view."""
+    seed_sample_view(con)
+    runtime_context = build_runtime_context(con, "target_view")
+
+    assert runtime_context.get_table_columns() == {"id", "name", "department"}
+
+
+def test_get_table_columns_rejects_missing_view(con):
+    """Raise CheckExecutionError without 'column' in message for missing view."""
+    runtime_context = build_runtime_context(con, "missing_view")
+
+    with pytest.raises(CheckExecutionError) as exc_info:
+        runtime_context.get_table_columns()
+
+    # A missing *view* must not be reported as a missing *column*, or users
+    # will go hunting in the wrong part of their config.
+    assert "column" not in str(exc_info.value).lower()
+
+
+def test_get_table_columns_rejects_invalid_view_name(con):
+    """Raise CheckConfigurationError for malformed view identifiers."""
+    runtime_context = build_runtime_context(
+        con,
+        'target_view"; DROP TABLE source_data;--',
+    )
+
+    with pytest.raises(CheckConfigurationError):
+        runtime_context.get_table_columns()
+
+
+def test_get_table_columns_wraps_database_errors():
+    """Wrap connection execution failures in CheckExecutionError."""
+    runtime_context = build_runtime_context(
+        MockConnection(error=RuntimeError("Database unavailable")),
+        "target_view",
+    )
+
+    with pytest.raises(CheckExecutionError) as exc_info:
+        runtime_context.get_table_columns()
+
+    assert "column" not in str(exc_info.value).lower()
+
+
+def test_get_table_columns_rejects_empty_schema():
+    """Raise CheckExecutionError when DESCRIBE returns no rows."""
+    runtime_context = build_runtime_context(
+        MockConnection(describe_rows=[], rows=[]),
+        "empty_view",
+    )
+
+    with pytest.raises(CheckExecutionError) as exc_info:
+        runtime_context.get_table_columns()
+
+    assert "column" not in str(exc_info.value).lower()
