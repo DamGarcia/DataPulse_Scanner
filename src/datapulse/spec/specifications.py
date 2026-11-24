@@ -22,7 +22,10 @@ from pydantic import (
     model_validator,
 )
 
-# Reuse canonical Identifier and ColumnName types instead of redefining regexes in adapters
+from datapulse.core.check_validation import (
+    validate_non_negative_int,
+    validate_row_bounds,
+)
 from datapulse.core.common import ColumnName, Identifier, Severity
 
 # Operational ceiling for sampled dataset views: 1,000,000 rows keeps profiling
@@ -192,26 +195,23 @@ class UniqueCheckSpec(_CheckSpecBase):
 
     type: Literal["unique"]
     columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
-    max_allowed_duplicates: Annotated[int, Field(ge=0)] = 0
+    max_allowed_duplicates: int = 0
 
+    @field_validator("max_allowed_duplicates")
+    @classmethod
+    def _validate_max_allowed_duplicates(cls, value: int) -> int:
+        return validate_non_negative_int(value, field_name="max_allowed_duplicates")
 
 class RowCountCheckSpec(_CheckSpecBase):
     """Check that the dataset row count falls within acceptable bounds."""
 
     type: Literal["row_count"]
-    min_rows: Annotated[int, Field(ge=0)] | None = None
-    max_rows: Annotated[int, Field(ge=0)] | None = None
+    min_rows: int | None = None
+    max_rows: int | None = None
 
     @model_validator(mode="after")
     def _validate_row_bounds(self) -> Self:
-        """Ensure minimum row count does not exceed maximum row count."""
-        if (
-            self.min_rows is not None
-            and self.max_rows is not None
-            and self.min_rows > self.max_rows
-        ):
-            raise ValueError("min_rows cannot exceed max_rows.")
-
+        validate_row_bounds(self.min_rows, self.max_rows)
         return self
 
 
