@@ -96,11 +96,14 @@ class ReferenceDomainCheck(BaseCheck):
             raise TypeError(
                 f"{cls.__name__} expects CrossTableComparisonCheckSpec, got {type(spec).__name__}."
             )
+        # ExecutionEngine currently forwards schema_baseline=None for all checks; ignore only that key.
+        cls._validate_runtime_deps(
+            runtime_deps,
+            allowed_keys=frozenset({"approved_values", "schema_baseline"}),
+        )
         approved_values = runtime_deps.get("approved_values")
         if approved_values is None:
-            raise ValueError(
-                f"{cls.__name__} requires 'approved_values' in runtime_deps."
-            )
+            raise ValueError(f"{cls.__name__} requires 'approved_values' in runtime_deps.")
         return cls(
             name=spec.name,
             severity=spec.severity,

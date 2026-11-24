@@ -45,11 +45,18 @@ class NumericBaselineDriftCheck(BaseCheck):
             raise TypeError(
                 f"{cls.__name__} expects DriftCheckSpec, got {type(spec).__name__}."
             )
+        cls._validate_runtime_deps(
+            runtime_deps,
+            allowed_keys=frozenset({"schema_baseline"}),
+        )
+        baseline = runtime_deps.get("schema_baseline")
+        if baseline is None:
+            raise ValueError(f"{cls.__name__} requires 'schema_baseline' in runtime_deps.")
         return cls(
             name=spec.name,
             severity=spec.severity,
             columns=spec.columns,
-            schema_baseline=runtime_deps.get("schema_baseline"),
+            schema_baseline=baseline,
             threshold=spec.threshold,
         )
 
@@ -78,7 +85,6 @@ class NumericBaselineDriftCheck(BaseCheck):
         context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """Stage 2: Compute runtime aggregate statistics and evaluate drift metrics."""
-        # RECOMMENDED REPLACEMENT (Using sql_utils quoting primitives)
         quoted_relation = quote_relation(context.view_name)
         baseline = self.schema_baseline
         if baseline is None:

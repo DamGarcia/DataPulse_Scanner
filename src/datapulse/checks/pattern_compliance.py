@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from typing import Any, Self
 
-from datapulse.checks.domain_patterns import (
+from datapulse.core.domain_patterns import (
     EMBEDDED_UOM_PATTERN,
     MULTI_SPACE_PATTERN,
     SPECIAL_CHAR_PATTERN,

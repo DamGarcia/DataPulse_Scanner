@@ -148,7 +148,11 @@ class LevenshteinNearMatchCheck(BaseCheck):
             # Raise KeyError so BaseCheck.evaluate() cleanly catches and maps to COLUMN_MISSING
             raise KeyError(f"Column '{self.column}' does not exist in dataframe.")
 
-        if not isinstance(self.max_distance, int) or self.max_distance < 1:
+        if (
+            isinstance(self.max_distance, bool)
+            or not isinstance(self.max_distance, int)
+            or self.max_distance < 1
+        ):
             logger.warning(
                 LevenshteinNearMatchEvent.CONFIGURATION_INVALID,
                 extra={
@@ -161,7 +165,8 @@ class LevenshteinNearMatchCheck(BaseCheck):
             raise ValueError("max_distance must be a positive integer.")
 
         if (
-            not isinstance(self.max_distinct_threshold, int)
+            isinstance(self.max_distinct_threshold, bool)
+            or not isinstance(self.max_distinct_threshold, int)
             or self.max_distinct_threshold < 2
         ):
             logger.warning(

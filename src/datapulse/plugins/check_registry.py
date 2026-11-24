@@ -1,7 +1,9 @@
 """Register built-in check types and their corresponding evaluator classes."""
 
+from datapulse.checks.builtin_checks import RowCountCheck, UniqueCountCheck
 from datapulse.checks.levenshtein_near_match import LevenshteinNearMatchCheck
 from datapulse.checks.normalization_cluster import NormalizationClusterCheck
+from datapulse.checks.not_null import SqlNotNullCheck
 from datapulse.checks.numeric_drift import NumericBaselineDriftCheck
 from datapulse.checks.pattern_compliance import PatternComplianceCheck
 from datapulse.checks.reference_domain import ReferenceDomainCheck
@@ -29,3 +31,6 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
         self.register("data_pattern_anomaly", PatternComplianceCheck)
         self.register("schema_regression", SchemaRegressionCheck)
         self.register("drift", NumericBaselineDriftCheck)
+        self.register("unique", UniqueCountCheck)
+        self.register("row_count", RowCountCheck)
+        self.register("not_null", SqlNotNullCheck)

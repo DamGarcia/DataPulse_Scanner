@@ -11,19 +11,17 @@ Architectural Role:
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any, Self
 
 from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_result import CheckResult
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
 from datapulse.core.schema_baseline import SchemaBaseline
+from datapulse.core.sql_utils import normalize_dtype
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, SchemaRegressionCheckSpec
 
 logger = logging.getLogger(__name__)
-
-# Restrictive identifier validation to prevent SQL injection vulnerabilities
-_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class SchemaRegressionCheck(BaseCheck):
@@ -54,6 +52,10 @@ class SchemaRegressionCheck(BaseCheck):
             raise TypeError(
                 f"{cls.__name__} expects SchemaRegressionCheckSpec, got {type(spec).__name__}."
             )
+        cls._validate_runtime_deps(
+            runtime_deps,
+            allowed_keys=frozenset({"schema_baseline"}),
+        )
         baseline = runtime_deps.get("schema_baseline")
         if baseline is None:
             raise ValueError(f"{cls.__name__} requires 'schema_baseline' in runtime_deps.")
@@ -65,21 +67,20 @@ class SchemaRegressionCheck(BaseCheck):
         )
 
     def pre_check(
-        self,
-        context: QualityGateExecutionContext,  # Standardized runtime execution state
-    ) -> None:
-        """
-        Stage 1: Validate structural prerequisites (identifier safety & catalog visibility).
+            self,
+            context: QualityGateExecutionContext,
+        ) -> None:
+            """
+            Stage 1: Validate structural prerequisites (identifier formatting for active dialect).
 
-        Raises:
-            ValueError: If the runtime dataset identifier is invalid.
-        """
-        view_name = context.virtual_table_identifier
-        self._validate_identifier(view_name)
+            Raises:
+                CheckConfigurationError: If the runtime dataset identifier is invalid.
+            """
+            context.format_relation(context.virtual_table_identifier)
 
     def run_check(
         self,
-        context: QualityGateExecutionContext,  # Standardized runtime execution state
+        context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """
         Stage 2: Execute core schema regression validation against the runtime dataset.
@@ -88,55 +89,19 @@ class SchemaRegressionCheck(BaseCheck):
             Tuple containing CheckStatus, ReasonCode (or None), message, and metrics payload.
         """
         view_name = context.virtual_table_identifier
-
-        try:
-            pragma_query = f"PRAGMA table_info('{view_name}');"
-            columns_metadata = context.duckdb_connection.execute(
-                pragma_query
-            ).fetchall()
-        except Exception:
-            self.logger.exception(
-                "Failed to retrieve runtime schema metadata.",
-                extra={
-                    "dataset": view_name,
-                    "baseline_version": self.schema_baseline.version,
-                },
-            )
-            raise
-
-        runtime_columns = {
-            self._normalize_column_name(row[1]): self._normalize_dtype(row[2])
-            for row in columns_metadata
-        }
+        runtime_columns = self._load_runtime_columns(context, view_name)
 
         baseline_columns = {
-            self._normalize_column_name(column.name): self._normalize_dtype(
+            self._normalize_column_name(column.name): normalize_dtype(
                 column.dtype
             )
             for column in self.schema_baseline.columns
         }
 
-        self._validate_unique_columns(runtime_columns)
-
-        missing_columns = [
-            column for column in baseline_columns if column not in runtime_columns
-        ]
-
-        type_mismatches = {
-            column: {
-                "expected": baseline_columns[column],
-                "observed": runtime_columns[column],
-            }
-            for column in baseline_columns
-            if (
-                column in runtime_columns
-                and baseline_columns[column] != runtime_columns[column]
-            )
-        }
-
-        added_columns = [
-            column for column in runtime_columns if column not in baseline_columns
-        ]
+        missing_columns, type_mismatches, added_columns = self._diff_schemas(
+            baseline_columns=baseline_columns,
+            runtime_columns=runtime_columns,
+        )
 
         is_failed = bool(
             missing_columns
@@ -144,7 +109,7 @@ class SchemaRegressionCheck(BaseCheck):
             or (not self.allow_added_columns and added_columns)
         )
 
-        metrics = {
+        metrics: dict[str, Any] = {
             "baseline_version": self.schema_baseline.version,
             "missing_columns": missing_columns,
             "type_mismatches": type_mismatches,
@@ -154,6 +119,7 @@ class SchemaRegressionCheck(BaseCheck):
             "added_column_count": len(added_columns),
         }
 
+        status = CheckStatus.FAILED if is_failed else CheckStatus.PASSED
         self.logger.info(
             "Schema regression validation completed.",
             extra={
@@ -163,9 +129,7 @@ class SchemaRegressionCheck(BaseCheck):
                 "type_mismatch_count": len(type_mismatches),
                 "added_column_count": len(added_columns),
                 "allow_added_columns": self.allow_added_columns,
-                "status": (
-                    CheckStatus.FAILED.value if is_failed else CheckStatus.PASSED.value
-                ),
+                "status": status.value,
             },
         )
 
@@ -187,38 +151,84 @@ class SchemaRegressionCheck(BaseCheck):
             (
                 "Schema drift detected: "
                 f"{len(missing_columns)} missing column(s), "
-                f"{len(type_mismatches)} type mismatch(es)."
+                f"{len(type_mismatches)} type mismatch(es), "
+                f"{len(added_columns)} added column(s)."
             ),
             metrics,
         )
 
+    def post_check(
+            self,
+            context: QualityGateExecutionContext,
+            result: CheckResult,
+        ) -> CheckResult:
+            """Stage 3: Post-check enrichment hook (deferred until concrete check rules are shared)."""
+            return result
+
+    def _load_runtime_columns(
+        self,
+        context: QualityGateExecutionContext,
+        view_name: str,
+    ) -> dict[str, str]:
+        """Retrieve normalized {column_name: normalized_dtype} mappings for the active dialect."""
+        qualified_relation = context.format_relation(view_name)
+
+        if context.dialect == "databricks":
+            rows = context.engine.execute(f"DESCRIBE {qualified_relation}").fetchall()
+            raw_pairs = [
+                (row[0], row[1])
+                for row in rows
+                if row
+                and len(row) >= 2
+                and row[0] is not None
+                and str(row[0]).strip()
+                and not str(row[0]).lstrip().startswith("#")
+            ]
+        else:
+            rows = context.engine.execute(
+                f"PRAGMA table_info({qualified_relation});"
+            ).fetchall()
+            raw_pairs = [
+                (row[1], row[2])
+                for row in rows
+                if row and len(row) >= 3 and row[1] is not None
+            ]
+
+        runtime_columns: dict[str, str] = {}
+        for raw_name, raw_dtype in raw_pairs:
+            col_name = self._normalize_column_name(raw_name)
+            if col_name in runtime_columns:
+                raise ValueError(
+                    f"Duplicate column name detected in runtime schema: {col_name!r}"
+                )
+            runtime_columns[col_name] = normalize_dtype(raw_dtype)
+
+        return runtime_columns
+
     @staticmethod
-    def _validate_identifier(identifier: str) -> None:
-        """Validate runtime dataset identifiers before constructing metadata queries."""
-        if not _IDENTIFIER_PATTERN.fullmatch(identifier):
-            raise ValueError(f"Invalid dataset identifier supplied: {identifier!r}")
+    def _diff_schemas(
+        *,
+        baseline_columns: dict[str, str],
+        runtime_columns: dict[str, str],
+    ) -> tuple[list[str], dict[str, dict[str, str]], list[str]]:
+        """Compute missing columns, type mismatches, and added columns."""
+        missing_columns = [
+            col for col in baseline_columns if col not in runtime_columns
+        ]
+        type_mismatches = {
+            col: {
+                "expected": baseline_columns[col],
+                "observed": runtime_columns[col],
+            }
+            for col in baseline_columns
+            if col in runtime_columns and baseline_columns[col] != runtime_columns[col]
+        }
+        added_columns = [
+            col for col in runtime_columns if col not in baseline_columns
+        ]
+        return missing_columns, type_mismatches, added_columns
 
     @staticmethod
     def _normalize_column_name(name: str) -> str:
         """Normalize column identifiers to avoid case-sensitivity false positives."""
         return str(name).lower()
-
-    @staticmethod
-    def _normalize_dtype(dtype: Any) -> str:
-        """Normalize data types into canonical platform representations."""
-        normalized = str(dtype).upper().strip()
-
-        aliases = {
-            "INT": "INTEGER",
-            "STRING": "VARCHAR",
-            "TEXT": "VARCHAR",
-            "NUMERIC": "DECIMAL",
-        }
-
-        return aliases.get(normalized, normalized)
-
-    @staticmethod
-    def _validate_unique_columns(columns: dict[str, str]) -> None:
-        """Ensure no duplicate column names exist in the runtime schema dictionary."""
-        if len(columns) != len(set(columns)):
-            raise ValueError("Duplicate column names detected in runtime schema.")

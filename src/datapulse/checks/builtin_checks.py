@@ -16,6 +16,7 @@ from datapulse.core.check_exceptions import (
     CheckExecutionError,
     CheckValidationError,
 )
+from datapulse.core.check_validation import validate_non_negative_int, validate_row_bounds
 from datapulse.core.common import (
     CheckStatus,
     ColumnName,
@@ -41,21 +42,29 @@ class UniqueCountCheck(BaseCheck):
         self,
         name: str,
         severity: Severity,
-        column: Annotated[tuple[ColumnName, ...], Field(min_length=1)],
+        columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)],
         max_allowed_duplicates: int = 0,
     ) -> None:
         super().__init__(name, severity)
-        if not column:
+        if not columns:
             raise CheckConfigurationError("column list must not be empty.")
 
         cleaned_columns: list[str] = []
 
-        for col in column:
+        for col in columns:
             if not col or not col.strip():
                 raise CheckConfigurationError(
                     "Column names within list must not be empty."
                 )
             cleaned_columns.append(col.strip())
+
+        try:
+            validate_non_negative_int(
+                max_allowed_duplicates,
+                field_name="max_allowed_duplicates",
+            )
+        except ValueError as exc:
+            raise CheckConfigurationError(str(exc)) from exc
 
         if max_allowed_duplicates < 0:
             raise CheckConfigurationError(
@@ -72,12 +81,13 @@ class UniqueCountCheck(BaseCheck):
             raise TypeError(
                 f"{cls.__name__} requires UniqueCheckSpec, got {type(spec).__name__}."
             )
+        cls._validate_runtime_deps(runtime_deps)
 
         return cls(
             name=spec.name,
             severity=spec.severity,
-            column=spec.columns,
-            max_allowed_duplicates=getattr(spec, "max_allowed_duplicates", 0),
+            columns=spec.columns,
+            max_allowed_duplicates=spec.max_allowed_duplicates,
         )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
@@ -140,12 +150,11 @@ class RowCountCheck(BaseCheck):
         max_rows: int | None = None,
     ) -> None:
         super().__init__(name, severity)
-        if min_rows is not None and min_rows < 0:
-            raise CheckConfigurationError("min_rows must be non-negative.")
-        if max_rows is not None and max_rows < 0:
-            raise CheckConfigurationError("max_rows must be non-negative.")
-        if min_rows is not None and max_rows is not None and min_rows > max_rows:
-            raise CheckConfigurationError("min_rows cannot exceed max_rows.")
+
+        try:
+            validate_row_bounds(min_rows, max_rows)
+        except ValueError as exc:
+            raise CheckConfigurationError(str(exc)) from exc
 
         self.min_rows = min_rows
         self.max_rows = max_rows
@@ -157,6 +166,8 @@ class RowCountCheck(BaseCheck):
             raise TypeError(
                 f"{cls.__name__} requires RowCountCheckSpec, got {type(spec).__name__}."
             )
+        cls._validate_runtime_deps(runtime_deps)
+
         return cls(
             name=spec.name,
             severity=spec.severity,

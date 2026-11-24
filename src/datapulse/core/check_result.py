@@ -37,6 +37,7 @@ ALLOWED_REASONS: Mapping[CheckStatus, frozenset[ReasonCode | None]] = {
             ReasonCode.NULL_THRESHOLD_EXCEEDED,
             ReasonCode.DUPLICATES_FOUND,
             ReasonCode.COLUMN_MISSING,
+            ReasonCode.ROW_COUNT_OUT_OF_BOUNDS,
             ReasonCode.SCHEMA_CHANGED,
             ReasonCode.DRIFT_EXCEEDED,
             ReasonCode.UNAPPROVED_VALUE_FOUND,
@@ -72,8 +73,9 @@ class CheckResult(BaseModel):
         status: Final evaluation outcome (PASSED, FAILED, ERROR).
         reason_code: Machine-readable reason identifier from ALLOWED_REASONS.
         message: Human-readable diagnostic description of the findings.
-        metrics: Structured key-value metrics capturing sample counts and ratios.
-        duration_ms: Wall-clock execution time captured in integer milliseconds.
+        metrics: Structured metrics ordered by check summary first, error/failure
+            diagnostics second, and per-stage timings (`stage_timings_ms`) third.
+        duration_ms: Total wall-clock execution time captured in integer milliseconds.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
