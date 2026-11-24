@@ -50,7 +50,6 @@ class ReasonCode(StrEnum):
     # -------------------------------------------------------------------------
     NULL_THRESHOLD_EXCEEDED = "NULL_THRESHOLD_EXCEEDED"
     DUPLICATES_FOUND = "DUPLICATES_FOUND"
-    COLUMN_MISSING = "COLUMN_MISSING"
     SCHEMA_CHANGED = "SCHEMA_CHANGED"
     DRIFT_EXCEEDED = "DRIFT_EXCEEDED"
     ROW_COUNT_OUT_OF_BOUNDS = "ROW_COUNT_OUT_OF_BOUNDS"
@@ -73,9 +72,11 @@ class ReasonCode(StrEnum):
     # ERROR: Configuration, Plugin, and Execution Failures (Operational/System Errors)
     # -------------------------------------------------------------------------
     DATASET_NOT_FOUND = "DATASET_NOT_FOUND"
+    COLUMN_MISSING = "COLUMN_MISSING"
     ENGINE_ERROR = "ENGINE_ERROR"
     PLUGIN_LOAD_FAILED = "PLUGIN_LOAD_FAILED"
     UNKNOWN_CHECK_TYPE = "UNKNOWN_CHECK_TYPE"
+    CONFIGURATION_INVALID = "CONFIGURATION_INVALID"
 
     # -------------------------------------------------------------------------
     # PASSED: Informational & Lifecycle Milestones

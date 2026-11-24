@@ -7,8 +7,8 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkabl
 
 import pandas as pd
 
-from datapulse.core.domain_patterns import MDY_DATE_FORMAT
 from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
+from datapulse.core.domain_patterns import MDY_DATE_FORMAT
 from datapulse.core.sql_utils import quote_relation, validate_identifier
 
 if TYPE_CHECKING:

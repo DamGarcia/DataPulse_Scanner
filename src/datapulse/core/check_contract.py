@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from typing import Any, Self
 
 from datapulse.core.check_exceptions import (
+    CheckConfigurationError,
     CheckResultError,
     CheckValidationError,
 )
@@ -237,11 +238,20 @@ class BaseCheck(ABC):
         stage_start = time.perf_counter()
         try:
             self.pre_check(context)
+        except (CheckConfigurationError, ValueError) as exc:
+            stage_timings_ms["pre_check"] = self._elapsed_ms(stage_start)
+            return self._error_result(
+                status=CheckStatus.ERROR,
+                reason_code=ReasonCode.CONFIGURATION_INVALID,
+                message=f"Invalid check configuration: {exc}",
+                exc=exc,
+                stage="pre_check",
+                start_time=start_time,
+                stage_timings_ms=stage_timings_ms,
+            )
         except Exception as exc:
             stage_timings_ms["pre_check"] = self._elapsed_ms(stage_start)
-            is_structural = isinstance(
-                exc, (CheckValidationError, KeyError, ValueError)
-            )
+            is_structural = isinstance(exc, (CheckValidationError, KeyError))
             return self._error_result(
                 status=CheckStatus.FAILED if is_structural else CheckStatus.ERROR,
                 reason_code=ReasonCode.COLUMN_MISSING
@@ -253,6 +263,7 @@ class BaseCheck(ABC):
                 start_time=start_time,
                 stage_timings_ms=stage_timings_ms,
             )
+
         stage_timings_ms["pre_check"] = self._elapsed_ms(stage_start)
 
         # Stage 2: Core validation execution

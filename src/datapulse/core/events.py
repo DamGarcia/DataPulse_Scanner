@@ -22,21 +22,16 @@ class LevenshteinNearMatchEvent(StrEnum):
     CONFIGURATION_INVALID = "configuration_invalid"
     COLUMN_NOT_FOUND = "column_not_found"
     CARDINALITY_THRESHOLD_EXCEEDED = "cardinality_threshold_exceeded"
-    NUMERIC_VARIANT_SKIPPED = "numeric_variant_skipped"
-    NEAR_MATCH_DETECTED = "near_match_detected"
-    EVALUATION_FAILED = "evaluation_failed"
 
 
-class ClusterLogEvent(StrEnum):
+class NormalizationClusterEvent(StrEnum):
     """Event types for normalization cluster evaluation."""
 
     EVALUATION_STARTED = "evaluation_started"
     EVALUATION_COMPLETED = "evaluation_completed"
     COLUMN_NOT_FOUND = "column_not_found"
     VALUE_TOO_LONG = "value_too_long"
-    NO_CLUSTERS_DETECTED = "no_clusters_detected"
     CLUSTERS_DETECTED = "clusters_detected"
-    EVALUATION_FAILED = "evaluation_failed"
 
 class ClusterLogField(StrEnum):
     """Structured logging fields for normalization clusters."""
