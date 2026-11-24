@@ -8,7 +8,7 @@ import pytest
 
 
 @pytest.fixture
-def duckdb_con() -> Generator[duckdb.DuckDBPyConnection, None, None]:
+def con() -> Generator[duckdb.DuckDBPyConnection, None, None]:
     """Provide an isolated, in-memory DuckDB connection per test."""
     # Ephemeral :memory: prevents cross-test view collisions and disk cleanup overhead
     con = duckdb.connect(database=":memory:")
