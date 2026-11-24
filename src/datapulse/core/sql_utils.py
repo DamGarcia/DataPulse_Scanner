@@ -7,7 +7,10 @@ structural identifiers via `?` placeholders, every dynamic identifier must be
 validated and double-quoted through these primitives before query assembly.
 """
 
+from __future__ import annotations
+
 import re
+from typing import Any
 
 from datapulse.core.check_exceptions import CheckConfigurationError
 
@@ -15,6 +18,38 @@ from datapulse.core.check_exceptions import CheckConfigurationError
 # must begin with an ASCII letter or underscore and contain only letters,
 # digits, or underscores—blocking structural SQL injection and ambiguous syntax.
 IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+_BASE_TYPE_ALIASES: dict[str, str] = {
+    "BOOL": "BOOLEAN",
+    "INT": "INTEGER",
+    "LONG": "BIGINT",
+    "STRING": "VARCHAR",
+    "TEXT": "VARCHAR",
+    "NUMERIC": "DECIMAL",
+    "DOUBLE PRECISION": "DOUBLE",
+    "FLOAT8": "DOUBLE",
+}
+
+_PARAMETRIZED_RE = re.compile(r"^([A-Z_]+)\s*\(([^)]*)\)$")
+
+
+def normalize_dtype(dtype: Any) -> str:
+    """Normalize SQL/Spark data type strings into a canonical representation."""
+    if not isinstance(dtype, str):
+        raise ValueError(f"Data type must be a string, got {type(dtype).__name__}.")
+
+    raw = " ".join(dtype.upper().strip().split())
+    if not raw:
+        raise ValueError("Data type cannot be empty.")
+
+    match = _PARAMETRIZED_RE.fullmatch(raw)
+    if match:
+        base_name, params = match.group(1), match.group(2)
+        canonical_base = _BASE_TYPE_ALIASES.get(base_name, base_name)
+        normalized_params = ",".join(part.strip() for part in params.split(","))
+        return f"{canonical_base}({normalized_params})"
+
+    return _BASE_TYPE_ALIASES.get(raw, raw)
 
 
 def validate_identifier(
@@ -59,10 +94,7 @@ def validate_identifier(
 
 def quote_column(column_name: str) -> str:
     """Validate and double-quote a single SQL column identifier."""
-    try:
-        return quote_identifier(column_name, kind="column")
-    except ValueError as exc:
-        raise CheckConfigurationError(str(exc)) from exc
+    return quote_identifier(column_name, kind="column")
 
 
 def quote_relation(relation_name: str) -> str:
@@ -71,17 +103,14 @@ def quote_relation(relation_name: str) -> str:
         raise CheckConfigurationError("SQL view name cannot be empty.")
 
     parts = relation_name.split(".")
-    try:
-        if len(parts) == 1:
-            return quote_identifier(parts[0], kind="view")
-        if len(parts) == 3:
-            return format_qualified_table(
-                catalog_name=parts[0],
-                schema_name=parts[1],
-                table_name=parts[2],
-            )
-    except ValueError as exc:
-        raise CheckConfigurationError(str(exc)) from exc
+    if len(parts) == 1:
+        return quote_identifier(parts[0], kind="view")
+    if len(parts) == 3:
+        return format_qualified_table(
+            catalog_name=parts[0],
+            schema_name=parts[1],
+            table_name=parts[2],
+        )
 
     raise CheckConfigurationError(
         f"Invalid view name: '{relation_name}'. Must be a single identifier "

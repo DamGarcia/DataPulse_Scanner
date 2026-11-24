@@ -8,15 +8,26 @@ from __future__ import annotations
 import logging
 import time
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Self
+from collections.abc import Mapping
+from typing import Any, Self
 
+from datapulse.core.check_exceptions import (
+    CheckResultError,
+    CheckValidationError,
+)
 from datapulse.core.check_result import CheckResult
+from datapulse.core.check_telemetry import (
+    DIAGNOSTIC_KEYS,
+    RESERVED_METRIC_KEYS,
+    assemble_metrics,
+    build_error_diagnostics,
+    sanitize_text,
+    to_json_value,
+)
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, PluginCheckSpec
 
-if TYPE_CHECKING:
-    pass
 
 class BaseCheck(ABC):
     """Unified abstract contract for all DataPulse validation checks."""
@@ -56,19 +67,28 @@ class BaseCheck(ABC):
         return self._logger
 
     @classmethod
+    def _validate_runtime_deps(
+        cls,
+        runtime_deps: dict[str, Any],
+        *,
+        allowed_keys: frozenset[str] = frozenset(),
+    ) -> None:
+        """Reject unexpected keyword arguments passed via runtime_deps."""
+        unexpected = sorted(set(runtime_deps) - allowed_keys)
+        if unexpected:
+            raise TypeError(
+                f"{cls.__name__}.from_spec() got unexpected runtime_deps: {unexpected}"
+            )
+
+    @classmethod
     def from_spec(
         cls,
         spec: CheckSpec,
         **runtime_deps: Any,
     ) -> Self:
-        """Construct a check instance from a declarative CheckSpec.
+        """Construct a check instance from a declarative CheckSpec."""
+        cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
 
-        Default behavior:
-            Unpacks `PluginCheckSpec.params` directly into `cls(...)` so third-party
-            plugins only need to subclass `BaseCheck` and implement `pre_check` / `run_check`.
-            Built-in checks override this method to bind strongly typed spec models
-            (e.g., `NotNullCheckSpec`, `DriftCheckSpec`) and `runtime_deps`.
-        """
         if not isinstance(spec, PluginCheckSpec):
             raise TypeError(
                 f"{cls.__name__} uses the default PluginCheckSpec loader and cannot "
@@ -86,6 +106,99 @@ class BaseCheck(ABC):
             name=spec.name,
             severity=spec.severity,
             **spec.params,
+        )
+
+    @staticmethod
+    def _elapsed_ms(start_time: float) -> int:
+        return max(0, round((time.perf_counter() - start_time) * 1000))
+
+    @staticmethod
+    def _validate_run_output(
+        raw_output: Any,
+    ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+        """Validate and normalize the tuple returned by `run_check()`."""
+        if not isinstance(raw_output, tuple) or len(raw_output) != 4:
+            raise CheckResultError(
+                "run_check() must return a 4-tuple of "
+                "(status, reason_code, message, metrics)."
+            )
+
+        status, reason_code, message, raw_metrics = raw_output
+
+        if not isinstance(status, CheckStatus):
+            raise CheckResultError(
+                f"run_check() status must be a CheckStatus, got {type(status).__name__}."
+            )
+        if reason_code is not None and not isinstance(reason_code, ReasonCode):
+            raise CheckResultError(
+                f"run_check() reason_code must be ReasonCode or None, "
+                f"got {type(reason_code).__name__}."
+            )
+        if not isinstance(message, str):
+            raise CheckResultError(
+                f"run_check() message must be a str, got {type(message).__name__}."
+            )
+        if raw_metrics is None:
+            normalized_metrics: dict[str, Any] = {}
+        elif isinstance(raw_metrics, Mapping):
+            normalized_metrics = {
+                sanitize_text(str(k), max_len=256): to_json_value(v)
+                for k, v in raw_metrics.items()
+            }
+        else:
+            raise CheckResultError(
+                f"run_check() metrics must be a Mapping or None, "
+                f"got {type(raw_metrics).__name__}."
+            )
+
+        return status, reason_code, message, normalized_metrics
+
+    @staticmethod
+    def _validate_post_output(enriched: Any) -> CheckResult:
+        """Ensure `post_check()` returns a valid `CheckResult` instance."""
+        if not isinstance(enriched, CheckResult):
+            raise CheckResultError(
+                f"post_check() must return a CheckResult instance, "
+                f"got {type(enriched).__name__}."
+            )
+        return enriched
+
+    def _error_result(
+        self,
+        *,
+        status: CheckStatus,
+        reason_code: ReasonCode,
+        message: str,
+        exc: Exception,
+        stage: str,
+        start_time: float,
+        stage_timings_ms: dict[str, int],
+        summary_metrics: Mapping[str, Any] | None = None,
+    ) -> CheckResult:
+        normalized_summary = (
+            {str(k): to_json_value(v) for k, v in summary_metrics.items()}
+            if summary_metrics
+            else None
+        )
+        diagnostics = build_error_diagnostics(
+            exc,
+            stage=stage,
+            summary_metrics=normalized_summary,
+        )
+        metrics = assemble_metrics(
+            summary_metrics=normalized_summary,
+            diagnostics=diagnostics,
+            stage_timings_ms=stage_timings_ms,
+        )
+        return CheckResult(
+            check_name=self._name,
+            check_type=self.__class__.__name__,
+            severity=self._severity,
+            status=status,
+            reason_code=reason_code,
+            message=sanitize_text(message),
+            metrics=metrics,
+            duration_ms=self._elapsed_ms(start_time),
         )
 
     @abstractmethod
@@ -118,45 +231,49 @@ class BaseCheck(ABC):
     ) -> CheckResult:
         """Execute the complete check lifecycle within a controlled execution boundary."""
         start_time = time.perf_counter()
+        stage_timings_ms: dict[str, int] = {}
 
         # Stage 1: Prerequisite validation
+        stage_start = time.perf_counter()
         try:
             self.pre_check(context)
         except Exception as exc:
-            elapsed_ms = (time.perf_counter() - start_time) * 1000
-            is_structural = (
-                isinstance(exc, (ValueError, KeyError)) or "column" in str(exc).lower()
+            stage_timings_ms["pre_check"] = self._elapsed_ms(stage_start)
+            is_structural = isinstance(
+                exc, (CheckValidationError, KeyError, ValueError)
             )
-            return CheckResult(
-                check_name=self._name,
-                check_type=self.__class__.__name__,
-                severity=self._severity,
+            return self._error_result(
                 status=CheckStatus.FAILED if is_structural else CheckStatus.ERROR,
                 reason_code=ReasonCode.COLUMN_MISSING
                 if is_structural
                 else ReasonCode.DATASET_NOT_FOUND,
                 message=f"Prerequisite check failed: {exc}",
-                metrics={"exception_type": type(exc).__name__},
-                duration_ms=round(elapsed_ms),
+                exc=exc,
+                stage="pre_check",
+                start_time=start_time,
+                stage_timings_ms=stage_timings_ms,
             )
+        stage_timings_ms["pre_check"] = self._elapsed_ms(stage_start)
 
         # Stage 2: Core validation execution
+        stage_start = time.perf_counter()
         try:
-            status, reason_code, message, metrics = self.run_check(context)
+            raw_output = self.run_check(context)
+            status, reason_code, message, run_summary = self._validate_run_output(
+                raw_output
+            )
         except Exception as exc:
-            elapsed_ms = (time.perf_counter() - start_time) * 1000
-            return CheckResult(
-                check_name=self._name,
-                check_type=self.__class__.__name__,
-                severity=self._severity,
+            stage_timings_ms["run_check"] = self._elapsed_ms(stage_start)
+            return self._error_result(
                 status=CheckStatus.ERROR,
                 reason_code=ReasonCode.ENGINE_ERROR,
                 message=f"Check execution failed due to an internal error: {exc}",
-                metrics={"exception_type": type(exc).__name__},
-                duration_ms=round(elapsed_ms),
+                exc=exc,
+                stage="run_check",
+                start_time=start_time,
+                stage_timings_ms=stage_timings_ms,
             )
-
-        elapsed_ms = (time.perf_counter() - start_time) * 1000
+        stage_timings_ms["run_check"] = self._elapsed_ms(stage_start)
 
         initial_result = CheckResult(
             check_name=self._name,
@@ -165,22 +282,57 @@ class BaseCheck(ABC):
             status=status,
             reason_code=reason_code,
             message=message,
-            metrics=metrics,
-            duration_ms=round(elapsed_ms),
+            metrics=assemble_metrics(
+                summary_metrics=run_summary,
+                stage_timings_ms=stage_timings_ms,
+            ),
+            duration_ms=self._elapsed_ms(start_time),
         )
 
-        # Stage 3: Post-check enrichment hook with consistent exception handling
+        # Stage 3: Post-check enrichment hook (`post_check` wins on summary key collisions)
+        stage_start = time.perf_counter()
         try:
-            return self.post_check(context, initial_result)
+            enriched_raw = self.post_check(context, initial_result)
+            enriched = self._validate_post_output(enriched_raw)
         except Exception as exc:
-            elapsed_ms = (time.perf_counter() - start_time) * 1000
-            return CheckResult(
-                check_name=self._name,
-                check_type=self.__class__.__name__,
-                severity=self._severity,
+            stage_timings_ms["post_check"] = self._elapsed_ms(stage_start)
+            return self._error_result(
                 status=CheckStatus.ERROR,
                 reason_code=ReasonCode.ENGINE_ERROR,
                 message=f"Post-check enrichment failed due to an internal error: {exc}",
-                metrics={"exception_type": type(exc).__name__},
-                duration_ms=round(elapsed_ms),
+                exc=exc,
+                stage="post_check",
+                start_time=start_time,
+                stage_timings_ms=stage_timings_ms,
+                summary_metrics=run_summary,
             )
+        stage_timings_ms["post_check"] = self._elapsed_ms(stage_start)
+
+        raw_metrics = enriched.metrics
+        post_summary: dict[str, Any] = {}
+        prior_diagnostics: dict[str, Any] = {}
+
+        if isinstance(raw_metrics, Mapping):
+            post_summary = {
+                k: v for k, v in raw_metrics.items() if k not in RESERVED_METRIC_KEYS
+            }
+            prior_diagnostics = {
+                k: v for k, v in raw_metrics.items() if k in DIAGNOSTIC_KEYS
+            }
+
+        final_metrics = assemble_metrics(
+            summary_metrics=post_summary,
+            diagnostics=prior_diagnostics or None,
+            stage_timings_ms=stage_timings_ms,
+        )
+
+        return CheckResult(
+            check_name=enriched.check_name,
+            check_type=enriched.check_type,
+            severity=enriched.severity,
+            status=enriched.status,
+            reason_code=enriched.reason_code,
+            message=enriched.message,
+            metrics=final_metrics,
+            duration_ms=self._elapsed_ms(start_time),
+        )
