@@ -6,6 +6,8 @@ from pathlib import Path
 import duckdb
 import pytest
 
+from datapulse.core.common import Severity
+
 
 @pytest.fixture
 def con() -> Generator[duckdb.DuckDBPyConnection, None, None]:
@@ -17,6 +19,14 @@ def con() -> Generator[duckdb.DuckDBPyConnection, None, None]:
     finally:
         # Explicitly close connection to release native C++ memory buffers immediately
         con.close()
+
+
+@pytest.fixture
+def severity():
+    """Return a default severity level for checks."""
+    # Any member works: no test in the check suites branches on severity,
+    # so we avoid hard-coding one that a future enum rename would break.
+    return next(iter(Severity))
 
 
 @pytest.fixture

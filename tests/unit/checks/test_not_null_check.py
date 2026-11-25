@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import math
-from types import SimpleNamespace
 from typing import Any, cast
 
 import duckdb
@@ -17,18 +16,24 @@ from datapulse.core.check_exceptions import (
     CheckValidationError,
 )
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import NotNullCheckSpec, PluginCheckSpec
+from tests.unit.check_test_support import assert_check_outcome, build_runtime_context
 
 
 class _StubResult:
     """Minimal result wrapper exposing `.df()` like DuckDB/Spark cursor proxies."""
 
     def __init__(self, df: pd.DataFrame) -> None:
+        """Initialize the wrapper with a DataFrame result."""
         self._df = df
 
     def df(self) -> pd.DataFrame:
+        """Return the wrapped DataFrame."""
         return self._df
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        """Expose schema rows through the cursor-style interface."""
+        return list(self._df.itertuples(index=False, name=None))
 
 
 class _FakeDialectEngine:
@@ -42,6 +47,7 @@ class _FakeDialectEngine:
         execute_error: Exception | None = None,
         describe_error: Exception | None = None,
     ) -> None:
+        """Configure fake schema, aggregate output, and optional failures."""
         self.columns = columns if columns is not None else ["id", "email"]
         self.aggregate_df = aggregate_df
         self.execute_error = execute_error
@@ -49,6 +55,7 @@ class _FakeDialectEngine:
         self.executed_queries: list[str] = []
 
     def execute(self, query: str) -> Any:
+        """Record and emulate a schema or aggregate query."""
         self.executed_queries.append(query)
         upper = query.strip().upper()
         if upper.startswith("DESCRIBE"):
@@ -67,27 +74,13 @@ class _FakeDialectEngine:
         return _StubResult(self.aggregate_df)
 
 
-def _make_context(
-    engine: Any,
-    *,
-    view_name: str = "events_view",
-    dialect: str = "duckdb",
-) -> QualityGateExecutionContext:
-    return QualityGateExecutionContext.initialize_context(
-        connection=engine,
-        view_name=view_name,
-        spec=cast(Any, SimpleNamespace(name="suite")),
-        target_path="memory://events",
-        dialect=cast(Any, dialect),
-    )
-
-
 # ---------------------------------------------------------------------------
 # Constructor & NotNullCheckSpec / from_spec tests
 # ---------------------------------------------------------------------------
 
 
 def test_init_accepts_valid_columns_and_thresholds() -> None:
+    """Accept valid columns, severity, and null-ratio thresholds."""
     check = SqlNotNullCheck(
         name="check_not_null",
         severity=Severity.WARNING,
@@ -100,8 +93,20 @@ def test_init_accepts_valid_columns_and_thresholds() -> None:
     assert check.max_null_ratio == 0.25
 
 
+def test_init_normalizes_surrounding_whitespace_in_column_names() -> None:
+    """Normalize valid column names before storing or quoting them."""
+    check = SqlNotNullCheck(
+        name="normalized_columns",
+        columns=(" id ", "\temail\n"),
+        max_null_ratio=0.25,
+    )
+
+    assert check.columns == ("id", "email")
+
+
 @pytest.mark.parametrize("columns", [(), ("",), ("   ",)])
 def test_init_rejects_empty_or_whitespace_columns(columns: tuple[str, ...]) -> None:
+    """Reject column names that are empty or contain only whitespace."""
     with pytest.raises(CheckConfigurationError):
         SqlNotNullCheck(columns=columns)
 
@@ -110,11 +115,13 @@ def test_init_rejects_empty_or_whitespace_columns(columns: tuple[str, ...]) -> N
     "bad_ratio", [True, False, -0.01, 1.01, math.nan, math.inf, -math.inf]
 )
 def test_init_rejects_invalid_max_null_ratio(bad_ratio: Any) -> None:
+    """Reject boolean, non-finite, and out-of-range null ratios."""
     with pytest.raises(CheckConfigurationError):
         SqlNotNullCheck(columns=("col_a",), max_null_ratio=bad_ratio)
 
 
 def test_not_null_check_spec_enforces_schema_and_bounds() -> None:
+    """Validate NotNullCheckSpec fields and reject incompatible specifications."""
     spec = NotNullCheckSpec(
         name="nn_users",
         severity=Severity.CRITICAL,
@@ -143,7 +150,7 @@ def test_not_null_check_spec_enforces_schema_and_bounds() -> None:
             max_null_ratio=1.5,
         )
 
-    wrong_spec = PluginCheckSpec(name="plugin_nn", type="custom_not_null", params={})
+    wrong_spec = PluginCheckSpec(name="plugin_nn", type="not_null", params={})
     with pytest.raises(TypeError):
         SqlNotNullCheck.from_spec(wrong_spec)
 
@@ -157,6 +164,7 @@ def test_not_null_check_spec_enforces_schema_and_bounds() -> None:
 
 
 def test_duckdb_end_to_end_pass_and_fail() -> None:
+    """Exercise passing and failing null checks against DuckDB."""
     con = duckdb.connect(":memory:")
     con.execute(
         """
@@ -169,7 +177,7 @@ def test_duckdb_end_to_end_pass_and_fail() -> None:
         ) AS t(id, email)
         """
     )
-    ctx = _make_context(con, view_name="users_v", dialect="duckdb")
+    ctx = build_runtime_context(con, view_name="users_v", dialect="duckdb")
 
     pass_check = SqlNotNullCheck(
         name="email_within_25pct",
@@ -177,8 +185,11 @@ def test_duckdb_end_to_end_pass_and_fail() -> None:
         max_null_ratio=0.25,
     )
     pass_res = pass_check.evaluate(ctx)
-    assert pass_res.status == CheckStatus.PASSED
-    assert pass_res.reason_code is None
+    assert_check_outcome(
+        pass_res,
+        status=CheckStatus.PASSED,
+        reason_code=None,
+    )
     assert pass_res.duration_ms >= 0
     assert pass_res.metrics["total_rows"] == 4
     assert "stage_timings_ms" in pass_res.metrics
@@ -189,8 +200,11 @@ def test_duckdb_end_to_end_pass_and_fail() -> None:
         max_null_ratio=0.1,
     )
     fail_res = fail_check.evaluate(ctx)
-    assert fail_res.status == CheckStatus.FAILED
-    assert fail_res.reason_code == ReasonCode.NULL_THRESHOLD_EXCEEDED
+    assert_check_outcome(
+        fail_res,
+        status=CheckStatus.FAILED,
+        reason_code=ReasonCode.NULL_THRESHOLD_EXCEEDED,
+    )
     assert fail_res.duration_ms >= 0
     assert fail_res.metrics["failing_columns_count"] == 1
     failing_columns = cast(dict[str, dict[str, Any]], fail_res.metrics["failing_columns"])
@@ -207,7 +221,7 @@ def test_databricks_dialect_uses_backtick_qualified_relation() -> None:
             [{"total_row_count": 10, "null_count_1": 0, "null_count_2": 1}]
         ),
     )
-    ctx = _make_context(
+    ctx = build_runtime_context(
         engine,
         view_name="analytics.gold.orders",
         dialect="databricks",
@@ -217,7 +231,7 @@ def test_databricks_dialect_uses_backtick_qualified_relation() -> None:
     )
 
     result = check.evaluate(ctx)
-    assert result.status == CheckStatus.PASSED
+    assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
     assert any("`analytics`.`gold`.`orders`" in q for q in engine.executed_queries)
 
 
@@ -227,11 +241,12 @@ def test_databricks_dialect_uses_backtick_qualified_relation() -> None:
 
 
 def test_zero_row_dataset_passes_with_zero_total_rows() -> None:
+    """Verify empty datasets pass when their total row count is zero."""
     engine = _FakeDialectEngine(
         columns=["col_a"],
         aggregate_df=pd.DataFrame([{"total_row_count": 0, "null_count_1": 0}]),
     )
-    ctx = _make_context(engine)
+    ctx = build_runtime_context(engine, "events_view")
     check = SqlNotNullCheck(
         name="empty_dataset_check", columns=("col_a",), max_null_ratio=0.0
     )
@@ -243,8 +258,9 @@ def test_zero_row_dataset_passes_with_zero_total_rows() -> None:
 
 
 def test_pre_check_rejects_mutated_boolean_threshold() -> None:
+    """Reject a threshold changed to a boolean after check construction."""
     engine = _FakeDialectEngine(columns=["col_a"])
-    ctx = _make_context(engine)
+    ctx = build_runtime_context(engine, "events_view")
     check = SqlNotNullCheck(
         name="bool_mutation", columns=("col_a",), max_null_ratio=0.0
     )
@@ -254,17 +270,36 @@ def test_pre_check_rejects_mutated_boolean_threshold() -> None:
         check.pre_check(ctx)
 
     evaluated = check.evaluate(ctx)
-    assert evaluated.status == CheckStatus.ERROR
-    assert evaluated.reason_code == ReasonCode.CONFIGURATION_INVALID
+    assert_check_outcome(
+        evaluated,
+        status=CheckStatus.ERROR,
+        reason_code=ReasonCode.CONFIGURATION_INVALID,
+    )
 
 
 def test_pre_check_raises_validation_error_for_missing_column() -> None:
+    """Raise a validation error when a requested column is absent."""
     engine = _FakeDialectEngine(columns=["present_col"])
-    ctx = _make_context(engine)
+    ctx = build_runtime_context(engine, "events_view")
     check = SqlNotNullCheck(name="missing_col_check", columns=("missing_col",))
 
     with pytest.raises(CheckValidationError):
         check.pre_check(ctx)
+
+
+def test_evaluate_maps_missing_column_to_column_missing() -> None:
+    """Map a missing-column prerequisite failure to FAILED/COLUMN_MISSING."""
+    engine = _FakeDialectEngine(columns=["present_col"])
+    ctx = build_runtime_context(engine, "events_view")
+    check = SqlNotNullCheck(name="missing_col_check", columns=("missing_col",))
+
+    result = check.evaluate(ctx)
+
+    assert_check_outcome(
+        result,
+        status=CheckStatus.FAILED,
+        reason_code=ReasonCode.COLUMN_MISSING,
+    )
 
 
 @pytest.mark.parametrize(
@@ -294,8 +329,9 @@ def test_pre_check_raises_validation_error_for_missing_column() -> None:
 def test_run_check_rejects_invalid_or_out_of_bounds_aggregates_as_execution_error(
     aggregate_df: pd.DataFrame,
 ) -> None:
+    """Reject malformed aggregate counts as execution errors."""
     engine = _FakeDialectEngine(columns=["col_a"], aggregate_df=aggregate_df)
-    ctx = _make_context(engine)
+    ctx = build_runtime_context(engine, "events_view")
     check = SqlNotNullCheck(
         name="bad_agg_check", columns=("col_a",), max_null_ratio=0.5
     )
@@ -304,21 +340,28 @@ def test_run_check_rejects_invalid_or_out_of_bounds_aggregates_as_execution_erro
         check.run_check(ctx)
 
     evaluated = check.evaluate(ctx)
-    assert evaluated.status == CheckStatus.ERROR
-    assert evaluated.reason_code == ReasonCode.ENGINE_ERROR
+    assert_check_outcome(
+        evaluated,
+        status=CheckStatus.ERROR,
+        reason_code=ReasonCode.ENGINE_ERROR,
+    )
 
 
 def test_run_check_wraps_engine_exceptions_in_check_execution_error() -> None:
+    """Wrap engine failures in CheckExecutionError and report an error result."""
     engine = _FakeDialectEngine(
         columns=["col_a"],
         execute_error=RuntimeError("warehouse connection reset"),
     )
-    ctx = _make_context(engine)
+    ctx = build_runtime_context(engine, "events_view")
     check = SqlNotNullCheck(name="engine_fail_check", columns=("col_a",))
 
     with pytest.raises(CheckExecutionError):
         check.run_check(ctx)
 
     evaluated = check.evaluate(ctx)
-    assert evaluated.status == CheckStatus.ERROR
-    assert evaluated.reason_code == ReasonCode.ENGINE_ERROR
+    assert_check_outcome(
+        evaluated,
+        status=CheckStatus.ERROR,
+        reason_code=ReasonCode.ENGINE_ERROR,
+    )

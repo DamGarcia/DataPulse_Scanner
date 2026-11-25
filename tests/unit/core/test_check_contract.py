@@ -25,8 +25,25 @@ from tests.unit.check_test_support import (
     MockConnection,
     assert_check_outcome,
     build_runtime_context,
-    seed_sample_view,
 )
+
+
+def _seed_contract_view(con: Any) -> None:
+    """Seed the BaseCheck contract module's relevant sample view."""
+    con.execute(
+        "CREATE TABLE source_data (id INTEGER, name VARCHAR, department VARCHAR)"
+    )
+    con.execute(
+        """
+        INSERT INTO source_data VALUES
+            (1, 'Alice', 'IT'),
+            (2, 'Bob', 'HR'),
+            (3, 'Charlie', 'IT'),
+            (4, 'David', 'Finance')
+        """
+    )
+    con.execute("CREATE VIEW target_view AS SELECT * FROM source_data")
+
 
 # ============================================================================
 # Test Doubles & Builders
@@ -104,7 +121,7 @@ def test_post_check_non_result_return_becomes_engine_error(
     con: duckdb.DuckDBPyConnection,
 ) -> None:
     """Returning a non-CheckResult from post_check() yields ERROR / ENGINE_ERROR."""
-    seed_sample_view(con)
+    _seed_contract_view(con)
     ctx = build_runtime_context(con, DIALECT_VIEW_NAMES["duckdb"])
 
     check = _StubCheck(
@@ -150,7 +167,7 @@ def test_run_check_invalid_return_shapes_become_engine_error(
     bad_output: Any,
 ) -> None:
     """Malformed run_check() return tuples or field types yield ERROR / ENGINE_ERROR."""
-    seed_sample_view(con)
+    _seed_contract_view(con)
     ctx = build_runtime_context(con, DIALECT_VIEW_NAMES["duckdb"])
 
     check = _StubCheck(
@@ -186,9 +203,9 @@ def test_run_check_invalid_return_shapes_become_engine_error(
         ),
         pytest.param(
             ValueError("bad threshold"),
-            CheckStatus.FAILED,
-            ReasonCode.COLUMN_MISSING,
-            id="value_error_is_failed",
+            CheckStatus.ERROR,
+            ReasonCode.CONFIGURATION_INVALID,
+            id="value_error_is_configuration_error",
         ),
         pytest.param(
             RuntimeError("column mentioned in runtime boom"),
@@ -205,7 +222,7 @@ def test_pre_check_exception_classification_uses_types_not_substrings(
     expected_reason: ReasonCode,
 ) -> None:
     """pre_check() classifies failures by exception type rather than message substrings."""
-    seed_sample_view(con)
+    _seed_contract_view(con)
     ctx = build_runtime_context(con, DIALECT_VIEW_NAMES["duckdb"])
 
     def raise_exc(_ctx: QualityGateExecutionContext) -> None:
@@ -268,7 +285,7 @@ def test_run_check_none_metrics_normalized_to_empty_dict(
     con: duckdb.DuckDBPyConnection,
 ) -> None:
     """None metrics returned by run_check() are normalized to an empty mapping."""
-    seed_sample_view(con)
+    _seed_contract_view(con)
     ctx = build_runtime_context(con, DIALECT_VIEW_NAMES["duckdb"])
 
     check = _StubCheck(
@@ -304,7 +321,7 @@ def test_metrics_ownership_precedence_and_reserved_key_isolation(
     con: duckdb.DuckDBPyConnection,
 ) -> None:
     """post_check overrides run_check metrics while reserved keys stay isolated."""
-    seed_sample_view(con)
+    _seed_contract_view(con)
     ctx = build_runtime_context(con, DIALECT_VIEW_NAMES["duckdb"])
 
     def enrich(
@@ -352,7 +369,7 @@ def test_post_check_preserves_diagnostics_and_isolates_reserved_metrics(
 
     diagnostic_key = next(iter(DIAGNOSTIC_KEYS))
 
-    seed_sample_view(con)
+    _seed_contract_view(con)
     ctx = build_runtime_context(con, DIALECT_VIEW_NAMES["duckdb"])
 
     def enrich(

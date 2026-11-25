@@ -5,6 +5,8 @@ the database what columns exist. Checks trust it, so it is tested on its own,
 without involving any check class.
 """
 
+from typing import Any
+
 import pytest
 
 from datapulse.core.check_exceptions import (
@@ -16,13 +18,23 @@ from tests.unit.check_test_support import (
     DIALECT_VIEW_NAMES,
     MockConnection,
     build_runtime_context,
-    seed_sample_view,
 )
 
 EXPECTED_QUOTED_RELATION: dict[EngineDialect, str] = {
     "duckdb": '"target_view"',
     "databricks": "`catalog`.`schema`.`target_view`",
 }
+
+
+def _seed_execution_view(con: Any) -> None:
+    """Seed the execution-context module's relevant catalog shape."""
+    con.execute(
+        "CREATE TABLE source_data (id INTEGER, name VARCHAR, department VARCHAR)"
+    )
+    con.execute(
+        "INSERT INTO source_data VALUES (1, 'Alice', 'IT'), (2, 'Bob', 'HR')"
+    )
+    con.execute("CREATE VIEW target_view AS SELECT * FROM source_data")
 
 
 # ============================================================================
@@ -43,7 +55,7 @@ def test_format_relation_dialect_quoting(dialect: EngineDialect):
 # ============================================================================
 def test_get_table_columns_returns_available_columns(con):
     """Return available columns for a valid view."""
-    seed_sample_view(con)
+    _seed_execution_view(con)
     runtime_context = build_runtime_context(con, "target_view")
 
     assert runtime_context.get_table_columns() == {"id", "name", "department"}

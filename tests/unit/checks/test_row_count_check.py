@@ -8,6 +8,7 @@ construction, pre_check, evaluate, and run_check error handling.
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from datapulse.checks.builtin_checks import RowCountCheck
 from datapulse.core.check_exceptions import (
@@ -16,12 +17,30 @@ from datapulse.core.check_exceptions import (
 )
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
 from datapulse.execution.runtime_execution_context import EngineDialect
+from datapulse.spec.specifications import (
+    PluginCheckSpec,
+    RowCountCheckSpec,
+)
 from tests.unit.check_test_support import (
     DIALECT_VIEW_NAMES,
     MockConnection,
     assert_check_outcome,
     build_runtime_context,
 )
+
+
+def _seed_row_count_view(con: Any) -> None:
+    """Seed data tailored to row-count boundary tests."""
+    con.execute("CREATE TABLE source_data (id INTEGER)")
+    con.execute("INSERT INTO source_data VALUES (1), (2), (3), (4)")
+    con.execute("CREATE VIEW target_view AS SELECT * FROM source_data")
+
+
+@pytest.fixture
+def context(con: Any):
+    """Provide a row-count-specific DuckDB execution context."""
+    _seed_row_count_view(con)
+    return build_runtime_context(con, "target_view", dialect="duckdb")
 
 
 def make_check(severity: Severity, **overrides: Any) -> RowCountCheck:
@@ -56,6 +75,58 @@ def test_accepts_equal_and_zero_bounds(severity, min_rows, max_rows):
     assert (check.min_rows, check.max_rows) == (min_rows, max_rows)
 
 
+@pytest.mark.parametrize(
+    ("min_rows", "max_rows"),
+    [
+        (True, None),
+        (None, False),
+        ("4", None),
+        (None, 4.5),
+    ],
+)
+def test_rejects_non_integer_bounds(severity, min_rows, max_rows):
+    """Reject booleans, strings, and floats as row-count bounds."""
+    with pytest.raises(CheckConfigurationError):
+        make_check(severity, min_rows=min_rows, max_rows=max_rows)
+
+
+def test_row_count_spec_maps_supported_fields(severity):
+    """Map RowCountCheckSpec fields through from_spec."""
+    spec = RowCountCheckSpec(
+        name="row_count_spec",
+        severity=Severity.WARNING,
+        type="row_count",
+        min_rows=2,
+        max_rows=20,
+    )
+
+    check = RowCountCheck.from_spec(spec)
+
+    assert isinstance(check, RowCountCheck)
+    assert check.name == "row_count_spec"
+    assert check.severity == Severity.WARNING
+    assert check.min_rows == 2
+    assert check.max_rows == 20
+
+
+def test_row_count_spec_rejects_extra_fields_and_runtime_dependencies(severity):
+    """Keep RowCountCheckSpec strict and reject unsupported runtime dependencies."""
+    with pytest.raises(ValidationError):
+        RowCountCheckSpec(
+            name="bad_row_count",
+            type="row_count",
+            unexpected_field=True,  # type: ignore[call-arg]
+        )
+
+    wrong_spec = PluginCheckSpec(name="plugin", type="custom", params={})
+    with pytest.raises(TypeError, match="requires RowCountCheckSpec"):
+        RowCountCheck.from_spec(wrong_spec)
+
+    spec = RowCountCheckSpec(name="valid", type="row_count")
+    with pytest.raises(TypeError, match="unexpected runtime_deps"):
+        RowCountCheck.from_spec(spec, extra_dep="unexpected")
+
+
 # ============================================================================
 # pre_check: the view must be safe and reachable before the check runs
 # ============================================================================
@@ -73,6 +144,33 @@ def test_pre_check_rejects_missing_view(severity, con):
 
     with pytest.raises(CheckExecutionError):
         make_check(severity).pre_check(missing_context)
+
+
+@pytest.mark.parametrize(
+    ("min_rows", "max_rows"),
+    [
+        (True, None),
+        (None, False),
+        ("4", None),
+        (None, 4.5),
+    ],
+)
+def test_pre_check_rejects_mutated_invalid_bounds(severity, con, min_rows, max_rows):
+    """Revalidate bounds in pre_check after post-construction mutation."""
+    check = make_check(severity)
+    check.min_rows = min_rows  # type: ignore[assignment]
+    check.max_rows = max_rows  # type: ignore[assignment]
+    ctx = build_runtime_context(con, "target_view", dialect="duckdb")
+
+    with pytest.raises(CheckConfigurationError):
+        check.pre_check(ctx)
+
+    evaluated = check.evaluate(ctx)
+    assert_check_outcome(
+        evaluated,
+        status=CheckStatus.ERROR,
+        reason_code=ReasonCode.CONFIGURATION_INVALID,
+    )
 
 
 # ============================================================================
@@ -154,10 +252,23 @@ def test_empty_table_passes_when_min_rows_is_zero(severity, context):
     assert result.metrics["row_count"] == 0
 
 
+def test_evaluate_maps_missing_view_to_dataset_not_found(severity, con):
+    """Map a missing relation into the canonical dataset-not-found lifecycle result."""
+    ctx = build_runtime_context(con, "missing_view")
+
+    result = make_check(severity).evaluate(ctx)
+
+    assert_check_outcome(
+        result,
+        status=CheckStatus.ERROR,
+        reason_code=ReasonCode.DATASET_NOT_FOUND,
+    )
+
+
 # ============================================================================
 # run_check: database misbehavior surfaces as a typed error, never a verdict
 # ============================================================================
-@pytest.mark.parametrize("result", [None, (None,), ("10",), (10.5,)])
+@pytest.mark.parametrize("result", [None, (None,), ("10",), (10.5,), (True,)])
 def test_run_check_rejects_invalid_query_results(severity, result):
     """Raise CheckExecutionError when the query returns non-integer/None results."""
     runtime_context = build_runtime_context(
@@ -166,6 +277,23 @@ def test_run_check_rejects_invalid_query_results(severity, result):
 
     with pytest.raises(CheckExecutionError):
         make_check(severity).run_check(runtime_context)
+
+
+@pytest.mark.parametrize("result", [None, (None,), ("10",), (10.5,), (True,)])
+def test_evaluate_maps_invalid_query_result_to_engine_error(severity, result):
+    """Map malformed run_check query output to the canonical engine-error result."""
+    runtime_context = build_runtime_context(
+        MockConnection(result=result),
+        "target_view",
+    )
+
+    result_check = make_check(severity).evaluate(runtime_context)
+
+    assert_check_outcome(
+        result_check,
+        status=CheckStatus.ERROR,
+        reason_code=ReasonCode.ENGINE_ERROR,
+    )
 
 
 def test_run_check_wraps_database_error(severity):

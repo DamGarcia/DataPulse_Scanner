@@ -20,8 +20,38 @@ from datapulse.spec.specifications import (
 from tests.unit.check_test_support import (
     assert_check_outcome,
     build_runtime_context,
-    seed_sample_view,
 )
+
+
+def _seed_binding_view(con: Any, *, table_name: str = "source_data", view_name: str = "target_view") -> None:
+    """Seed the check-binding suite's relevant sample data."""
+    con.execute(
+        f"""
+        CREATE TABLE {table_name} (
+            id INTEGER,
+            name VARCHAR,
+            department VARCHAR
+        )
+        """
+    )
+    con.execute(
+        f"""
+        INSERT INTO {table_name} VALUES
+            (1, 'Alice', 'IT'),
+            (2, 'Bob', 'HR'),
+            (3, 'Charlie', 'IT'),
+            (4, 'David', 'Finance')
+        """
+    )
+    con.execute(f"CREATE VIEW {view_name} AS SELECT * FROM {table_name}")
+
+
+@pytest.fixture
+def context(con: Any):
+    """Provide the binding suite's DuckDB execution context."""
+    _seed_binding_view(con)
+    return build_runtime_context(con, "target_view", dialect="duckdb")
+
 
 # ============================================================================
 # Spec Builder Helpers
@@ -364,7 +394,7 @@ def test_row_count_check_round_trip(con: Any, context: Any) -> None:
         reason_code=None,
     )
 
-    seed_sample_view(con, table_name="extra_rows", view_name="large_view")
+    _seed_binding_view(con, table_name="extra_rows", view_name="large_view")
     con.execute("INSERT INTO extra_rows VALUES (5, 'Eve', 'Ops')")
     failing_check = RowCountCheck.from_spec(make_row_count_spec(min_rows=1, max_rows=4))
     large_context = build_runtime_context(con, "large_view", dialect="duckdb")

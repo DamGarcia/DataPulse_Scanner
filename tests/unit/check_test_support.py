@@ -5,8 +5,6 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-import duckdb
-
 from datapulse.core.check_result import CheckResult
 from datapulse.core.common import CheckStatus, ReasonCode
 from datapulse.execution.runtime_execution_context import (
@@ -23,7 +21,7 @@ DIALECT_VIEW_NAMES: dict[EngineDialect, str] = {
 
 
 class MockConnection:
-    """Test double supporting both DESCRIBE (.fetchall) and scalar queries (.fetchone)."""
+    """Test double supporting DESCRIBE and standard result-set operations."""
 
     def __init__(
         self,
@@ -31,37 +29,57 @@ class MockConnection:
         describe_rows: list[tuple[Any, ...]] | None = None,
         rows: list[tuple[Any, ...]] | None = None,
         error: Exception | None = None,
+        run_error: Exception | None = None,
     ) -> None:
         self.result = result
-        self.describe_rows: list[tuple[Any, ...]] = (
-            describe_rows if describe_rows is not None else [("id",)]
-        )
-        self.rows: list[tuple[Any, ...]] = (
+        self.describe_rows = describe_rows if describe_rows is not None else [("id",)]
+        self.rows = (
             rows if rows is not None else ([result] if result is not None else [])
         )
         self.error = error
+        self.run_error = run_error
         self.executed_queries: list[str] = []
+        self.executed_parameters: list[Any] = []
 
-    def execute(self, query: str, parameters: Any = None) -> MockConnection:
-        """Record a query and return this connection, or raise its configured error."""
+        self._active_rows: list[tuple[Any, ...]] = []
+        self._cursor_position = 0
+
+    def execute(
+        self,
+        query: str,
+        parameters: Any = None,
+    ) -> MockConnection:
+        """Record execution and initialize the corresponding result set."""
         self.executed_queries.append(query)
+        self.executed_parameters.append(parameters)
+
         if self.error is not None:
             raise self.error
+
+        if query.lstrip().upper().startswith("DESCRIBE"):
+            self._active_rows = list(self.describe_rows)
+        else:
+            if self.run_error is not None:
+                raise self.run_error
+            self._active_rows = list(self.rows)
+
+        self._cursor_position = 0
         return self
 
     def fetchone(self) -> tuple[Any, ...] | None:
-        """Return the configured scalar result or the first mock row."""
-        if self.result is not None:
-            return self.result
-        return self.rows[0] if self.rows else None
+        """Fetch the next row from the active result set."""
+        if self._cursor_position >= len(self._active_rows):
+            return None
+
+        row = self._active_rows[self._cursor_position]
+        self._cursor_position += 1
+        return row
 
     def fetchall(self) -> list[tuple[Any, ...]]:
-        """Return mock DESCRIBE columns or the configured result rows."""
-        if self.executed_queries and self.executed_queries[
-            -1
-        ].lstrip().upper().startswith("DESCRIBE"):
-            return list(self.describe_rows)
-        return list(self.rows)
+        """Fetch all remaining rows from the active result set."""
+        remaining = self._active_rows[self._cursor_position :]
+        self._cursor_position = len(self._active_rows)
+        return remaining
 
 
 def build_runtime_context(
@@ -79,34 +97,6 @@ def build_runtime_context(
         target_path=target_path,
         dialect=dialect,
     )
-
-
-def seed_sample_view(
-    con: duckdb.DuckDBPyConnection,
-    *,
-    table_name: str = "source_data",
-    view_name: str = "target_view",
-) -> None:
-    """Populate a sample table and view in DuckDB for built-in check suites."""
-    con.execute(
-        f"""
-        CREATE TABLE {table_name} (
-            id INTEGER,
-            name VARCHAR,
-            department VARCHAR
-        )
-        """
-    )
-    con.execute(
-        f"""
-        INSERT INTO {table_name} VALUES
-            (1, 'Alice', 'IT'),
-            (2, 'Bob', 'HR'),
-            (3, 'Charlie', 'IT'),
-            (4, 'David', 'Finance')
-        """
-    )
-    con.execute(f"CREATE VIEW {view_name} AS SELECT * FROM {table_name}")
 
 
 def assert_check_outcome(

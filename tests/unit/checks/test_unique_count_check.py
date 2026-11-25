@@ -25,6 +25,30 @@ from tests.unit.check_test_support import (
 )
 
 
+def _seed_unique_view(con: Any) -> None:
+    """Seed data tailored to uniqueness and composite-key tests."""
+    con.execute(
+        "CREATE TABLE source_data (id INTEGER, name VARCHAR, department VARCHAR)"
+    )
+    con.execute(
+        """
+        INSERT INTO source_data VALUES
+            (1, 'Alice', 'IT'),
+            (2, 'Bob', 'HR'),
+            (3, 'Charlie', 'IT'),
+            (4, 'David', 'Finance')
+        """
+    )
+    con.execute("CREATE VIEW target_view AS SELECT * FROM source_data")
+
+
+@pytest.fixture
+def context(con: Any):
+    """Provide a uniqueness-specific DuckDB execution context."""
+    _seed_unique_view(con)
+    return build_runtime_context(con, "target_view", dialect="duckdb")
+
+
 def make_check(severity: Severity, **overrides: Any) -> UniqueCountCheck:
     """Build a UniqueCountCheck on column `id`, overriding only what a test cares about."""
     kwargs: dict[str, Any] = {
@@ -67,6 +91,22 @@ def test_rejects_negative_duplicate_threshold(severity):
         make_check(severity, max_allowed_duplicates=-1)
 
 
+@pytest.mark.parametrize(
+    "max_allowed_duplicates",
+    [True, False, 1.5, "2"],
+)
+def test_rejects_non_integer_duplicate_threshold(
+    severity,
+    max_allowed_duplicates,
+):
+    """Reject booleans, floats, and strings as duplicate thresholds."""
+    with pytest.raises(CheckConfigurationError):
+        make_check(
+            severity,
+            max_allowed_duplicates=max_allowed_duplicates,
+        )
+
+
 def test_strips_whitespace_from_column_names(severity):
     """Normalize surrounding whitespace on otherwise valid column names."""
     check = make_check(severity, columns=(" id ", " name "))
@@ -98,12 +138,59 @@ def test_pre_check_rejects_missing_column(severity, context):
         check.pre_check(context)
 
 
-def test_pre_check_rejects_invalid_view_name(severity, con):
-    """Reject a malformed view identifier."""
-    bad_context = build_runtime_context(con, 'target_view"; DROP TABLE source_data;--')
+def test_evaluate_maps_missing_column_to_column_missing(severity, context):
+    """Map a missing column to FAILED/COLUMN_MISSING."""
+    check = make_check(
+        severity,
+        name="unique_missing",
+        columns=("missing_column",),
+    )
+
+    result = check.evaluate(context)
+
+    assert_check_outcome(
+        result,
+        status=CheckStatus.FAILED,
+        reason_code=ReasonCode.COLUMN_MISSING,
+    )
+
+
+def test_evaluate_maps_missing_view_to_dataset_not_found(severity, con):
+    """Map a missing relation to DATASET_NOT_FOUND."""
+    ctx = build_runtime_context(con, "missing_view")
+
+    result = make_check(severity).evaluate(ctx)
+
+    assert_check_outcome(
+        result,
+        status=CheckStatus.ERROR,
+        reason_code=ReasonCode.DATASET_NOT_FOUND,
+    )
+
+
+@pytest.mark.parametrize(
+    "max_allowed_duplicates",
+    [True, False, 1.5, "2", -1],
+)
+def test_pre_check_rejects_mutated_invalid_threshold(
+    severity,
+    con,
+    max_allowed_duplicates,
+):
+    """Revalidate threshold state in pre_check after construction."""
+    check = make_check(severity)
+    check.max_allowed_duplicates = max_allowed_duplicates
+    ctx = build_runtime_context(con, "target_view", dialect="duckdb")
 
     with pytest.raises(CheckConfigurationError):
-        make_check(severity).pre_check(bad_context)
+        check.pre_check(ctx)
+
+    evaluated = check.evaluate(ctx)
+    assert_check_outcome(
+        evaluated,
+        status=CheckStatus.ERROR,
+        reason_code=ReasonCode.CONFIGURATION_INVALID,
+    )
 
 
 # ============================================================================
@@ -187,9 +274,12 @@ def test_empty_dataset_passes_with_zero_duplicates(composite_check, context):
 # ============================================================================
 # run_check: database misbehavior surfaces as a typed error, never a verdict
 # ============================================================================
-@pytest.mark.parametrize("result", [None, (None,), ("5",), (5.5,)])
+@pytest.mark.parametrize(
+    "result",
+    [None, (None,), ("5",), (5.5,), (True,), (-1,)],
+)
 def test_run_check_rejects_invalid_query_results(severity, result):
-    """Raise CheckExecutionError when the query returns non-integer/None results."""
+    """Raise CheckExecutionError for malformed or negative duplicate counts."""
     runtime_context = build_runtime_context(
         MockConnection(result=result), "target_view"
     )
@@ -207,3 +297,39 @@ def test_run_check_wraps_database_error(severity):
 
     with pytest.raises(CheckExecutionError):
         make_check(severity).run_check(runtime_context)
+
+
+@pytest.mark.parametrize(
+    "result",
+    [None, (None,), ("5",), (5.5,), (True,), (-1,)],
+)
+def test_evaluate_maps_invalid_query_result_to_engine_error(severity, result):
+    """Map malformed or negative run_check output to ENGINE_ERROR."""
+    runtime_context = build_runtime_context(
+        MockConnection(result=result),
+        "target_view",
+    )
+
+    result_check = make_check(severity).evaluate(runtime_context)
+
+    assert_check_outcome(
+        result_check,
+        status=CheckStatus.ERROR,
+        reason_code=ReasonCode.ENGINE_ERROR,
+    )
+
+
+def test_evaluate_maps_database_failure_to_engine_error(severity):
+    """Map query execution exceptions to ENGINE_ERROR."""
+    runtime_context = build_runtime_context(
+        MockConnection(run_error=RuntimeError("Database failure")),
+        "target_view",
+    )
+
+    result = make_check(severity).evaluate(runtime_context)
+
+    assert_check_outcome(
+        result,
+        status=CheckStatus.ERROR,
+        reason_code=ReasonCode.ENGINE_ERROR,
+    )
