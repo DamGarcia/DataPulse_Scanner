@@ -85,7 +85,7 @@ class SqlNotNullCheck(BaseCheck):
             if not isinstance(col, str) or not col or not col.strip():
                 raise CheckConfigurationError("Column names must not be empty.")
 
-        self.columns = tuple(columns)
+        self.columns = tuple(col.strip() for col in columns)
         self.max_null_ratio = validated_ratio
 
     @classmethod
@@ -119,6 +119,7 @@ class SqlNotNullCheck(BaseCheck):
                 raise CheckConfigurationError("Column names must not be empty.")
 
         self.max_null_ratio = _validate_threshold(self.max_null_ratio)
+        self.columns = tuple(col.strip() for col in self.columns)
 
         for col in self.columns:
             quote_column(col)

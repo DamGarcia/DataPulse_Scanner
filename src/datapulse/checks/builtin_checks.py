@@ -95,6 +95,14 @@ class UniqueCountCheck(BaseCheck):
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         """Stage 1: Validate all target identifiers and verify columns exist in catalog."""
+        try:
+            validate_non_negative_int(
+                self.max_allowed_duplicates,
+                field_name="max_allowed_duplicates",
+            )
+        except ValueError as exc:
+            raise CheckConfigurationError(str(exc)) from exc
+
         for col in self.column:
             quote_column(col)
 
@@ -110,6 +118,14 @@ class UniqueCountCheck(BaseCheck):
         self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """Stage 2: Execute duplicate-count query and return raw outcome tuple."""
+        try:
+            validate_non_negative_int(
+                self.max_allowed_duplicates,
+                field_name="max_allowed_duplicates",
+            )
+        except ValueError as exc:
+            raise CheckConfigurationError(str(exc)) from exc
+
         relation_sql = quote_relation(context.view_name)
         cols_quoted = ", ".join(quote_column(col) for col in self.column)
         query = (
@@ -119,7 +135,12 @@ class UniqueCountCheck(BaseCheck):
 
         try:
             query_result = context.con.execute(query).fetchone()
-            if query_result is None or not isinstance(query_result[0], int):
+            if (
+                query_result is None
+                or not isinstance(query_result[0], int)
+                or isinstance(query_result[0], bool)
+                or query_result[0] < 0
+            ):
                 raise CheckExecutionError("Duplicate count query returned an invalid result.")
             duplicate_count = query_result[0]
         except Exception as exc:
@@ -180,18 +201,31 @@ class RowCountCheck(BaseCheck):
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         """Stage 1: Verify view identifier safety and confirm view exists in DuckDB catalog."""
+        try:
+            validate_row_bounds(self.min_rows, self.max_rows)
+        except ValueError as exc:
+            raise CheckConfigurationError(str(exc)) from exc
         context.get_table_columns()
 
     def run_check(
         self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """Stage 2: Execute row count query and return raw outcome tuple."""
+        try:
+            validate_row_bounds(self.min_rows, self.max_rows)
+        except ValueError as exc:
+            raise CheckConfigurationError(str(exc)) from exc
+
         relation_sql = quote_relation(context.view_name)
         query = f"SELECT COUNT(*) FROM {relation_sql}"
 
         try:
             query_result = context.con.execute(query).fetchone()
-            if query_result is None or not isinstance(query_result[0], int):
+            if (
+                query_result is None
+                or not isinstance(query_result[0], int)
+                or isinstance(query_result[0], bool)
+            ):
                 raise CheckExecutionError("Row count query returned an invalid result.")
             row_count = query_result[0]
         except Exception as exc:
