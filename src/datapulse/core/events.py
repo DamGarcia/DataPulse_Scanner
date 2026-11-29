@@ -8,8 +8,8 @@ class NumericDriftEvent(StrEnum):
 
     EVALUATION_STARTED = "evaluation_started"
     EVALUATION_COMPLETED = "evaluation_completed"
+    CONFIGURATION_INVALID = "configuration_invalid"
     BASELINE_MISSING = "baseline_statistic_missing"
-    INVALID_IDENTIFIER = "invalid_identifier"
     QUERY_FAILED = "query_failed"
     DRIFT_DETECTED = "drift_detected"
 

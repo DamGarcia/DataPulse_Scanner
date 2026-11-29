@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 import pandas as pd
 
@@ -139,20 +139,6 @@ class QualityGateExecutionContext:
             for part, kind in zip(parts, kinds, strict=True)
         ]
         return ".".join(quoted_parts)
-
-    def execute_sql_query(self, sql_query: str) -> pd.DataFrame:
-        """Run a read-only SQL query against the active engine and return aggregated results as a DataFrame."""
-        cursor = cast(Any, self.engine).execute(sql_query)
-        if hasattr(cursor, "df"):
-            return cursor.df()
-        # Fallback for standard PEP 249 DB-API cursors (e.g., databricks-sql-connector)
-        rows = cursor.fetchall()
-        columns = (
-            [desc[0] for desc in cursor.description]
-            if getattr(cursor, "description", None)
-            else []
-        )
-        return pd.DataFrame(rows, columns=columns)
 
     def get_column_types(self) -> dict[str, str]:
         """Return a mapping of raw column names to raw engine data types for the target relation."""

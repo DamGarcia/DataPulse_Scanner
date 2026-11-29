@@ -36,7 +36,8 @@ class SchemaBaseline(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     dataset_name: Identifier
-    # Append-only history: an update inserts version N+1; the current baseline is the highest version.
+    # Append-only history: an update inserts version N+1;
+    # the current baseline is the highest version.
     version: Annotated[int, Field(ge=1)]
     origin: BaselineOrigin
     columns: Annotated[tuple[ColumnSchema, ...], Field(min_length=1)]
