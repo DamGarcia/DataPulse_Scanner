@@ -1,10 +1,20 @@
-"""Pin UniqueCountCheck: bad config is rejected, verdicts are right, DB faults are loud.
+"""Test suite for the SQL unique-count quality gate (`UniqueCountCheck`).
 
-A uniqueness check that passes duplicates (or fails clean data) silently
-corrupts the quality gate, so each lifecycle stage is guarded separately:
-construction, pre_check, evaluate, and run_check error handling.
+Layers, cheapest first:
+    1. Construction / from_spec          (config validation + real specs)
+    2. pre_check                         (identifier safety, missing columns, mutations)
+    3. run_check & post_check            (direct tuples, enrichment, post_check errors)
+    4. evaluate()                        (dialect verdicts, missing view/column, DB errors)
+    5. Real DuckDB                       (single/composite keys, NULL tuples, empty views)
 """
 
+# Test method, class, and local helper docstrings are not required by this suite.
+# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring
+# ruff: noqa: D101, D102, D103, D107, D105
+
+from __future__ import annotations
+
+from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -17,319 +27,442 @@ from datapulse.core.check_exceptions import (
 )
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
 from datapulse.execution.runtime_execution_context import EngineDialect
+from datapulse.spec.specifications import RowCountCheckSpec, UniqueCheckSpec
 from tests.unit.check_test_support import (
     DIALECT_VIEW_NAMES,
     MockConnection,
     assert_check_outcome,
     build_runtime_context,
+    create_view,
 )
 
+DIALECTS = list(DIALECT_VIEW_NAMES)
 
-def _seed_unique_view(con: Any) -> None:
-    """Seed data tailored to uniqueness and composite-key tests."""
-    con.execute(
-        "CREATE TABLE source_data (id INTEGER, name VARCHAR, department VARCHAR)"
+
+# ----------------------------------------------------------------------------
+# Local helpers / fixtures
+# ----------------------------------------------------------------------------
+@pytest.fixture
+def make_check(severity):
+    """Factory so each test states only what it cares about."""
+
+    def _make(
+        name: str = "unique_id",
+        columns: Sequence[str] | str = ("id",),
+        max_allowed_duplicates: int = 0,
+        **kw: Any,
+    ) -> UniqueCountCheck:
+        kw.setdefault("severity", severity)
+        return UniqueCountCheck(
+            name=name,
+            columns=columns,
+            max_allowed_duplicates=max_allowed_duplicates,
+            **kw,
+        )
+
+    return _make
+
+
+def _mock_ctx(
+    *,
+    result: tuple[Any, ...] | None = None,
+    columns: tuple[str, ...] = ("id",),
+    dialect: EngineDialect = "duckdb",
+    view_name: str | None = None,
+    **conn_kwargs: Any,
+):
+    """Context over a MockConnection whose DESCRIBE reports `columns`."""
+    conn = MockConnection(
+        result=result,
+        describe_rows=[(c,) for c in columns],
+        **conn_kwargs,
     )
-    con.execute(
-        """
-        INSERT INTO source_data VALUES
-            (1, 'Alice', 'IT'),
-            (2, 'Bob', 'HR'),
-            (3, 'Charlie', 'IT'),
-            (4, 'David', 'Finance')
-        """
+    ctx = build_runtime_context(
+        conn,
+        view_name or DIALECT_VIEW_NAMES[dialect],
+        dialect=dialect,
     )
-    con.execute("CREATE VIEW target_view AS SELECT * FROM source_data")
+    return ctx, conn
 
 
 @pytest.fixture
-def context(con: Any):
-    """Provide a uniqueness-specific DuckDB execution context."""
-    _seed_unique_view(con)
+def seeded_ctx(con):
+    """DuckDB context over a 4-row view (`target_view`) with single & composite keys."""
+    create_view(
+        con,
+        """
+        SELECT * FROM (
+            VALUES
+                (1, 'Alice', 'IT'),
+                (2, 'Bob', 'HR'),
+                (3, 'Charlie', 'IT'),
+                (4, 'David', 'Finance')
+        ) AS source_data(id, name, department)
+        """,
+    )
     return build_runtime_context(con, "target_view", dialect="duckdb")
 
 
-def make_check(severity: Severity, **overrides: Any) -> UniqueCountCheck:
-    """Build a UniqueCountCheck on column `id`, overriding only what a test cares about."""
-    kwargs: dict[str, Any] = {
-        "name": "unique_id",
-        "severity": severity,
-        "columns": ("id",),
-    }
-    kwargs.update(overrides)
-    return UniqueCountCheck(**kwargs)
+@pytest.fixture
+def composite_check(make_check):
+    """Uniqueness over the (name, department) pair rather than a single column."""
+    return make_check(name="unique_name_department", columns=("name", "department"))
 
 
 # ============================================================================
-# Construction: configuration is validated before any query can run
+#  Construction & from_spec
 # ============================================================================
-def test_rejects_empty_columns(severity):
-    """Reject empty column tuples."""
-    with pytest.raises(CheckConfigurationError):
-        make_check(severity, columns=())
+class TestConstruction:
+    def test_rejects_empty_columns(self, make_check):
+        with pytest.raises(CheckConfigurationError):
+            make_check(columns=())
+
+    @pytest.mark.parametrize(
+        "columns",
+        [
+            ("",),
+            (" ",),
+            ("\t",),
+            ("id", ""),
+            ("id", "   "),
+        ],
+    )
+    def test_rejects_blank_column_names(self, make_check, columns):
+        with pytest.raises(CheckConfigurationError):
+            make_check(columns=columns)
+
+    def test_rejects_negative_duplicate_threshold(self, make_check):
+        with pytest.raises(CheckConfigurationError):
+            make_check(max_allowed_duplicates=-1)
+
+    @pytest.mark.parametrize(
+        "max_allowed_duplicates",
+        [True, False, 1.5, "2"],
+    )
+    def test_rejects_non_integer_duplicate_threshold(
+        self, make_check, max_allowed_duplicates
+    ):
+        with pytest.raises(CheckConfigurationError):
+            make_check(max_allowed_duplicates=max_allowed_duplicates)
+
+    def test_strips_whitespace_from_column_names(self, make_check):
+        check = make_check(columns=(" id ", " name "))
+        assert check.columns == ("id", "name")
 
 
-@pytest.mark.parametrize(
-    "columns",
-    [
-        ("",),
-        (" ",),
-        ("\t",),
-        ("id", ""),
-        ("id", "   "),
-    ],
-)
-def test_rejects_blank_column_names(severity, columns):
-    """Reject blank or empty column names."""
-    with pytest.raises(CheckConfigurationError):
-        make_check(severity, columns=columns)
+class TestFromSpec:
+    def test_binds_fields_and_evaluates(self, seeded_ctx):
+        spec = UniqueCheckSpec(
+            name="unique_id_spec",
+            type="unique",
+            severity=Severity.CRITICAL,
+            columns=("id",),
+            max_allowed_duplicates=1,
+        )
+        check = UniqueCountCheck.from_spec(spec)
+
+        assert check.name == "unique_id_spec"
+        assert check.severity == Severity.CRITICAL
+        assert check.columns == ("id",)
+        assert check.max_allowed_duplicates == 1
+        assert_check_outcome(
+            check.evaluate(seeded_ctx),
+            status=CheckStatus.PASSED,
+            reason_code=None,
+        )
+
+    def test_rejects_wrong_spec_type(self, severity):
+        wrong_spec = RowCountCheckSpec(
+            name="row_count", type="row_count", severity=severity, min_rows=1
+        )
+        with pytest.raises(TypeError):
+            UniqueCountCheck.from_spec(wrong_spec)
+
+    def test_rejects_unexpected_runtime_deps(self, severity):
+        spec = UniqueCheckSpec(
+            name="unique_id", type="unique", severity=severity, columns=("id",)
+        )
+        with pytest.raises(TypeError):
+            UniqueCountCheck.from_spec(spec, unexpected_dep=object())
 
 
-def test_rejects_negative_duplicate_threshold(severity):
-    """Reject a negative max_allowed_duplicates."""
-    with pytest.raises(CheckConfigurationError):
-        make_check(severity, max_allowed_duplicates=-1)
+# ============================================================================
+#  pre_check
+# ============================================================================
+class TestPreCheck:
+    def test_rejects_sql_injection_in_column_name(self, make_check, con):
+        create_view(con, "SELECT 1 AS id", view_name="source_data")
+        ctx = build_runtime_context(con, "source_data")
+        check = make_check(columns=('id"; DROP TABLE source_data;--',))
 
+        with pytest.raises(CheckConfigurationError):
+            check.pre_check(ctx)
 
-@pytest.mark.parametrize(
-    "max_allowed_duplicates",
-    [True, False, 1.5, "2"],
-)
-def test_rejects_non_integer_duplicate_threshold(
-    severity,
-    max_allowed_duplicates,
-):
-    """Reject booleans, floats, and strings as duplicate thresholds."""
-    with pytest.raises(CheckConfigurationError):
-        make_check(
-            severity,
-            max_allowed_duplicates=max_allowed_duplicates,
+        row = ctx.con.execute("SELECT COUNT(*) FROM source_data").fetchone()
+        assert row is not None and row[0] == 1
+
+    def test_rejects_invalid_relation_name(self, make_check, con):
+        ctx = build_runtime_context(con, "schema_only.target_view")
+        with pytest.raises(CheckConfigurationError):
+            make_check().pre_check(ctx)
+
+    def test_rejects_mutated_invalid_column(self, make_check, seeded_ctx):
+        check = make_check()
+        check.columns = ("invalid column",)
+        with pytest.raises(CheckConfigurationError):
+            check.pre_check(seeded_ctx)
+
+    def test_rejects_missing_column(self, make_check, seeded_ctx):
+        check = make_check(name="unique_missing", columns=("missing_column",))
+        with pytest.raises(CheckValidationError):
+            check.pre_check(seeded_ctx)
+
+    @pytest.mark.parametrize(
+        "max_allowed_duplicates",
+        [True, False, 1.5, "2", -1],
+    )
+    def test_rejects_mutated_invalid_threshold(
+        self, make_check, seeded_ctx, max_allowed_duplicates
+    ):
+        check = make_check()
+        check.max_allowed_duplicates = max_allowed_duplicates  # type: ignore[assignment]
+
+        with pytest.raises(CheckConfigurationError):
+            check.pre_check(seeded_ctx)
+
+        evaluated = check.evaluate(seeded_ctx)
+        assert_check_outcome(
+            evaluated,
+            status=CheckStatus.ERROR,
+            reason_code=ReasonCode.CONFIGURATION_INVALID,
         )
 
 
-def test_strips_whitespace_from_column_names(severity):
-    """Normalize surrounding whitespace on otherwise valid column names."""
-    check = make_check(severity, columns=(" id ", " name "))
+# ============================================================================
+#  run_check & post_check
+# ============================================================================
+class TestRunCheckAndPostCheck:
+    def test_returns_expected_tuple_and_metrics_on_pass_and_fail(self, make_check, con):
+        con.execute(
+            "CREATE TABLE source_data (id INTEGER, name VARCHAR, department VARCHAR)"
+        )
+        con.execute("INSERT INTO source_data VALUES (1, 'Alice', 'IT')")
+        con.execute("CREATE VIEW target_view AS SELECT * FROM source_data")
+        ctx = build_runtime_context(con, "target_view", dialect="duckdb")
+        check = make_check(max_allowed_duplicates=0)
 
-    assert check.column == ("id", "name")
+        status, reason, message, metrics = check.run_check(ctx)
+        assert status == CheckStatus.PASSED
+        assert reason is None
+        assert "0 duplicate rows" in message
+        assert metrics == {
+            "duplicate_count": 0,
+            "max_allowed_duplicates": 0,
+            "columns": ["id"],
+        }
+
+        con.execute("INSERT INTO source_data VALUES (1, 'Alice', 'IT')")
+        status_fail, reason_fail, _, metrics_fail = check.run_check(ctx)
+        assert status_fail == CheckStatus.FAILED
+        assert reason_fail == ReasonCode.DUPLICATES_FOUND
+        assert metrics_fail["duplicate_count"] == 1
+
+    def test_post_check_enriches_result_metrics(self, make_check, seeded_ctx):
+        check = make_check(columns=("name", "department"))
+        result = check.evaluate(seeded_ctx)
+
+        assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
+        assert result.metrics["checked_column_count"] == 2
+        assert result.metrics["dialect"] == "duckdb"
+
+    def test_invalid_post_check_return_maps_to_engine_error(
+        self, make_check, monkeypatch
+    ):
+        check = make_check()
+        ctx, _ = _mock_ctx(result=(0,), columns=("id",))
+        monkeypatch.setattr(check, "post_check", lambda _ctx, _res: "invalid_result")
+
+        result = check.evaluate(ctx)
+        assert_check_outcome(
+            result,
+            status=CheckStatus.ERROR,
+            reason_code=ReasonCode.ENGINE_ERROR,
+        )
+
+
+class TestRunCheckErrors:
+    @pytest.mark.parametrize(
+        "result",
+        [None, (None,), ("5",), (5.5,), (True,), (-1,)],
+    )
+    def test_rejects_invalid_query_results(self, make_check, result):
+        ctx, _ = _mock_ctx(result=result, view_name="target_view")
+        with pytest.raises(CheckExecutionError):
+            make_check().run_check(ctx)
+
+    def test_wraps_database_error(self, make_check):
+        ctx, _ = _mock_ctx(
+            error=RuntimeError("Database failure"),
+            view_name="target_view",
+        )
+        with pytest.raises(CheckExecutionError):
+            make_check().run_check(ctx)
 
 
 # ============================================================================
-# pre_check: the dataset must be safe and compatible before the check runs
+#  evaluate(): the lifecycle triage (status / reason across dialects & faults)
 # ============================================================================
-def test_pre_check_rejects_sql_injection_in_column_name(severity, context):
-    """Reject injection attempts in a column name."""
-    check = make_check(severity, columns=('id"; DROP TABLE source_data;--',))
-
-    with pytest.raises(CheckConfigurationError):
-        check.pre_check(context)
-
-    # Table must survive: proves the payload was rejected before any SQL ran,
-    # not merely that an exception happened to be raised afterwards.
-    row = context.con.execute("SELECT COUNT(*) FROM source_data").fetchone()
-    assert row is not None and row[0] == 4
-
-
-def test_pre_check_rejects_missing_column(severity, context):
-    """Reject a well-formed column name that the view does not contain."""
-    check = make_check(severity, name="unique_missing", columns=("missing_column",))
-
-    with pytest.raises(CheckValidationError):
-        check.pre_check(context)
-
-
-def test_evaluate_maps_missing_column_to_column_missing(severity, context):
-    """Map a missing column to FAILED/COLUMN_MISSING."""
-    check = make_check(
-        severity,
-        name="unique_missing",
-        columns=("missing_column",),
-    )
-
-    result = check.evaluate(context)
-
-    assert_check_outcome(
-        result,
-        status=CheckStatus.FAILED,
-        reason_code=ReasonCode.COLUMN_MISSING,
-    )
-
-
-def test_evaluate_maps_missing_view_to_dataset_not_found(severity, con):
-    """Map a missing relation to DATASET_NOT_FOUND."""
-    ctx = build_runtime_context(con, "missing_view")
-
-    result = make_check(severity).evaluate(ctx)
-
-    assert_check_outcome(
-        result,
-        status=CheckStatus.ERROR,
-        reason_code=ReasonCode.DATASET_NOT_FOUND,
-    )
-
-
-@pytest.mark.parametrize(
-    "max_allowed_duplicates",
-    [True, False, 1.5, "2", -1],
-)
-def test_pre_check_rejects_mutated_invalid_threshold(
-    severity,
-    con,
-    max_allowed_duplicates,
-):
-    """Revalidate threshold state in pre_check after construction."""
-    check = make_check(severity)
-    check.max_allowed_duplicates = max_allowed_duplicates
-    ctx = build_runtime_context(con, "target_view", dialect="duckdb")
-
-    with pytest.raises(CheckConfigurationError):
-        check.pre_check(ctx)
-
-    evaluated = check.evaluate(ctx)
-    assert_check_outcome(
-        evaluated,
-        status=CheckStatus.ERROR,
-        reason_code=ReasonCode.CONFIGURATION_INVALID,
-    )
-
-
-# ============================================================================
-# evaluate: verdicts on both SQL dialects (scripted query results)
-# ============================================================================
-@pytest.mark.parametrize("dialect", ["duckdb", "databricks"])
-@pytest.mark.parametrize(
-    ("max_allowed_duplicates", "duplicate_count", "expected_status", "expected_reason"),
-    [
-        pytest.param(0, 0, CheckStatus.PASSED, None, id="pass_zero_dups"),
-        pytest.param(
-            0, 1, CheckStatus.FAILED, ReasonCode.DUPLICATES_FOUND, id="fail_dups_found"
+class TestEvaluateOutcomes:
+    @pytest.mark.parametrize("dialect", DIALECTS)
+    @pytest.mark.parametrize(
+        (
+            "max_allowed_duplicates",
+            "duplicate_count",
+            "expected_status",
+            "expected_reason",
         ),
-        pytest.param(2, 2, CheckStatus.PASSED, None, id="pass_at_threshold"),
-    ],
-)
-def test_evaluate_verdict_across_dialects(
-    severity: Severity,
-    dialect: EngineDialect,
-    max_allowed_duplicates: int,
-    duplicate_count: int,
-    expected_status: CheckStatus,
-    expected_reason: ReasonCode | None,
-):
-    """Verify status, reason code, and duplicate_count metric on DuckDB and Databricks."""
-    check = make_check(severity, max_allowed_duplicates=max_allowed_duplicates)
-    runtime_context = build_runtime_context(
-        MockConnection(result=(duplicate_count,)),
-        DIALECT_VIEW_NAMES[dialect],
-        dialect=dialect,
+        [
+            pytest.param(0, 0, CheckStatus.PASSED, None, id="pass_zero_dups"),
+            pytest.param(
+                0,
+                1,
+                CheckStatus.FAILED,
+                ReasonCode.DUPLICATES_FOUND,
+                id="fail_dups_found",
+            ),
+            pytest.param(2, 2, CheckStatus.PASSED, None, id="pass_at_threshold"),
+        ],
     )
+    def test_verdict_across_dialects(
+        self,
+        make_check,
+        dialect: EngineDialect,
+        max_allowed_duplicates: int,
+        duplicate_count: int,
+        expected_status: CheckStatus,
+        expected_reason: ReasonCode | None,
+    ):
+        check = make_check(max_allowed_duplicates=max_allowed_duplicates)
+        ctx, _ = _mock_ctx(
+            result=(duplicate_count,),
+            columns=("id",),
+            dialect=dialect,
+        )
+        result = check.evaluate(ctx)
 
-    result = check.evaluate(runtime_context)
+        assert_check_outcome(
+            result, status=expected_status, reason_code=expected_reason
+        )
+        assert result.metrics["duplicate_count"] == duplicate_count
+        assert result.metrics["dialect"] == dialect
 
-    assert_check_outcome(result, status=expected_status, reason_code=expected_reason)
-    assert result.metrics["duplicate_count"] == duplicate_count
+    def test_missing_column_maps_to_column_missing(self, make_check, seeded_ctx):
+        check = make_check(name="unique_missing", columns=("missing_column",))
+        result = check.evaluate(seeded_ctx)
+        assert_check_outcome(
+            result,
+            status=CheckStatus.FAILED,
+            reason_code=ReasonCode.COLUMN_MISSING,
+        )
+
+    def test_missing_view_maps_to_dataset_not_found(self, make_check, con):
+        ctx = build_runtime_context(con, "missing_view")
+        result = make_check().evaluate(ctx)
+        assert_check_outcome(
+            result,
+            status=CheckStatus.ERROR,
+            reason_code=ReasonCode.DATASET_NOT_FOUND,
+        )
+
+    @pytest.mark.parametrize(
+        "result",
+        [None, (None,), ("5",), (5.5,), (True,), (-1,)],
+    )
+    def test_invalid_query_result_maps_to_engine_error(self, make_check, result):
+        ctx, _ = _mock_ctx(result=result, view_name="target_view")
+        result_check = make_check().evaluate(ctx)
+        assert_check_outcome(
+            result_check,
+            status=CheckStatus.ERROR,
+            reason_code=ReasonCode.ENGINE_ERROR,
+        )
+
+    def test_database_failure_maps_to_engine_error(self, make_check):
+        ctx, _ = _mock_ctx(
+            run_error=RuntimeError("Database failure"),
+            view_name="target_view",
+        )
+        result = make_check().evaluate(ctx)
+        assert_check_outcome(
+            result,
+            status=CheckStatus.ERROR,
+            reason_code=ReasonCode.ENGINE_ERROR,
+        )
 
 
 # ============================================================================
-# evaluate: real DuckDB data (composite keys, empty dataset)
+#  Real DuckDB
 # ============================================================================
-@pytest.fixture
-def composite_check(severity):
-    """Uniqueness over the (name, department) pair rather than a single column."""
-    return make_check(
-        severity, name="unique_name_department", columns=("name", "department")
-    )
+class TestAgainstRealDuckDB:
+    def test_composite_columns_pass_when_pairs_are_unique(
+        self, composite_check, seeded_ctx
+    ):
+        assert_check_outcome(
+            composite_check.evaluate(seeded_ctx),
+            status=CheckStatus.PASSED,
+            reason_code=None,
+        )
 
+    def test_composite_columns_fail_when_a_pair_repeats(self, composite_check, con):
+        create_view(
+            con,
+            """
+            SELECT * FROM (
+                VALUES
+                    (1, 'Alice', 'IT'),
+                    (2, 'Bob', 'HR'),
+                    (5, 'Alice', 'IT')
+            ) AS t(id, name, department)
+            """,
+        )
+        ctx = build_runtime_context(con, "target_view", dialect="duckdb")
+        result = composite_check.evaluate(ctx)
 
-def test_composite_columns_pass_when_pairs_are_unique(composite_check, context):
-    """Pass when every (name, department) pair is distinct."""
-    assert_check_outcome(
-        composite_check.evaluate(context),
-        status=CheckStatus.PASSED,
-        reason_code=None,
-    )
+        assert_check_outcome(
+            result, status=CheckStatus.FAILED, reason_code=ReasonCode.DUPLICATES_FOUND
+        )
+        assert result.metrics["duplicate_count"] == 1
 
+    def test_sql_distinct_treats_repeated_null_tuples_as_duplicates(
+        self, composite_check, con
+    ):
+        create_view(
+            con,
+            """
+            SELECT * FROM (
+                VALUES
+                    (5, NULL, 'Legal'),
+                    (6, NULL, 'Legal'),
+                    (7, NULL, NULL),
+                    (8, NULL, NULL)
+            ) AS t(id, name, department)
+            """,
+        )
+        ctx = build_runtime_context(con, "target_view", dialect="duckdb")
+        result = composite_check.evaluate(ctx)
 
-def test_composite_columns_fail_when_a_pair_repeats(composite_check, context):
-    """Fail and count the duplicate when a (name, department) pair repeats."""
-    context.con.execute("INSERT INTO source_data VALUES (5, 'Alice', 'IT')")
+        assert_check_outcome(
+            result, status=CheckStatus.FAILED, reason_code=ReasonCode.DUPLICATES_FOUND
+        )
+        assert result.metrics["duplicate_count"] == 2
 
-    result = composite_check.evaluate(context)
+    def test_empty_dataset_passes_with_zero_duplicates(self, composite_check, con):
+        create_view(
+            con,
+            "SELECT id, name, department FROM (VALUES (1, 'a', 'b')) AS t(id, name, department) WHERE false",
+        )
+        ctx = build_runtime_context(con, "target_view", dialect="duckdb")
+        result = composite_check.evaluate(ctx)
 
-    assert_check_outcome(
-        result, status=CheckStatus.FAILED, reason_code=ReasonCode.DUPLICATES_FOUND
-    )
-    assert result.metrics["duplicate_count"] == 1
-
-
-def test_empty_dataset_passes_with_zero_duplicates(composite_check, context):
-    """Pass, not error, when the dataset has no rows."""
-    context.con.execute("DELETE FROM source_data")
-
-    result = composite_check.evaluate(context)
-
-    assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
-    assert result.metrics["duplicate_count"] == 0
-
-
-# ============================================================================
-# run_check: database misbehavior surfaces as a typed error, never a verdict
-# ============================================================================
-@pytest.mark.parametrize(
-    "result",
-    [None, (None,), ("5",), (5.5,), (True,), (-1,)],
-)
-def test_run_check_rejects_invalid_query_results(severity, result):
-    """Raise CheckExecutionError for malformed or negative duplicate counts."""
-    runtime_context = build_runtime_context(
-        MockConnection(result=result), "target_view"
-    )
-
-    with pytest.raises(CheckExecutionError):
-        make_check(severity).run_check(runtime_context)
-
-
-def test_run_check_wraps_database_error(severity):
-    """Wrap driver exceptions in CheckExecutionError."""
-    runtime_context = build_runtime_context(
-        MockConnection(error=RuntimeError("Database failure")),
-        "target_view",
-    )
-
-    with pytest.raises(CheckExecutionError):
-        make_check(severity).run_check(runtime_context)
-
-
-@pytest.mark.parametrize(
-    "result",
-    [None, (None,), ("5",), (5.5,), (True,), (-1,)],
-)
-def test_evaluate_maps_invalid_query_result_to_engine_error(severity, result):
-    """Map malformed or negative run_check output to ENGINE_ERROR."""
-    runtime_context = build_runtime_context(
-        MockConnection(result=result),
-        "target_view",
-    )
-
-    result_check = make_check(severity).evaluate(runtime_context)
-
-    assert_check_outcome(
-        result_check,
-        status=CheckStatus.ERROR,
-        reason_code=ReasonCode.ENGINE_ERROR,
-    )
-
-
-def test_evaluate_maps_database_failure_to_engine_error(severity):
-    """Map query execution exceptions to ENGINE_ERROR."""
-    runtime_context = build_runtime_context(
-        MockConnection(run_error=RuntimeError("Database failure")),
-        "target_view",
-    )
-
-    result = make_check(severity).evaluate(runtime_context)
-
-    assert_check_outcome(
-        result,
-        status=CheckStatus.ERROR,
-        reason_code=ReasonCode.ENGINE_ERROR,
-    )
+        assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
+        assert result.metrics["duplicate_count"] == 0

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from typing import Any, cast
 
+import pandas as pd
+
 from datapulse.core.check_result import CheckResult
 from datapulse.core.common import CheckStatus, ReasonCode
 from datapulse.execution.runtime_execution_context import (
@@ -30,7 +32,9 @@ class MockConnection:
         rows: list[tuple[Any, ...]] | None = None,
         error: Exception | None = None,
         run_error: Exception | None = None,
+        description: list[tuple[Any, ...]] | None = None,
     ) -> None:
+        """Initialize the connection test double and its canned result sets."""
         self.result = result
         self.describe_rows = describe_rows if describe_rows is not None else [("id",)]
         self.rows = (
@@ -40,6 +44,11 @@ class MockConnection:
         self.run_error = run_error
         self.executed_queries: list[str] = []
         self.executed_parameters: list[Any] = []
+
+        # DB-API cursors expose `.description` for aggregate result sets only;
+        # DESCRIBE results never carry it, mirroring real drivers closely enough.
+        self._aggregate_description = description
+        self.description: list[tuple[Any, ...]] | None = None
 
         self._active_rows: list[tuple[Any, ...]] = []
         self._cursor_position = 0
@@ -58,10 +67,12 @@ class MockConnection:
 
         if query.lstrip().upper().startswith("DESCRIBE"):
             self._active_rows = list(self.describe_rows)
+            self.description = None
         else:
             if self.run_error is not None:
                 raise self.run_error
             self._active_rows = list(self.rows)
+            self.description = self._aggregate_description
 
         self._cursor_position = 0
         return self
@@ -80,6 +91,59 @@ class MockConnection:
         remaining = self._active_rows[self._cursor_position :]
         self._cursor_position = len(self._active_rows)
         return remaining
+
+
+class _FakeSparkDataFrame:
+    """Minimal slice of a PySpark DataFrame used by `_SparkCursorProxy`."""
+
+    def __init__(self, rows: list[tuple[Any, ...]], columns: list[str] | None = None):
+        """Initialize the fake frame with rows and optional column names."""
+        self._rows = rows
+        self._columns = columns
+
+    def take(self, n: int) -> list[tuple[Any, ...]]:
+        """Return up to ``n`` rows from the fake Spark DataFrame."""
+        return self._rows[:n]
+
+    def collect(self) -> list[tuple[Any, ...]]:
+        """Return all rows from the fake Spark DataFrame."""
+        return list(self._rows)
+
+    def toPandas(self) -> pd.DataFrame:  # noqa: N802 - mirrors the PySpark API
+        """Convert the fake Spark DataFrame to a pandas DataFrame."""
+        return pd.DataFrame(self._rows, columns=self._columns)
+
+
+class FakeSparkSession:
+    """Spark stand-in: DESCRIBE returns canned rows, anything else the aggregate row.
+
+    Lets the Databricks code path (`DatabricksSparkAdapter` -> `.df()`) run in CI
+    without a cluster.
+    """
+
+    def __init__(
+        self,
+        describe_rows: list[tuple[Any, ...]],
+        aggregate: dict[str, Any],
+    ) -> None:
+        """Initialize the fake session with DESCRIBE and aggregate data."""
+        self._describe_rows = describe_rows
+        self._aggregate = aggregate
+        self.executed_queries: list[str] = []
+
+    def sql(self, query: str) -> _FakeSparkDataFrame:
+        """Execute a fake Spark SQL query and return its canned result frame."""
+        self.executed_queries.append(query)
+        if query.lstrip().upper().startswith("DESCRIBE"):
+            return _FakeSparkDataFrame(list(self._describe_rows))
+        return _FakeSparkDataFrame(
+            [tuple(self._aggregate.values())], list(self._aggregate)
+        )
+
+
+def create_view(con: Any, select_sql: str, view_name: str = "target_view") -> None:
+    """Create a DuckDB view from a SELECT so tests state data inline, not via boilerplate."""
+    con.execute(f"CREATE VIEW {view_name} AS {select_sql}")
 
 
 def build_runtime_context(
