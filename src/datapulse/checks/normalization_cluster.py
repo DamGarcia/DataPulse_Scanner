@@ -1,15 +1,12 @@
-"""
-Identifies categorical values across target columns that normalize to the same
+"""Identifies categorical values across target columns that normalize to the same
 standardized representation after applying formatting normalization rules.
 
-Architectural Role:
-    Multi-column string-normalization cluster evaluator conforming to the
-    BaseCheck lifecycle contract and QualityGateExecutionContext SQL pushdown.
+Provides a concrete validation check implementation conforming to the canonical
+BaseCheck lifecycle contract (from_spec -> pre_check -> run_check -> post_check).
 """
 
 from __future__ import annotations
 
-import logging
 import re
 import unicodedata
 from collections import defaultdict
@@ -20,8 +17,10 @@ from typing import Any, Self
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
+    CheckExecutionError,
     CheckValidationError,
 )
+from datapulse.core.check_validation import validate_non_negative_int
 from datapulse.core.common import (
     CheckStatus,
     ReasonCode,
@@ -31,11 +30,9 @@ from datapulse.core.events import (
     ClusterLogField,
     NormalizationClusterEvent,
 )
-from datapulse.core.sql_utils import quote_column
+from datapulse.core.sql_utils import quote_column, quote_relation
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, ClusterDetectionCheckSpec
-
-logger = logging.getLogger(__name__)
 
 CLUSTER_EXCLUDE_FIELDS: frozenset[str] = frozenset(
     {"uom", "timepoint", "batch_number", "subbatch_number"}
@@ -57,14 +54,13 @@ def _normalize_columns(columns: str | Sequence[str]) -> tuple[str, ...]:
     for col in raw_cols:
         if not isinstance(col, str) or not col.strip():
             raise CheckConfigurationError("Target column names cannot be empty.")
-        cleaned.append(col)
+        cleaned.append(col.strip())
 
     return tuple(dict.fromkeys(cleaned))
 
 
 class NormalizationClusterCheck(BaseCheck):
-    """
-    Detects inconsistent formatting in categorical columns by grouping distinct
+    """Detects inconsistent formatting in categorical columns by grouping distinct
     values that normalize to the same canonical key across target columns.
     """
 
@@ -97,7 +93,7 @@ class NormalizationClusterCheck(BaseCheck):
         """Return True if any variant pair falls below the similarity ratio threshold."""
         for i, variant in enumerate(variants):
             left = variant.lower()
-            for right_variant in variants[i + 1:]:
+            for right_variant in variants[i + 1 :]:
                 right = right_variant.lower()
                 if (
                     SequenceMatcher(None, left, right).ratio()
@@ -106,37 +102,22 @@ class NormalizationClusterCheck(BaseCheck):
                     return True
         return False
 
-    @classmethod
-    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
-        cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
+    def _validate_configuration(self) -> None:
+        """Validate check parameters and threshold bounds."""
+        normalized = _normalize_columns(self.columns)
+        self.columns = normalized
+        for col in self.columns:
+            quote_column(col)
 
-        if not isinstance(spec, ClusterDetectionCheckSpec):
-            raise TypeError(
-                f"{cls.__name__} expects ClusterDetectionCheckSpec, "
-                f"got {type(spec).__name__}."
+        try:
+            validate_non_negative_int(
+                self.max_distinct_threshold,
+                field_name="max_distinct_threshold",
             )
+        except ValueError as exc:
+            raise CheckConfigurationError(str(exc)) from exc
 
-        return cls(
-            name=spec.name,
-            severity=spec.severity,
-            columns=spec.columns,
-            include_cluster_values=getattr(spec, "include_cluster_values", False),
-            min_similarity_ratio=getattr(
-                spec, "min_similarity_ratio", DEFAULT_MIN_SIMILARITY_RATIO
-            ),
-            max_distinct_threshold=getattr(spec, "max_distinct_threshold", 2000),
-        )
-
-    def pre_check(
-        self,
-        context: QualityGateExecutionContext,
-    ) -> None:
-        """Stage 1: Validate check configuration and verify all target columns exist."""
-        if (
-            isinstance(self.max_distinct_threshold, bool)
-            or not isinstance(self.max_distinct_threshold, int)
-            or self.max_distinct_threshold < 2
-        ):
+        if self.max_distinct_threshold < 2:
             raise CheckConfigurationError(
                 "max_distinct_threshold must be an integer greater than 1."
             )
@@ -150,6 +131,33 @@ class NormalizationClusterCheck(BaseCheck):
                 "min_similarity_ratio must be between 0.0 and 1.0."
             )
 
+    @classmethod
+    def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
+        """Bind a strongly typed ClusterDetectionCheckSpec into a check instance."""
+        if not isinstance(spec, ClusterDetectionCheckSpec):
+            raise TypeError(
+                f"{cls.__name__} requires ClusterDetectionCheckSpec, "
+                f"got {type(spec).__name__}."
+            )
+        cls._validate_runtime_deps(runtime_deps)
+
+        return cls(
+            name=spec.name,
+            severity=spec.severity,
+            columns=spec.columns,
+            include_cluster_values=spec.include_cluster_values,
+            min_similarity_ratio=spec.min_similarity_ratio,
+            max_distinct_threshold=spec.max_distinct_threshold,
+        )
+
+    def pre_check(
+        self,
+        context: QualityGateExecutionContext,
+    ) -> None:
+        """Stage 1: Validate check configuration and verify all target columns exist."""
+        self._validate_configuration()
+        quote_relation(context.view_name)
+
         available_columns = context.get_table_columns()
         missing = [col for col in self.columns if col not in available_columns]
         if missing:
@@ -159,7 +167,8 @@ class NormalizationClusterCheck(BaseCheck):
                     extra={ClusterLogField.COLUMN: col},
                 )
             raise CheckValidationError(
-                f"Target column(s) missing from relation: {missing}"
+                f"{ReasonCode.COLUMN_MISSING}: Target column(s) missing from "
+                f"dataset view '{context.view_name}': {missing}"
             )
 
     def _evaluate_column(
@@ -168,7 +177,7 @@ class NormalizationClusterCheck(BaseCheck):
         column: str,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Evaluate string-normalization clusters for a single column via SQL."""
-        relation_sql = context.format_relation()
+        relation_sql = quote_relation(context.view_name)
         column_sql = quote_column(column)
         query = (
             f"SELECT CAST({column_sql} AS VARCHAR) AS val, COUNT(*) AS cnt "
@@ -177,18 +186,25 @@ class NormalizationClusterCheck(BaseCheck):
             f"AND TRIM(CAST({column_sql} AS VARCHAR)) <> '' "
             f"GROUP BY CAST({column_sql} AS VARCHAR)"
         )
-        rows_df = context.execute_sql_query(query)
+
+        try:
+            rows = context.con.execute(query).fetchall()
+        except Exception as exc:
+            raise CheckExecutionError(
+                f"Failed to execute cluster query for column '{column}'."
+            ) from exc
 
         value_counts: dict[str, int] = {}
         skipped_oversized_values = 0
 
-        for raw_val, raw_cnt in zip(
-            rows_df["val"].tolist(),
-            rows_df["cnt"].tolist(),
-            strict=False,
-        ):
-            if raw_val is None:
+        for row in rows:
+            if not row or len(row) < 2 or row[0] is None or row[1] is None:
                 continue
+            raw_val, raw_cnt = row[0], row[1]
+            if isinstance(raw_cnt, bool) or not isinstance(raw_cnt, int):
+                raise CheckExecutionError(
+                    f"Cluster count query returned invalid count for column '{column}'."
+                )
             string_value = str(raw_val).strip()
             if not string_value:
                 continue
@@ -204,12 +220,10 @@ class NormalizationClusterCheck(BaseCheck):
                 skipped_oversized_values += 1
                 continue
 
-            value_counts[string_value] = value_counts.get(string_value, 0) + int(
-                raw_cnt
-            )
+            value_counts[string_value] = value_counts.get(string_value, 0) + raw_cnt
 
         if len(value_counts) > self.max_distinct_threshold:
-            raise CheckConfigurationError(
+            raise CheckExecutionError(
                 f"Column '{column}' distinct count ({len(value_counts)}) exceeds "
                 f"max_distinct_threshold ({self.max_distinct_threshold})."
             )
@@ -260,10 +274,11 @@ class NormalizationClusterCheck(BaseCheck):
         return detected_clusters, col_metrics
 
     def run_check(
-        self,
-        context: QualityGateExecutionContext,
+        self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """Stage 2: Evaluate normalization clusters across all configured columns."""
+        self._validate_configuration()
+
         self.logger.debug(
             NormalizationClusterEvent.EVALUATION_STARTED,
             extra={ClusterLogField.COLUMN: ",".join(self.columns)},
@@ -278,6 +293,11 @@ class NormalizationClusterCheck(BaseCheck):
 
         for col in self.columns:
             if col in CLUSTER_EXCLUDE_FIELDS:
+                self.logger.info(
+                    "Skipping excluded column '%s' per domain policy.",
+                    col,
+                    extra={ClusterLogField.COLUMN: col},
+                )
                 continue
 
             col_clusters, col_metrics = self._evaluate_column(context, col)

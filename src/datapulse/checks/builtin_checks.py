@@ -16,6 +16,7 @@ from datapulse.core.check_exceptions import (
     CheckExecutionError,
     CheckValidationError,
 )
+from datapulse.core.check_result import CheckResult
 from datapulse.core.check_validation import (
     validate_non_negative_int,
     validate_row_bounds,
@@ -74,7 +75,7 @@ class UniqueCountCheck(BaseCheck):
                 "max_allowed_duplicates must be non-negative."
             )
 
-        self.column = tuple(cleaned_columns)
+        self.columns = tuple(cleaned_columns)
         self.max_allowed_duplicates = max_allowed_duplicates
 
     @classmethod
@@ -103,11 +104,11 @@ class UniqueCountCheck(BaseCheck):
         except ValueError as exc:
             raise CheckConfigurationError(str(exc)) from exc
 
-        for col in self.column:
+        for col in self.columns:
             quote_column(col)
 
         available_columns = context.get_table_columns()
-        for col in self.column:
+        for col in self.columns:
             if col not in available_columns:
                 raise CheckValidationError(
                     f"{ReasonCode.COLUMN_MISSING}: Column '{col}' "
@@ -127,7 +128,7 @@ class UniqueCountCheck(BaseCheck):
             raise CheckConfigurationError(str(exc)) from exc
 
         relation_sql = quote_relation(context.view_name)
-        cols_quoted = ", ".join(quote_column(col) for col in self.column)
+        cols_quoted = ", ".join(quote_column(col) for col in self.columns)
         query = (
             f"SELECT (SELECT COUNT(*) FROM {relation_sql}) - "
             f"(SELECT COUNT(*) FROM (SELECT DISTINCT {cols_quoted} FROM {relation_sql}))"
@@ -141,27 +142,42 @@ class UniqueCountCheck(BaseCheck):
                 or isinstance(query_result[0], bool)
                 or query_result[0] < 0
             ):
-                raise CheckExecutionError("Duplicate count query returned an invalid result.")
+                raise CheckExecutionError(
+                    "Duplicate count query returned an invalid result."
+                )
             duplicate_count = query_result[0]
         except Exception as exc:
             if isinstance(exc, CheckExecutionError):
                 raise
-            raise CheckExecutionError("Failed to execute duplicate count query.") from exc
+            raise CheckExecutionError(
+                "Failed to execute duplicate count query."
+            ) from exc
 
         passed = duplicate_count <= self.max_allowed_duplicates
         status = CheckStatus.PASSED if passed else CheckStatus.FAILED
         failure_reason = None if passed else ReasonCode.DUPLICATES_FOUND
         result_message = (
-            f"Dataset has {duplicate_count} duplicate rows across columns {self.column} "
+            f"Dataset has {duplicate_count} duplicate rows across columns {self.columns} "
             f"(maximum allowed: {self.max_allowed_duplicates})."
         )
         metrics = {
             "duplicate_count": duplicate_count,
             "max_allowed_duplicates": self.max_allowed_duplicates,
-            "columns": list(self.column),
+            "columns": list(self.columns),
         }
 
         return status, failure_reason, result_message, metrics
+
+    def post_check(
+        self,
+        context: QualityGateExecutionContext,
+        result: CheckResult,
+    ) -> CheckResult:
+        """Stage 3: Enrich uniqueness result with target metadata and execution context."""
+        enriched_metrics = dict(result.metrics)
+        enriched_metrics["checked_column_count"] = len(self.columns)
+        enriched_metrics["dialect"] = context.dialect
+        return result.model_copy(update={"metrics": enriched_metrics})
 
 class RowCountCheck(BaseCheck):
     """Validates that total dataset row count falls within acceptable numerical bounds."""
