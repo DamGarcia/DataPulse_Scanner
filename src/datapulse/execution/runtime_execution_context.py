@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
 
 import pandas as pd
 
 from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
 from datapulse.core.domain_patterns import MDY_DATE_FORMAT
-from datapulse.core.sql_utils import quote_relation, validate_identifier
+from datapulse.core.sql_utils import quote_relation
 
 if TYPE_CHECKING:
     from datapulse.spec.specifications import SuiteSpec
@@ -120,56 +120,62 @@ class QualityGateExecutionContext:
         target = (
             self.virtual_table_identifier if relation_name is None else relation_name
         )
-        if self.dialect == "duckdb":
-            return quote_relation(target)
+        quote_char = "`" if self.dialect == "databricks" else '"'
+        return quote_relation(target, quote_char=quote_char)
 
-        if not isinstance(target, str) or not target.strip():
-            raise CheckConfigurationError("SQL view name cannot be empty.")
+    def execute_sql_query(self, sql_query: str) -> pd.DataFrame:
+        """Run a read-only SQL query against the active engine and return aggregated results as a DataFrame."""
+        cursor = cast(Any, self.engine).execute(sql_query)
+        if hasattr(cursor, "df"):
+            return cursor.df()
+        rows = cursor.fetchall()
+        columns = (
+            [desc[0] for desc in cursor.description]
+            if getattr(cursor, "description", None)
+            else []
+        )
+        return pd.DataFrame(rows, columns=columns)
 
-        parts = target.split(".")
-        if len(parts) not in (1, 3):
-            raise CheckConfigurationError(
-                f"Invalid view name: '{target}'. Must be a single identifier "
-                "or a 3-part Unity Catalog identifier ('catalog.schema.table')."
-            )
-
-        kinds = ("view",) if len(parts) == 1 else ("catalog", "schema", "table")
-        quoted_parts = [
-            f"`{validate_identifier(part, kind=kind).replace('`', '``')}`"
-            for part, kind in zip(parts, kinds, strict=True)
-        ]
-        return ".".join(quoted_parts)
+    def _fetch_relation_rows(self, query: str, error_context: str) -> list[Any]:
+        """Validate target relation outside try/except and run a metadata query with error wrapping."""
+        self.format_relation()
+        try:
+            return self.engine.execute(query).fetchall()
+        except CheckConfigurationError:
+            raise
+        except Exception as exc:
+            raise CheckExecutionError(
+                f"{error_context} for relation '{self.virtual_table_identifier}'."
+            ) from exc
 
     def get_column_types(self) -> dict[str, str]:
         """Return a mapping of raw column names to raw engine data types for the target relation."""
         safe_identifier = self.format_relation()
-
-        try:
-            if self.dialect == "databricks":
-                rows = self.engine.execute(f"DESCRIBE {safe_identifier}").fetchall()
-                pairs = [
-                    (str(row[0]).strip(), str(row[1]).strip())
-                    for row in rows
-                    if row
-                    and len(row) >= 2
-                    and row[0] is not None
-                    and str(row[0]).strip()
-                    and not str(row[0]).lstrip().startswith("#")
-                    and row[1] is not None
-                ]
-            else:
-                rows = self.engine.execute(
-                    f"PRAGMA table_info({safe_identifier});"
-                ).fetchall()
-                pairs = [
-                    (str(row[1]).strip(), str(row[2]).strip())
-                    for row in rows
-                    if row and len(row) >= 3 and row[1] is not None and row[2] is not None
-                ]
-        except Exception as exc:
-            raise CheckExecutionError(
-                f"Failed to inspect column types for relation '{self.virtual_table_identifier}'."
-            ) from exc
+        if self.dialect == "databricks":
+            rows = self._fetch_relation_rows(
+                f"DESCRIBE {safe_identifier}",
+                "Failed to inspect column types",
+            )
+            pairs = [
+                (str(row[0]).strip(), str(row[1]).strip())
+                for row in rows
+                if row
+                and len(row) >= 2
+                and row[0] is not None
+                and str(row[0]).strip()
+                and not str(row[0]).lstrip().startswith("#")
+                and row[1] is not None
+            ]
+        else:
+            rows = self._fetch_relation_rows(
+                f"PRAGMA table_info({safe_identifier});",
+                "Failed to inspect column types",
+            )
+            pairs = [
+                (str(row[1]).strip(), str(row[2]).strip())
+                for row in rows
+                if row and len(row) >= 3 and row[1] is not None and row[2] is not None
+            ]
 
         if not pairs:
             raise CheckExecutionError(
@@ -198,16 +204,11 @@ class QualityGateExecutionContext:
             CheckExecutionError: If the relation does not exist, cannot be inspected,
                 or exposes zero fields.
         """
-        # Validate and quote outside the execution try-block so malformed identifiers
-        # surface as CheckConfigurationError rather than a missing-dataset error.
         safe_identifier = self.format_relation()
-
-        try:
-            rows = self.engine.execute(f"DESCRIBE {safe_identifier}").fetchall()
-        except Exception as exc:
-            raise CheckExecutionError(
-                f"Failed to inspect schema for relation '{self.virtual_table_identifier}'."
-            ) from exc
+        rows = self._fetch_relation_rows(
+            f"DESCRIBE {safe_identifier}",
+            "Failed to inspect schema",
+        )
 
         # Filter out Databricks partition metadata headers (e.g., '# Partition Information')
         columns = {
@@ -224,6 +225,11 @@ class QualityGateExecutionContext:
             )
 
         return columns
+
+    def sql_cast_string(self, column_expr: str) -> str:
+        """Render a dialect-appropriate string cast expression for DuckDB or Databricks SQL."""
+        target_type = "STRING" if self.dialect == "databricks" else "VARCHAR"
+        return f"CAST({column_expr} AS {target_type})"
 
     def sql_regex_match(self, column_expr: str, pattern: str) -> str:
         """Render a dialect-safe boolean regex match expression for DuckDB or Databricks SQL.

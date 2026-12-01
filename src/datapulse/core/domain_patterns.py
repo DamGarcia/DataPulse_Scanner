@@ -21,10 +21,13 @@ import logging
 import re
 from datetime import datetime
 
+from datapulse.core.sql_utils import IDENTIFIER_PATTERN
+
 __all__ = [
     "CRITERIA_SYMBOLS_PATTERN",
     "DATE_FORMAT_PATTERNS",
     "EMBEDDED_UOM_PATTERN",
+    "IDENTIFIER_PATTERN",
     "MDY_DATE_FORMAT",
     "MDY_DATE_PATTERN",
     "MULTI_SPACE_PATTERN",
@@ -49,7 +52,6 @@ logger = logging.getLogger(__name__)
 # 1. Canonical Raw Regex Strings (Single Source of Truth: SQL & Python)
 # =====================================================================
 # Keep patterns strictly compatible with both RE2 (DuckDB/Photon) and Java regex (Databricks).
-IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 MULTI_SPACE_PATTERN: str = r"\s{2,}"
 SURROUNDING_WHITESPACE_PATTERN: str = r"^\s+|\s+$"
 SPECIAL_CHAR_PATTERN: str = r"[^a-zA-Z0-9\s\-_.]"

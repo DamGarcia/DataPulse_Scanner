@@ -1,10 +1,10 @@
 """Reusable defense-in-depth SQL identifier validation and quoting primitives.
 
 This module provides stateless, zero-dependency helpers for safely formatting SQL
-identifiers (tables, schemas, views, catalogs, and columns) across all DataPulse
-source adapters and check evaluators. Because SQL engines cannot parameterize
-structural identifiers via `?` placeholders, every dynamic identifier must be
-validated and double-quoted through these primitives before query assembly.
+identifiers (tables, schemas, views, catalogs, and columns) and normalizing data
+type names across DataPulse source adapters and check evaluators. Because SQL
+engines cannot parameterize structural identifiers via `?` placeholders, dynamic
+identifiers must be validated and quoted before query assembly.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ _BASE_TYPE_ALIASES: dict[str, str] = {
 }
 
 _PARAMETRIZED_RE = re.compile(r"^([A-Z_]+)\s*\(([^)]*)\)$")
+_ALLOWED_QUOTE_CHARS: frozenset[str] = frozenset({'"', "`"})
 
 
 def normalize_dtype(dtype: Any) -> str:
@@ -66,21 +67,25 @@ def validate_identifier(
         strict_naming: When True (default), enforces `IDENTIFIER_PATTERN`. Set to False
             only for user-supplied tabular column headers (e.g., CSV headers like
             "Customer ID") that may contain spaces or punctuation while still
-            requiring ANSI double-quote escaping.
+            requiring quote escaping.
 
     Returns:
         The validated identifier string unchanged.
 
     Raises:
-        ValueError: If the identifier is empty, whitespace-only, contains null bytes,
-            or violates `IDENTIFIER_PATTERN` when `strict_naming=True`.
+        CheckConfigurationError: If the identifier is empty, whitespace-only, contains
+            null bytes, or violates `IDENTIFIER_PATTERN` when `strict_naming=True`.
     """
     if not isinstance(identifier, str) or not identifier or not identifier.strip():
-        raise CheckConfigurationError(f"SQL {kind} identifier cannot be empty or whitespace-only.")
+        raise CheckConfigurationError(
+            f"SQL {kind} identifier cannot be empty or whitespace-only."
+        )
 
     # Reject null bytes to prevent C-string truncation discrepancies in underlying drivers
     if "\x00" in identifier:
-        raise CheckConfigurationError(f"SQL {kind} identifier cannot contain null bytes.")
+        raise CheckConfigurationError(
+            f"SQL {kind} identifier cannot contain null bytes."
+        )
 
     if strict_naming and not IDENTIFIER_PATTERN.fullmatch(identifier):
         raise CheckConfigurationError(
@@ -92,24 +97,60 @@ def validate_identifier(
     return identifier
 
 
-def quote_column(column_name: str) -> str:
-    """Validate and double-quote a single SQL column identifier."""
-    return quote_identifier(column_name, kind="column")
+def quote_identifier(
+    identifier: str,
+    *,
+    kind: str = "identifier",
+    strict_naming: bool = True,
+    quote_char: str = '"',
+) -> str:
+    """Validate and wrap a SQL identifier using the specified quote character.
+
+    Embedded quote characters are doubled so an identifier can never escape its
+    quoted SQL boundary, even when `strict_naming=False` is used for external
+    schema column names.
+    """
+    if quote_char not in _ALLOWED_QUOTE_CHARS:
+        raise CheckConfigurationError(f"Unsupported quote character: {quote_char!r}.")
+
+    validated = validate_identifier(
+        identifier,
+        kind=kind,
+        strict_naming=strict_naming,
+    )
+    escaped = validated.replace(quote_char, quote_char * 2)
+    return f"{quote_char}{escaped}{quote_char}"
 
 
-def quote_relation(relation_name: str) -> str:
+def quote_column(
+    column_name: str,
+    *,
+    strict_naming: bool = True,
+    quote_char: str = '"',
+) -> str:
+    """Validate and quote a single SQL column identifier."""
+    return quote_identifier(
+        column_name,
+        kind="column",
+        strict_naming=strict_naming,
+        quote_char=quote_char,
+    )
+
+
+def quote_relation(relation_name: str, *, quote_char: str = '"') -> str:
     """Validate and quote a 1-part view/table name or 3-part catalog.schema.table."""
     if not isinstance(relation_name, str) or not relation_name.strip():
         raise CheckConfigurationError("SQL view name cannot be empty.")
 
     parts = relation_name.split(".")
     if len(parts) == 1:
-        return quote_identifier(parts[0], kind="view")
+        return quote_identifier(parts[0], kind="view", quote_char=quote_char)
     if len(parts) == 3:
         return format_qualified_table(
             catalog_name=parts[0],
             schema_name=parts[1],
             table_name=parts[2],
+            quote_char=quote_char,
         )
 
     raise CheckConfigurationError(
@@ -118,30 +159,14 @@ def quote_relation(relation_name: str) -> str:
     )
 
 
-def quote_identifier(
-    identifier: str,
-    *,
-    kind: str = "identifier",
-    strict_naming: bool = True,
-) -> str:
-    """Validate and wrap a SQL identifier in ANSI SQL double quotes.
-
-    Embedded double quotes are doubled (`"` -> `""`) in accordance with the ANSI SQL
-    standard so an identifier can never escape its quoted SQL boundary, even when
-    `strict_naming=False` is used for external schema column names.
-    """
-    validated = validate_identifier(identifier, kind=kind, strict_naming=strict_naming)
-    escaped = validated.replace('"', '""')
-    return f'"{escaped}"'
-
-
 def format_qualified_table(
     *,
     table_name: str,
     schema_name: str = "main",
     catalog_name: str | None = None,
+    quote_char: str = '"',
 ) -> str:
-    """Safely assemble a qualified SQL table reference (`[catalog.]"schema"."table"`).
+    """Safely assemble a qualified SQL table reference (`[catalog.]schema.table`).
 
     Validates and quotes each structural segment independently before joining with `.`
     so no catalog, schema, or table name can introduce additional SQL syntax.
@@ -153,8 +178,10 @@ def format_qualified_table(
 
     parts: list[str] = []
     if catalog_name is not None:
-        parts.append(quote_identifier(catalog_name, kind="catalog"))
+        parts.append(
+            quote_identifier(catalog_name, kind="catalog", quote_char=quote_char)
+        )
 
-    parts.append(quote_identifier(schema_name, kind="schema"))
-    parts.append(quote_identifier(table_name, kind="table"))
+    parts.append(quote_identifier(schema_name, kind="schema", quote_char=quote_char))
+    parts.append(quote_identifier(table_name, kind="table", quote_char=quote_char))
     return ".".join(parts)
