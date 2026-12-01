@@ -6,7 +6,7 @@ from datapulse.checks.normalization_cluster import NormalizationClusterCheck
 from datapulse.checks.not_null import SqlNotNullCheck
 from datapulse.checks.numeric_drift import NumericBaselineDriftCheck
 from datapulse.checks.pattern_compliance import PatternComplianceCheck
-from datapulse.checks.reference_domain import ReferenceDomainCheck
+from datapulse.checks.cross_table_comparison import ReferenceDomainCheck
 from datapulse.checks.schema_regression import SchemaRegressionCheck
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.registry import BaseRegistry
