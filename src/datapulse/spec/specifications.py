@@ -32,6 +32,7 @@ from datapulse.core.common import ColumnName, Identifier, Severity
 # queries within sub-second latency and <512MB RAM budgets on standard worker nodes.
 DEFAULT_MAX_SAMPLE_SIZE: int = 1_000_000
 
+
 class _SpecModel(BaseModel):
     """Base model enforcing immutability and rejecting unknown configuration keys."""
 
@@ -73,6 +74,8 @@ def validate_sample_size(
         )
 
     return value
+
+
 # ============================================================================
 # Unified Dataset Specifications
 # ============================================================================
@@ -105,6 +108,7 @@ class CsvDatasetSpec(BaseDatasetSpec):
     encoding: str = "utf-8"
     datatype_map: dict[str, str] | None = None
     skip_blank_lines: bool = True
+
 
 class DuckDBDatasetSpec(BaseDatasetSpec):
     """
@@ -139,6 +143,7 @@ class DuckDBDatasetSpec(BaseDatasetSpec):
                 "DuckDBDatasetSpec requires exactly one of 'table_name' or 'sql_query'."
             )
         return self
+
 
 class DatabricksFilter(_SpecModel):
     """Structured, SQL-injection-safe filter predicate."""
@@ -201,6 +206,7 @@ class UniqueCheckSpec(_CheckSpecBase):
     @classmethod
     def _validate_max_allowed_duplicates(cls, value: int) -> int:
         return validate_non_negative_int(value, field_name="max_allowed_duplicates")
+
 
 class RowCountCheckSpec(_CheckSpecBase):
     """Check that the dataset row count falls within acceptable bounds."""
@@ -265,8 +271,32 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
 
     type: Literal["data_pattern_anomaly"]
     column: ColumnName
-    pattern: str
+    pattern: str | None = None
+    check_whitespace: bool = True
+    check_special_chars: bool = False
+    check_embedded_uom: bool = False
+    audit_date_formats: bool = False
     max_anomaly_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.0
+
+    @model_validator(mode="after")
+    def _validate_active_rules(self) -> Self:
+        """Ensure at least one pattern or structural rule is active for evaluation."""
+        has_pattern = self.pattern is not None and bool(self.pattern.strip())
+        has_flag = any(
+            (
+                self.check_whitespace,
+                self.check_special_chars,
+                self.check_embedded_uom,
+                self.audit_date_formats,
+            )
+        )
+        if not has_pattern and not has_flag:
+            raise ValueError(
+                "DataPatternAnomalyCheckSpec requires a non-empty 'pattern' or at least one "
+                "enabled rule ('check_whitespace', 'check_special_chars', "
+                "'check_embedded_uom', or 'audit_date_formats')."
+            )
+        return self
 
 
 class PluginCheckSpec(_CheckSpecBase):

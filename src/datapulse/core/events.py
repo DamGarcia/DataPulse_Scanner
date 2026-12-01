@@ -9,6 +9,7 @@ class NumericDriftEvent(StrEnum):
     EVALUATION_STARTED = "evaluation_started"
     EVALUATION_COMPLETED = "evaluation_completed"
     CONFIGURATION_INVALID = "configuration_invalid"
+    COLUMN_NOT_FOUND = "column_not_found"
     BASELINE_MISSING = "baseline_statistic_missing"
     QUERY_FAILED = "query_failed"
     DRIFT_DETECTED = "drift_detected"
@@ -29,6 +30,7 @@ class NormalizationClusterEvent(StrEnum):
 
     EVALUATION_STARTED = "evaluation_started"
     EVALUATION_COMPLETED = "evaluation_completed"
+    CONFIGURATION_INVALID = "configuration_invalid"
     COLUMN_NOT_FOUND = "column_not_found"
     VALUE_TOO_LONG = "value_too_long"
     CLUSTERS_DETECTED = "clusters_detected"
@@ -43,3 +45,13 @@ class ClusterLogField(StrEnum):
     ORIGINAL_LENGTH = "original_length"
     SKIPPED_EMPTY_KEYS = "skipped_empty_keys"
     SKIPPED_OVERSIZED_VALUES = "skipped_oversized_values"
+
+
+class PatternComplianceEvent(StrEnum):
+    "The event types for Pattern compliance events."
+    EVALUATION_STARTED = "evaluation_started"
+    EVALUATION_COMPLETED = "evaluation_completed"
+    CONFIGURATION_INVALID = "configuration_invalid"
+    COLUMN_NOT_FOUND = "column_not_found"
+    QUERY_FAILED = "query_failed"
+    ANOMALIES_DETECTED = "anomalies_detected"
