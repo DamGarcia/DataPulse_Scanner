@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, TypeAlias
 
 from pydantic import (
     BaseModel,
@@ -31,6 +31,8 @@ from datapulse.core.common import ColumnName, Identifier, Severity
 # Operational ceiling for sampled dataset views: 1,000,000 rows keeps profiling
 # queries within sub-second latency and <512MB RAM budgets on standard worker nodes.
 DEFAULT_MAX_SAMPLE_SIZE: int = 1_000_000
+
+TargetEnvironment: TypeAlias = Literal["DEV", "TEST", "UAT", "PROD"]
 
 
 class _SpecModel(BaseModel):
@@ -237,13 +239,18 @@ class DriftCheckSpec(_CheckSpecBase):
 
 
 class CrossTableComparisonCheckSpec(_CheckSpecBase):
-    """Check data parity or row differentials between the target dataset and a baseline table."""
+    """Check data parity, null/empty transitions, and row differentials against a baseline table."""
 
     type: Literal["cross_table_comparison"]
     baseline_table: Identifier
     join_keys: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
     compare_columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
     max_mismatch_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.0
+    target_environment: TargetEnvironment | None = None
+    fuzzy_tolerance: Annotated[float, Field(ge=0.0, le=1.0)] = 0.85
+    include_value_samples: bool = False
+    max_sample_values: Annotated[int, Field(ge=1, le=100)] = 10
+    treat_blank_as_null: bool = True
 
 
 class ClusterDetectionCheckSpec(_CheckSpecBase):
