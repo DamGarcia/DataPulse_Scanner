@@ -10,6 +10,7 @@ import pandas as pd
 from datapulse.core.check_result import CheckResult
 from datapulse.core.common import CheckStatus, ReasonCode
 from datapulse.execution.runtime_execution_context import (
+    DatabricksSparkAdapter,
     EngineDialect,
     QualityGateExecutionContext,
 )
@@ -20,6 +21,11 @@ DIALECT_VIEW_NAMES: dict[EngineDialect, str] = {
     "duckdb": "target_view",
     "databricks": "catalog.schema.target_view",
 }
+
+
+def _is_describe(query: str) -> bool:
+    """Classify a query as DESCRIBE; shared so every double agrees on the rule."""
+    return query.lstrip().upper().startswith("DESCRIBE")
 
 
 class MockConnection:
@@ -36,7 +42,9 @@ class MockConnection:
     ) -> None:
         """Initialize the connection test double and its canned result sets."""
         self.result = result
-        self.describe_rows = describe_rows if describe_rows is not None else [("id",)]
+        self.describe_rows = (
+            describe_rows if describe_rows is not None else [("id", "BIGINT")]
+        )
         self.rows = (
             rows if rows is not None else ([result] if result is not None else [])
         )
@@ -65,7 +73,7 @@ class MockConnection:
         if self.error is not None:
             raise self.error
 
-        if query.lstrip().upper().startswith("DESCRIBE"):
+        if _is_describe(query):
             self._active_rows = list(self.describe_rows)
             self.description = None
         else:
@@ -92,11 +100,16 @@ class MockConnection:
         self._cursor_position = len(self._active_rows)
         return remaining
 
+    def close(self) -> None:
+        """Accept close() so code under test can release the connection."""
+
 
 class _FakeSparkDataFrame:
     """Minimal slice of a PySpark DataFrame used by `_SparkCursorProxy`."""
 
-    def __init__(self, rows: list[tuple[Any, ...]], columns: list[str] | None = None):
+    def __init__(
+        self, rows: list[tuple[Any, ...]], columns: list[str] | None = None
+    ) -> None:
         """Initialize the fake frame with rows and optional column names."""
         self._rows = rows
         self._columns = columns
@@ -134,7 +147,7 @@ class FakeSparkSession:
     def sql(self, query: str) -> _FakeSparkDataFrame:
         """Execute a fake Spark SQL query and return its canned result frame."""
         self.executed_queries.append(query)
-        if query.lstrip().upper().startswith("DESCRIBE"):
+        if _is_describe(query):
             return _FakeSparkDataFrame(list(self._describe_rows))
         return _FakeSparkDataFrame(
             [tuple(self._aggregate.values())], list(self._aggregate)
@@ -154,6 +167,11 @@ def build_runtime_context(
     target_path: str = "test_dataset",
 ) -> QualityGateExecutionContext:
     """Create a QualityGateExecutionContext for check and catalog tests."""
+    # Production hands Databricks runs a DatabricksSparkAdapter, never a bare
+    # SparkSession. Wrap anything session-shaped (has .sql, no .execute) so CI
+    # exercises the adapter/proxy path instead of bypassing it.
+    if hasattr(engine, "sql") and not hasattr(engine, "execute"):
+        engine = DatabricksSparkAdapter(engine)
     return QualityGateExecutionContext.initialize_context(
         connection=engine,
         view_name=view_name,
