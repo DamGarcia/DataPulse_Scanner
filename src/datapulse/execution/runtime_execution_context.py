@@ -67,6 +67,23 @@ class _SparkCursorProxy:
         return self._spark_df.toPandas()
 
 
+def _describe_data_rows(rows: list[Any]) -> list[Any]:
+    """Return only the column rows of a DESCRIBE result, dropping metadata sections.
+
+    Databricks lists real columns first, then a blank separator row and '# ...'
+    sections (e.g. '# Partition Information') that repeat partition columns.
+    Stopping at the first separator keeps those repeats from being read as
+    duplicate columns.
+    """
+    data: list[Any] = []
+    for row in rows:
+        name = str(row[0]).strip() if row and row[0] is not None else ""
+        if not name or name.startswith("#"):
+            break
+        data.append(row)
+    return data
+
+
 @dataclass(frozen=True)
 class QualityGateExecutionContext:
     """Runtime resources and relation bindings for a single validation run.
@@ -128,6 +145,12 @@ class QualityGateExecutionContext:
         cursor = cast(Any, self.engine).execute(sql_query)
         if hasattr(cursor, "df"):
             return cursor.df()
+        if not hasattr(cursor, "fetchall"):
+            # Name the type so a raw Spark frame (an unwrapped engine) is obvious
+            raise CheckExecutionError(
+                f"Engine returned {type(cursor).__name__}; expected a result with "
+                ".df() or .fetchall(). Wrap Spark sessions in DatabricksSparkAdapter."
+            )
         rows = cursor.fetchall()
         columns = (
             [desc[0] for desc in cursor.description]
@@ -141,11 +164,10 @@ class QualityGateExecutionContext:
         self.format_relation()
         try:
             return self.engine.execute(query).fetchall()
-        except CheckConfigurationError:
-            raise
         except Exception as exc:
             raise CheckExecutionError(
-                f"{error_context} for relation '{self.virtual_table_identifier}'."
+                f"{error_context} for relation '{self.virtual_table_identifier}'. "
+                f"Cause: {exc}"
             ) from exc
 
     def get_column_types(self) -> dict[str, str]:
@@ -158,13 +180,8 @@ class QualityGateExecutionContext:
             )
             pairs = [
                 (str(row[0]).strip(), str(row[1]).strip())
-                for row in rows
-                if row
-                and len(row) >= 2
-                and row[0] is not None
-                and str(row[0]).strip()
-                and not str(row[0]).lstrip().startswith("#")
-                and row[1] is not None
+                for row in _describe_data_rows(rows)
+                if len(row) >= 2 and row[1] is not None
             ]
         else:
             rows = self._fetch_relation_rows(
@@ -214,7 +231,7 @@ class QualityGateExecutionContext:
         columns = {
             str(row[0]).strip()
             for row in rows
-            if row and row[0] and not str(row[0]).startswith("#")
+            if row and row[0] and not str(row[0]).lstrip().startswith("#")
         }
 
         if not columns:
@@ -272,6 +289,11 @@ class QualityGateExecutionContext:
             dataframe: Optional DataFrame (discouraged for large datasets; keep None for SQL pushdown).
             dialect: Target SQL engine dialect ('duckdb' or 'databricks').
         """
+        if not isinstance(connection, SqlExecutionEngine):
+            raise CheckConfigurationError(
+                f"Engine must expose execute(); got {type(connection).__name__}. "
+                "Wrap a SparkSession in DatabricksSparkAdapter."
+            )
         return cls(
             engine=connection,
             virtual_table_identifier=view_name,
