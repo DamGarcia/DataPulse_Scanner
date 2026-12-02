@@ -28,8 +28,31 @@ def _is_describe(query: str) -> bool:
     return query.lstrip().upper().startswith("DESCRIBE")
 
 
+def _is_pragma_table_info(query: str) -> bool:
+    """Classify a query as DuckDB PRAGMA table_info(...)."""
+    normalized = " ".join(query.lstrip().upper().split())
+    return normalized.startswith("PRAGMA TABLE_INFO")
+
+
+def _to_pragma_table_info_rows(
+    rows: list[tuple[Any, ...]],
+) -> list[tuple[Any, ...]]:
+    """Convert 1- or 2-column DESCRIBE-style tuples into PRAGMA table_info rows."""
+    pragma_rows: list[tuple[Any, ...]] = []
+    for cid, row in enumerate(rows):
+        if len(row) >= 3:
+            pragma_rows.append(row)
+        elif len(row) == 2:
+            pragma_rows.append((cid, row[0], row[1], 0, None, 0))
+        elif len(row) == 1:
+            pragma_rows.append((cid, row[0], "VARCHAR", 0, None, 0))
+        else:
+            pragma_rows.append(row)
+    return pragma_rows
+
+
 class MockConnection:
-    """Test double supporting DESCRIBE and standard result-set operations."""
+    """Test double supporting DESCRIBE, PRAGMA table_info, and standard result-set operations."""
 
     def __init__(
         self,
@@ -54,7 +77,7 @@ class MockConnection:
         self.executed_parameters: list[Any] = []
 
         # DB-API cursors expose `.description` for aggregate result sets only;
-        # DESCRIBE results never carry it, mirroring real drivers closely enough.
+        # metadata results never carry it, mirroring real drivers closely enough.
         self._aggregate_description = description
         self.description: list[tuple[Any, ...]] | None = None
 
@@ -75,6 +98,9 @@ class MockConnection:
 
         if _is_describe(query):
             self._active_rows = list(self.describe_rows)
+            self.description = None
+        elif _is_pragma_table_info(query):
+            self._active_rows = _to_pragma_table_info_rows(self.describe_rows)
             self.description = None
         else:
             if self.run_error is not None:
