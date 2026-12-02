@@ -4,24 +4,23 @@ detects structural regressions before downstream consumers are impacted.
 
 Architectural Role:
 - Quality gate evaluator within the DataPulse validation framework.
-- Executes metadata-based schema validation against a DuckDB-backed dataset
+- Executes metadata-based schema validation against a runtime dataset
   adhering to the canonical BaseCheck lifecycle contract.
 """
 
 from __future__ import annotations
 
-import logging
 from typing import Any, Self
 
 from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.core.check_result import CheckResult
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.events import SchemaRegressionEvent
 from datapulse.core.schema_baseline import SchemaBaseline
 from datapulse.core.sql_utils import normalize_dtype
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, SchemaRegressionCheckSpec
-
-logger = logging.getLogger(__name__)
 
 
 class SchemaRegressionCheck(BaseCheck):
@@ -30,8 +29,8 @@ class SchemaRegressionCheck(BaseCheck):
     SchemaBaseline under the canonical BaseCheck execution contract.
 
     Responsibilities:
-    - Stage 1 (pre_check): Validate dataset identifiers and catalog presence.
-    - Stage 2 (run_check): Retrieve schema metadata from DuckDB and detect drift.
+    - Stage 1 (pre_check): Validate dataset identifier structure for the active dialect.
+    - Stage 2 (run_check): Retrieve schema metadata via execution context and detect drift.
     - Stage 3 (post_check): Enrich standardized quality-gate results.
     """
 
@@ -43,6 +42,10 @@ class SchemaRegressionCheck(BaseCheck):
         name: str = "schema_regression_audit",  # Human-readable identifier for reporting
     ) -> None:
         super().__init__(name=name, severity=severity)
+        if schema_baseline is None:
+            raise ValueError(
+                f"{self.__class__.__name__} requires a non-None 'schema_baseline'."
+            )
         self.schema_baseline = schema_baseline
         self.allow_added_columns = allow_added_columns
 
@@ -58,7 +61,9 @@ class SchemaRegressionCheck(BaseCheck):
         )
         baseline = runtime_deps.get("schema_baseline")
         if baseline is None:
-            raise ValueError(f"{cls.__name__} requires 'schema_baseline' in runtime_deps.")
+            raise ValueError(
+                f"{cls.__name__} requires 'schema_baseline' in runtime_deps."
+            )
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -67,16 +72,48 @@ class SchemaRegressionCheck(BaseCheck):
         )
 
     def pre_check(
-            self,
-            context: QualityGateExecutionContext,
-        ) -> None:
-            """
-            Stage 1: Validate structural prerequisites (identifier formatting for active dialect).
+        self,
+        context: QualityGateExecutionContext,
+    ) -> None:
+        """
+        Stage 1: Validate dataset identifier structure for the active dialect.
 
-            Raises:
-                CheckConfigurationError: If the runtime dataset identifier is invalid.
-            """
-            context.format_relation(context.virtual_table_identifier)
+        - `duckdb`: requires a single view/table identifier (`name`).
+        - `databricks`: requires a 3-part Unity Catalog identifier (`catalog.schema.table`).
+
+        Raises:
+            CheckConfigurationError: If the runtime dataset identifier is malformed
+                or does not match the expected segment count for `context.dialect`.
+        """
+        identifier = context.virtual_table_identifier
+        try:
+            if not isinstance(identifier, str) or not identifier.strip():
+                raise CheckConfigurationError(
+                    "Dataset relation identifier cannot be empty."
+                )
+
+            parts = identifier.split(".")
+            if context.dialect == "databricks":
+                if len(parts) != 3:
+                    raise CheckConfigurationError(
+                        "Databricks dialect requires a 3-part 'catalog.schema.table' "
+                        f"identifier, got {identifier!r}."
+                    )
+            elif len(parts) != 1:
+                raise CheckConfigurationError(
+                    f"DuckDB dialect requires a single view/table identifier, got {identifier!r}."
+                )
+
+            context.format_relation(identifier)
+        except CheckConfigurationError:
+            self.logger.warning(
+                "Invalid dataset relation configuration for schema regression check.",
+                extra={
+                    "event": SchemaRegressionEvent.CONFIGURATION_INVALID,
+                    "dialect": context.dialect,
+                },
+            )
+            raise
 
     def run_check(
         self,
@@ -89,12 +126,20 @@ class SchemaRegressionCheck(BaseCheck):
             Tuple containing CheckStatus, ReasonCode (or None), message, and metrics payload.
         """
         view_name = context.virtual_table_identifier
-        runtime_columns = self._load_runtime_columns(context, view_name)
+        self.logger.info(
+            "Starting schema regression validation.",
+            extra={
+                "event": SchemaRegressionEvent.EVALUATION_STARTED,
+                "dataset": view_name,
+                "baseline_version": self.schema_baseline.version,
+                "dialect": context.dialect,
+            },
+        )
+
+        runtime_columns = self._load_runtime_columns(context)
 
         baseline_columns = {
-            self._normalize_column_name(column.name): normalize_dtype(
-                column.dtype
-            )
+            self._normalize_column_name(column.name): normalize_dtype(column.dtype)
             for column in self.schema_baseline.columns
         }
 
@@ -119,10 +164,24 @@ class SchemaRegressionCheck(BaseCheck):
             "added_column_count": len(added_columns),
         }
 
+        if is_failed:
+            self.logger.warning(
+                "Schema drift detected during regression validation.",
+                extra={
+                    "event": SchemaRegressionEvent.SCHEMA_DRIFT_DETECTED,
+                    "dataset": view_name,
+                    "baseline_version": self.schema_baseline.version,
+                    "missing_column_count": len(missing_columns),
+                    "type_mismatch_count": len(type_mismatches),
+                    "added_column_count": len(added_columns),
+                },
+            )
+
         status = CheckStatus.FAILED if is_failed else CheckStatus.PASSED
         self.logger.info(
             "Schema regression validation completed.",
             extra={
+                "event": SchemaRegressionEvent.EVALUATION_COMPLETED,
                 "dataset": view_name,
                 "baseline_version": self.schema_baseline.version,
                 "missing_column_count": len(missing_columns),
@@ -158,46 +217,43 @@ class SchemaRegressionCheck(BaseCheck):
         )
 
     def post_check(
-            self,
-            context: QualityGateExecutionContext,
-            result: CheckResult,
-        ) -> CheckResult:
-            """Stage 3: Post-check enrichment hook (deferred until concrete check rules are shared)."""
-            return result
+        self,
+        context: QualityGateExecutionContext,
+        result: CheckResult,
+    ) -> CheckResult:
+        """Stage 3: Post-check enrichment hook."""
+        return result
 
     def _load_runtime_columns(
         self,
         context: QualityGateExecutionContext,
-        view_name: str,
     ) -> dict[str, str]:
-        """Retrieve normalized {column_name: normalized_dtype} mappings for the active dialect."""
-        qualified_relation = context.format_relation(view_name)
-
-        if context.dialect == "databricks":
-            rows = context.engine.execute(f"DESCRIBE {qualified_relation}").fetchall()
-            raw_pairs = [
-                (row[0], row[1])
-                for row in rows
-                if row
-                and len(row) >= 2
-                and row[0] is not None
-                and str(row[0]).strip()
-                and not str(row[0]).lstrip().startswith("#")
-            ]
-        else:
-            rows = context.engine.execute(
-                f"PRAGMA table_info({qualified_relation});"
-            ).fetchall()
-            raw_pairs = [
-                (row[1], row[2])
-                for row in rows
-                if row and len(row) >= 3 and row[1] is not None
-            ]
+        """Retrieve and normalize {column_name: canonical_dtype} mappings via context."""
+        try:
+            raw_column_types = context.get_column_types()
+        except Exception:
+            self.logger.error(
+                "Failed to retrieve runtime schema metadata.",
+                extra={
+                    "event": SchemaRegressionEvent.QUERY_FAILED,
+                    "dataset": context.virtual_table_identifier,
+                    "dialect": context.dialect,
+                },
+            )
+            raise
 
         runtime_columns: dict[str, str] = {}
-        for raw_name, raw_dtype in raw_pairs:
+        for raw_name, raw_dtype in raw_column_types.items():
             col_name = self._normalize_column_name(raw_name)
             if col_name in runtime_columns:
+                self.logger.error(
+                    "Duplicate column name detected in runtime schema.",
+                    extra={
+                        "event": SchemaRegressionEvent.DUPLICATE_COLUMN_DETECTED,
+                        "dataset": context.virtual_table_identifier,
+                        "column": col_name,
+                    },
+                )
                 raise ValueError(
                     f"Duplicate column name detected in runtime schema: {col_name!r}"
                 )
@@ -223,9 +279,7 @@ class SchemaRegressionCheck(BaseCheck):
             for col in baseline_columns
             if col in runtime_columns and baseline_columns[col] != runtime_columns[col]
         }
-        added_columns = [
-            col for col in runtime_columns if col not in baseline_columns
-        ]
+        added_columns = [col for col in runtime_columns if col not in baseline_columns]
         return missing_columns, type_mismatches, added_columns
 
     @staticmethod

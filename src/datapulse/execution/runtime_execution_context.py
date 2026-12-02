@@ -222,17 +222,27 @@ class QualityGateExecutionContext:
                 or exposes zero fields.
         """
         safe_identifier = self.format_relation()
-        rows = self._fetch_relation_rows(
-            f"DESCRIBE {safe_identifier}",
-            "Failed to inspect schema",
-        )
 
-        # Filter out Databricks partition metadata headers (e.g., '# Partition Information')
-        columns = {
-            str(row[0]).strip()
-            for row in rows
-            if row and row[0] and not str(row[0]).lstrip().startswith("#")
-        }
+        if self.dialect == "databricks":
+            rows = self._fetch_relation_rows(
+                f"DESCRIBE {safe_identifier}",
+                "Failed to inspect schema",
+            )
+            columns = {
+                str(row[0]).strip()
+                for row in _describe_data_rows(rows)
+                if row and len(row) >= 1 and row[0] is not None and str(row[0]).strip()
+            }
+        else:
+            rows = self._fetch_relation_rows(
+                f"PRAGMA table_info({safe_identifier});",
+                "Failed to inspect schema",
+            )
+            columns = {
+                str(row[1]).strip()
+                for row in rows
+                if row and len(row) >= 2 and row[1] is not None and str(row[1]).strip()
+            }
 
         if not columns:
             # Avoid the substring "column" so BaseCheck.evaluate() classifies this

@@ -55,3 +55,13 @@ class PatternComplianceEvent(StrEnum):
     COLUMN_NOT_FOUND = "column_not_found"
     QUERY_FAILED = "query_failed"
     ANOMALIES_DETECTED = "anomalies_detected"
+
+class SchemaRegressionEvent(StrEnum):
+    """The event types for schema regression events."""
+
+    EVALUATION_STARTED = "evaluation_started"
+    EVALUATION_COMPLETED = "evaluation_completed"
+    CONFIGURATION_INVALID = "configuration_invalid"
+    QUERY_FAILED = "query_failed"
+    DUPLICATE_COLUMN_DETECTED = "duplicate_column_detected"
+    SCHEMA_DRIFT_DETECTED = "schema_drift_detected"
