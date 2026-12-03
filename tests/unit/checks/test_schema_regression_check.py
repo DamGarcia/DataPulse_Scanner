@@ -74,7 +74,7 @@ def _events_from_caplog(caplog: pytest.LogCaptureFixture) -> list[Any]:
 # Helpers and fixtures
 # ----------------------------------------------------------------------------
 def _duckdb_ctx(con: Any, *, view_name: str = "target_view"):
-    return build_runtime_context(con, view_name, dialect="duckdb")
+    return build_runtime_context(engine=con, view_name=view_name, dialect="duckdb")
 
 
 def _databricks_ctx(con: Any, *, view_name: str = DATABRICKS_RELATION):
@@ -212,7 +212,7 @@ class TestConstruction:
     def test_defaults(self):
         baseline = _baseline()
         check = SchemaRegressionCheck(schema_baseline=baseline)
-        assert check.name == "schema_regression_audit"
+        assert check.name == "schema_regression_check"
         assert check.severity == Severity.CRITICAL
         assert check.allow_added_columns is True
         assert check.schema_baseline is baseline

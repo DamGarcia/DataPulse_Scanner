@@ -22,6 +22,9 @@ from tests.unit.check_test_support import (
     build_runtime_context,
 )
 
+# Test method, class, and local helper docstrings are not required by this suite.
+# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
+# ruff: noqa: D101, D102, D103, D107, D105
 
 def _seed_binding_view(con: Any, *, table_name: str = "source_data", view_name: str = "target_view") -> None:
     """Seed the check-binding suite's relevant sample data."""
@@ -227,7 +230,7 @@ def test_unique_count_check_from_spec_binds_all_fields(severity: Severity) -> No
 
     assert check.name == "composite_unique"
     assert check.severity == severity
-    assert check.column == ("id", "department")
+    assert check.columns == ("id", "department")
     assert check.max_allowed_duplicates == 2
 
 

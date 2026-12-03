@@ -13,7 +13,7 @@ Layers, cheapest first:
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring
+# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
 
 from __future__ import annotations
@@ -368,6 +368,13 @@ class TestConstruction:
     def test_surrounding_whitespace_is_stripped_not_rejected(self, make_check):
         assert make_check(columns=" a\n").columns == ("a",)
 
+    @pytest.mark.parametrize("name", ["my check", "1abc", "a-b"])
+    def test_check_name_must_be_a_valid_identifier_at_construction(
+        self, make_check, name
+    ):
+        with pytest.raises(ValueError):
+            make_check(name=name)
+
 
 class TestFromSpec:
     @staticmethod
@@ -464,9 +471,22 @@ class TestPreCheck:
 
     @pytest.mark.parametrize("dialect", DIALECTS)
     def test_describes_the_dialect_quoted_relation(self, make_check, dialect):
+        expected_relation = (
+            "`catalog`.`schema`.`target_view`"
+            if dialect == "databricks"
+            else '"target_view"'
+        )
+        expected_query = (
+            f"DESCRIBE {expected_relation}"
+            if dialect == "databricks"
+            else f"PRAGMA table_info({expected_relation});"
+        )
         ctx, conn = _mock_ctx(dialect=dialect)
+        assert ctx.format_relation() == expected_relation
+
         make_check().pre_check(ctx)
-        assert conn.executed_queries[0] == f"DESCRIBE {ctx.format_relation()}"
+
+        assert conn.executed_queries[0] == expected_query
 
     def test_empty_relation_raises_execution_error(self, make_check):
         ctx, _ = _mock_ctx(columns=())
@@ -895,7 +915,7 @@ class TestAgainstRealDuckDB:
         create_view(
             con, "SELECT NULL::INTEGER AS id, NULL::VARCHAR AS name WHERE false"
         )
-        ctx = build_runtime_context(con, "target_view")
+        ctx = build_runtime_context(engine=con, view_name="target_view")
         status, _, message, metrics = make_check(columns=["id", "name"]).run_check(ctx)
         assert status is CheckStatus.PASSED
         assert metrics["total_rows"] == 0 and "zero rows" in message
@@ -1025,22 +1045,6 @@ class TestKnownDefects:
 
     @pytest.mark.xfail(
         strict=True,
-        reason=(
-            "BaseCheck accepts any non-empty name, but CheckResult.check_name requires "
-            "an Identifier. The pydantic ValidationError is raised outside evaluate()'s "
-            "try-blocks and escapes the lifecycle. Fix: validate the name against the "
-            "Identifier pattern in BaseCheck.__init__ (raise ValueError)."
-        ),
-    )
-    @pytest.mark.parametrize("name", ["my check", "1abc", "a-b"])
-    def test_check_name_must_be_a_valid_identifier_at_construction(
-        self, make_check, name
-    ):
-        with pytest.raises(ValueError):
-            make_check(name=name)
-
-    @pytest.mark.xfail(
-        strict=True,
         reason="_validate_threshold: float(10**400) raises OverflowError, not CheckConfigurationError.",
     )
     def test_huge_int_threshold_is_a_configuration_error(self):
@@ -1056,7 +1060,7 @@ class TestKnownDefects:
         ),
     )
     def test_integer_detection_is_not_fooled_by_type_names(self):
-        class interval_like:  # noqa: N801 - deliberately named to trip the heuristic
+        class interval_like:  # noqa: N801 - deliberately named to trip the heuristic  # pylint: disable=invalid-name,too-few-public-methods
             pass
 
         assert _is_strict_int(interval_like()) is False

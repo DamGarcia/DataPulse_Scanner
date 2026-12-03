@@ -11,13 +11,13 @@ Layers, cheapest first:
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,protected-access
+# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Any
+from datetime import UTC, datetime
+from typing import Any, cast
 
 import pytest
 from pydantic import TypeAdapter
@@ -52,6 +52,7 @@ from tests.unit.check_test_support import (
     assert_check_outcome,
     build_runtime_context,
     create_view,
+    duckdb_ctx,
 )
 
 TARGET_ENVIRONMENT: tuple[TargetEnvironment, ...] = (
@@ -69,24 +70,32 @@ _ROWS_AB = "SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS t(id, val)"
 # ----------------------------------------------------------------------------
 # Helpers & fixtures
 # ----------------------------------------------------------------------------
-def _build_baseline(*, version: int = 1) -> SchemaBaseline:
-    """Construct a valid SchemaBaseline.
+def _build_baseline(
+    *,
+    dataset_name: str = "test_dataset",
+    version: int = 1,
+    origin: BaselineOrigin = BaselineOrigin.EXPLICIT_UPDATE,
+    columns_spec: dict[str, tuple[str, dict[str, float]]] | None = None,
+    created_by: str = "test_suite",
+) -> SchemaBaseline:
+    """Construct a valid SchemaBaseline using real domain models.
 
     The check only reads `.version` and uses presence as a mode switch, so the
-    column payload is deliberately minimal.
+    default column payload is deliberately minimal.
     """
-    return SchemaBaseline(
-        dataset_name="test_dataset",
-        version=version,
-        origin=BaselineOrigin.EXPLICIT_UPDATE,
-        columns=(ColumnSchema(name="val", dtype="VARCHAR", stats={}),),
-        created_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
-        created_by="test_suite",
+    raw_cols = columns_spec if columns_spec is not None else {"val": ("VARCHAR", {})}
+    cols = tuple(
+        ColumnSchema(name=col_name, dtype=dtype, stats=dict(stats))
+        for col_name, (dtype, stats) in raw_cols.items()
     )
-
-
-def _duckdb_ctx(con: Any, *, view_name: str = "target_view"):
-    return build_runtime_context(con, view_name, dialect="duckdb")
+    return SchemaBaseline(
+        dataset_name=dataset_name,
+        version=version,
+        origin=origin,
+        columns=cols,
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+        created_by=created_by,
+    )
 
 
 def _two_views(con: Any, target_sql: str, baseline_sql: str) -> None:
@@ -356,7 +365,7 @@ class TestFromSpec:
 class TestPreCheck:
     def test_passes_when_valid_and_columns_exist(self, con, make_check):
         _two_views(con, _ROWS_AB, _ROWS_AB)
-        assert make_check().pre_check(_duckdb_ctx(con)) is None
+        assert make_check().pre_check(duckdb_ctx(con)) is None
 
     @pytest.mark.parametrize(
         ("kwargs", "match"),
@@ -377,7 +386,7 @@ class TestPreCheck:
     def test_rejects_invalid_structure(self, con, make_check, kwargs, match):
         _two_views(con, _ROWS_AB, _ROWS_AB)
         with pytest.raises(CheckConfigurationError, match=match):
-            make_check(**kwargs).pre_check(_duckdb_ctx(con))
+            make_check(**kwargs).pre_check(duckdb_ctx(con))
 
     @pytest.mark.parametrize(
         ("param", "bad"),
@@ -406,7 +415,7 @@ class TestPreCheck:
     ):
         _two_views(con, _ROWS_AB, _ROWS_AB)
         with pytest.raises(CheckConfigurationError, match=param):
-            make_check(**{param: bad}).pre_check(_duckdb_ctx(con))
+            make_check(**{param: bad}).pre_check(duckdb_ctx(con))
 
     @pytest.mark.parametrize(
         ("param", "edge"),
@@ -422,21 +431,21 @@ class TestPreCheck:
     )
     def test_accepts_inclusive_bounds(self, con, make_check, param, edge):
         _two_views(con, _ROWS_AB, _ROWS_AB)
-        assert make_check(**{param: edge}).pre_check(_duckdb_ctx(con)) is None
+        assert make_check(**{param: edge}).pre_check(duckdb_ctx(con)) is None
 
     def test_missing_baseline_relation_raises_configuration_error(
         self, con, make_check
     ):
         create_view(con, _ROWS_AB)
         with pytest.raises(CheckConfigurationError, match="no_such_view"):
-            make_check(baseline_table="no_such_view").pre_check(_duckdb_ctx(con))
+            make_check(baseline_table="no_such_view").pre_check(duckdb_ctx(con))
 
     def test_column_missing_from_target_is_rejected(self, con, make_check):
         _two_views(con, _ROWS_AB, _ROWS_AB)
         with pytest.raises(
             CheckValidationError, match="'ghost' does not exist in target relation"
         ):
-            make_check(compare_columns=("ghost",)).pre_check(_duckdb_ctx(con))
+            make_check(compare_columns=("ghost",)).pre_check(duckdb_ctx(con))
 
     def test_column_missing_from_baseline_only_is_rejected(self, con, make_check):
         _two_views(
@@ -447,7 +456,7 @@ class TestPreCheck:
         with pytest.raises(
             CheckValidationError, match="'extra' does not exist in baseline relation"
         ):
-            make_check(compare_columns=("extra",)).pre_check(_duckdb_ctx(con))
+            make_check(compare_columns=("extra",)).pre_check(duckdb_ctx(con))
 
     def test_join_key_missing_from_baseline_is_rejected(self, con, make_check):
         _two_views(
@@ -458,7 +467,7 @@ class TestPreCheck:
         with pytest.raises(
             CheckValidationError, match="'id' does not exist in baseline relation"
         ):
-            make_check().pre_check(_duckdb_ctx(con))
+            make_check().pre_check(duckdb_ctx(con))
 
     @pytest.mark.parametrize(
         ("dialect", "quote"), [("duckdb", '"'), ("databricks", "`")]
@@ -484,7 +493,7 @@ class TestRunCheck:
     def test_identical_data_passes_with_clean_metrics(self, con, make_check):
         _two_views(con, _ROWS_AB, _ROWS_AB)
 
-        status, reason, message, metrics = make_check().run_check(_duckdb_ctx(con))
+        status, reason, message, metrics = make_check().run_check(duckdb_ctx(con))
 
         assert (status, reason) == (CheckStatus.PASSED, None)
         assert "passed within mismatch threshold" in message
@@ -508,7 +517,7 @@ class TestRunCheck:
             "SELECT * FROM (VALUES (1,'a'),(2,'b'),(3,'c'),(4,'X')) AS t(id, val)",
         )
 
-        status, reason, message, metrics = make_check().run_check(_duckdb_ctx(con))
+        status, reason, message, metrics = make_check().run_check(duckdb_ctx(con))
 
         assert (status, reason) == (
             CheckStatus.FAILED,
@@ -536,7 +545,7 @@ class TestRunCheck:
             "SELECT * FROM (VALUES (1,'a'),(2,'b'),(3,'c'),(4,'X')) AS t(id, val)",
         )
         status, _, _, _ = make_check(max_mismatch_ratio=max_ratio).run_check(
-            _duckdb_ctx(con)
+            duckdb_ctx(con)
         )
         assert status is expected
 
@@ -550,7 +559,7 @@ class TestRunCheck:
             "SELECT * FROM (VALUES (1,'a'),(2,'b'),(3,'X')) AS t(id, val)",
         )
         status, _, _, metrics = make_check(max_mismatch_ratio=0.3333).run_check(
-            _duckdb_ctx(con)
+            duckdb_ctx(con)
         )
         assert status is CheckStatus.FAILED
         assert metrics["mismatch_ratio"] == 0.3333
@@ -558,7 +567,7 @@ class TestRunCheck:
     def test_zero_joined_rows_passes_vacuously(self, con, make_check):
         _two_views(con, "SELECT 1 AS id, 'a' AS val", "SELECT 2 AS id, 'a' AS val")
 
-        status, reason, message, metrics = make_check().run_check(_duckdb_ctx(con))
+        status, reason, message, metrics = make_check().run_check(duckdb_ctx(con))
 
         # SUM() over zero rows is NULL in SQL; the `or 0` coercion must absorb it.
         assert (status, reason) == (CheckStatus.PASSED, None)
@@ -574,7 +583,7 @@ class TestRunCheck:
             "SELECT * FROM (VALUES (1,'a'),(2,'b'),(3,'zzz')) AS t(id, val)",
             "SELECT * FROM (VALUES (1,'a'),(2,'b'),(99,'q')) AS t(id, val)",
         )
-        _, _, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        _, _, _, metrics = make_check().run_check(duckdb_ctx(con))
         assert metrics["total_joined_rows"] == 2
         assert metrics["mismatched_rows"] == 0
 
@@ -586,7 +595,7 @@ class TestRunCheck:
             "SELECT 1 AS id, 'a' AS val",
             "SELECT * FROM (VALUES (1,'a'),(1,'a')) AS t(id, val)",
         )
-        _, _, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        _, _, _, metrics = make_check().run_check(duckdb_ctx(con))
         assert metrics["total_joined_rows"] == 2
 
     def test_composite_join_keys_must_all_match(self, con, make_check):
@@ -596,7 +605,7 @@ class TestRunCheck:
             "SELECT * FROM (VALUES (1,1,'x'),(1,2,'z')) AS t(k1, k2, val)",
         )
         _, _, _, metrics = make_check(join_keys=("k1", "k2")).run_check(
-            _duckdb_ctx(con)
+            duckdb_ctx(con)
         )
         # Joining on k1 alone would fan out to 4 rows.
         assert metrics["total_joined_rows"] == 2
@@ -609,13 +618,13 @@ class TestRunCheck:
             "SELECT 1 AS id, 10 AS val",
             "SELECT 1 AS id, '10' AS val",
         )
-        _, _, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        _, _, _, metrics = make_check().run_check(duckdb_ctx(con))
         assert metrics["mismatched_rows"] == 0
 
     def test_sql_comparison_is_case_sensitive(self, con, make_check):
         # Case-folding exists only in the fuzzy diagnostics, not the parity predicate.
         _single_row_views(con, "'Active'", "'active'")
-        _, _, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        _, _, _, metrics = make_check().run_check(duckdb_ctx(con))
         assert metrics["mismatched_rows"] == 1
 
     def test_row_with_several_bad_columns_counts_once_but_breaks_down_per_column(
@@ -627,7 +636,7 @@ class TestRunCheck:
             "SELECT 1 AS id, 'X' AS c1, 'Y' AS c2, 'c' AS c3",
         )
         _, _, _, metrics = make_check(compare_columns=("c1", "c2", "c3")).run_check(
-            _duckdb_ctx(con)
+            duckdb_ctx(con)
         )
         assert metrics["mismatched_rows"] == 1
         assert metrics["mismatch_ratio"] == 1.0
@@ -684,7 +693,7 @@ class TestRunCheck:
         _single_row_views(con, target, baseline)
         check = make_check(schema_baseline=_build_baseline() if has_baseline else None)
 
-        _, _, _, metrics = check.run_check(_duckdb_ctx(con))
+        _, _, _, metrics = check.run_check(duckdb_ctx(con))
 
         assert metrics["mismatched_rows"] == mismatched
         assert metrics["null_transition_count"] == null_trans
@@ -703,7 +712,7 @@ class TestRunCheck:
             schema_baseline=_build_baseline(),
             treat_blank_as_null=treat_blank_as_null,
         )
-        _, _, _, metrics = check.run_check(_duckdb_ctx(con))
+        _, _, _, metrics = check.run_check(duckdb_ctx(con))
         assert metrics["mismatched_rows"] == expected_mismatches
 
     # ---- metrics ------------------------------------------------------------
@@ -712,7 +721,7 @@ class TestRunCheck:
         _, _, _, metrics = make_check(
             schema_baseline=_build_baseline(version=7),
             target_environment=target_environment,
-        ).run_check(_duckdb_ctx(con))
+        ).run_check(duckdb_ctx(con))
 
         assert metrics["target_environment"] == target_environment
         assert metrics["baseline_table"] == BASELINE_VIEW
@@ -721,7 +730,7 @@ class TestRunCheck:
 
     def test_metrics_without_schema_baseline(self, con, make_check):
         _two_views(con, _ROWS_AB, _ROWS_AB)
-        _, _, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        _, _, _, metrics = make_check().run_check(duckdb_ctx(con))
         assert metrics["baseline_present"] is False
         assert metrics["baseline_version"] is None
 
@@ -731,7 +740,7 @@ class TestRunCheck:
     ):
         _single_row_views(con, "'Activ'", "'active'")
 
-        _, _, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        _, _, _, metrics = make_check().run_check(duckdb_ctx(con))
 
         # 2*5 / (5+6) = 0.909; the key is the casefolded target, the suggestion keeps baseline casing.
         assert metrics["fuzzy_near_matches"] == {
@@ -750,19 +759,19 @@ class TestRunCheck:
     ):
         _single_row_views(con, target, "'active'")
         _, _, _, metrics = make_check(fuzzy_tolerance=tolerance).run_check(
-            _duckdb_ctx(con)
+            duckdb_ctx(con)
         )
         assert metrics["fuzzy_near_matches"] == {}
 
     def test_samples_absent_unless_requested(self, con, make_check):
         _single_row_views(con, "'a'", "'b'")
-        _, _, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        _, _, _, metrics = make_check().run_check(duckdb_ctx(con))
         assert "mismatch_samples" not in metrics
 
     def test_samples_report_first_compare_column_pairs(self, con, make_check):
         _single_row_views(con, "'Activ'", "'active'")
         _, _, _, metrics = make_check(include_value_samples=True).run_check(
-            _duckdb_ctx(con)
+            duckdb_ctx(con)
         )
         assert metrics["mismatch_samples"] == [
             {"column": "val", "target_value": "Activ", "baseline_value": "active"}
@@ -776,7 +785,7 @@ class TestRunCheck:
         )
         _, _, _, metrics = make_check(
             include_value_samples=True, max_sample_values=2
-        ).run_check(_duckdb_ctx(con))
+        ).run_check(duckdb_ctx(con))
 
         assert metrics["mismatched_rows"] == 5
         assert len(metrics["mismatch_samples"]) == 2
@@ -785,7 +794,7 @@ class TestRunCheck:
         self, con, make_check, sql_log
     ):
         _two_views(con, _ROWS_AB, _ROWS_AB)
-        make_check(include_value_samples=True).run_check(_duckdb_ctx(con))
+        make_check(include_value_samples=True).run_check(duckdb_ctx(con))
         assert len(sql_log) == 1
 
     def test_diagnostic_query_skipped_when_fuzzy_off_and_no_samples(
@@ -793,7 +802,7 @@ class TestRunCheck:
     ):
         _single_row_views(con, "'a'", "'b'")
         make_check(fuzzy_tolerance=0.0, include_value_samples=False).run_check(
-            _duckdb_ctx(con)
+            duckdb_ctx(con)
         )
         assert len(sql_log) == 1
 
@@ -801,27 +810,27 @@ class TestRunCheck:
         self, con, make_check, sql_log
     ):
         _single_row_views(con, "'a'", "'b'")
-        make_check().run_check(_duckdb_ctx(con))
+        make_check().run_check(duckdb_ctx(con))
         assert len(sql_log) == 2
 
     def test_diagnostic_query_limit_never_drops_below_cap(
         self, con, make_check, sql_log
     ):
         _single_row_views(con, "'a'", "'b'")
-        make_check(max_sample_values=3).run_check(_duckdb_ctx(con))
+        make_check(max_sample_values=3).run_check(duckdb_ctx(con))
         assert f"LIMIT {MAX_DIAGNOSTIC_VALUES}" in sql_log[-1]
 
     # ---- failure paths ------------------------------------------------------
     def test_run_check_revalidates_config(self, con, make_check):
         _two_views(con, _ROWS_AB, _ROWS_AB)
         with pytest.raises(CheckConfigurationError, match="max_mismatch_ratio"):
-            make_check(max_mismatch_ratio=2.0).run_check(_duckdb_ctx(con))
+            make_check(max_mismatch_ratio=2.0).run_check(duckdb_ctx(con))
 
     def test_aggregate_query_failure_is_wrapped(self, con, make_check):
         # No pre_check here, so a column absent from both views reaches the engine.
         _two_views(con, _ROWS_AB, _ROWS_AB)
         with pytest.raises(CheckExecutionError):
-            make_check(compare_columns=("ghost",)).run_check(_duckdb_ctx(con))
+            make_check(compare_columns=("ghost",)).run_check(duckdb_ctx(con))
 
     def test_sample_query_failure_is_wrapped_with_its_own_message(
         self, con, make_check, monkeypatch
@@ -831,7 +840,7 @@ class TestRunCheck:
         with pytest.raises(
             CheckExecutionError, match="Failed to retrieve mismatch samples"
         ):
-            make_check().run_check(_duckdb_ctx(con))
+            make_check().run_check(duckdb_ctx(con))
 
 
 # ============================================================================
@@ -840,7 +849,7 @@ class TestRunCheck:
 class TestEvaluateOutcomes:
     def test_pass_outcome(self, con, make_check, severity):
         _two_views(con, _ROWS_AB, _ROWS_AB)
-        result = make_check().evaluate(_duckdb_ctx(con))
+        result = make_check().evaluate(duckdb_ctx(con))
 
         assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
         assert result.check_name == "cross_table_check"
@@ -849,7 +858,7 @@ class TestEvaluateOutcomes:
 
     def test_fail_outcome_on_mismatch(self, con, make_check):
         _single_row_views(con, "'a'", "'b'")
-        result = make_check().evaluate(_duckdb_ctx(con))
+        result = make_check().evaluate(duckdb_ctx(con))
 
         assert_check_outcome(
             result,
@@ -877,7 +886,7 @@ class TestEvaluateOutcomes:
         self, con, make_check, target_sql, baseline_sql, compare
     ):
         _two_views(con, target_sql, baseline_sql)
-        result = make_check(compare_columns=(compare,)).evaluate(_duckdb_ctx(con))
+        result = make_check(compare_columns=(compare,)).evaluate(duckdb_ctx(con))
 
         assert_check_outcome(
             result,
@@ -890,7 +899,7 @@ class TestEvaluateOutcomes:
         self, con, make_check
     ):
         create_view(con, _ROWS_AB)
-        result = make_check(baseline_table="no_such_view").evaluate(_duckdb_ctx(con))
+        result = make_check(baseline_table="no_such_view").evaluate(duckdb_ctx(con))
 
         assert_check_outcome(
             result,
@@ -901,7 +910,7 @@ class TestEvaluateOutcomes:
 
     def test_invalid_ratio_maps_to_error_configuration_invalid(self, con, make_check):
         _two_views(con, _ROWS_AB, _ROWS_AB)
-        result = make_check(max_mismatch_ratio=-1.0).evaluate(_duckdb_ctx(con))
+        result = make_check(max_mismatch_ratio=-1.0).evaluate(duckdb_ctx(con))
 
         assert_check_outcome(
             result,
@@ -914,7 +923,7 @@ class TestEvaluateOutcomes:
     ):
         _two_views(con, _ROWS_AB, _ROWS_AB)
         _break_nth_query(monkeypatch, nth=1)
-        result = make_check().evaluate(_duckdb_ctx(con))
+        result = make_check().evaluate(duckdb_ctx(con))
 
         assert result.status is CheckStatus.ERROR
         assert result.metrics["failed_stage"] == "run_check"
@@ -923,7 +932,7 @@ class TestEvaluateOutcomes:
         self, con, make_check
     ):
         _two_views(con, _ROWS_AB, _ROWS_AB)
-        ctx = _duckdb_ctx(con)
+        ctx = duckdb_ctx(con)
         check = make_check(include_value_samples=True)
 
         raw_metrics = check.run_check(ctx)[3]
@@ -941,7 +950,7 @@ class TestEvaluateOutcomes:
     @pytest.mark.parametrize("sev", list(Severity))
     def test_mismatch_blocks_only_when_critical(self, con, make_check, sev):
         _single_row_views(con, "'a'", "'b'")
-        result = make_check(severity=sev).evaluate(_duckdb_ctx(con))
+        result = make_check(severity=sev).evaluate(duckdb_ctx(con))
 
         blocking = sev is Severity.CRITICAL
         assert result.is_blocking is blocking
@@ -988,7 +997,7 @@ class TestDatabricksDialect:
 
     def test_aggregate_sql_uses_varchar_casts_on_duckdb(self, con, make_check, sql_log):
         _two_views(con, _ROWS_AB, _ROWS_AB)
-        make_check().run_check(_duckdb_ctx(con))
+        make_check().run_check(duckdb_ctx(con))
         assert "AS VARCHAR" in sql_log[0]
         assert "AS STRING" not in sql_log[0]
 
@@ -1069,13 +1078,8 @@ class TestAgainstRealDuckDB:
             reason_code=ReasonCode.UNAPPROVED_VALUE_FOUND,
         )
         assert baselined.metrics["null_transition_count"] == 1
-        assert (
-            baselined.metrics["column_breakdown"]["patient_code"][
-                "null_transition_rows"
-            ]
-            == 1
+        column_breakdown = cast(
+            dict[str, dict[str, Any]], baselined.metrics["column_breakdown"]
         )
-        assert (
-            baselined.metrics["column_breakdown"]["confidence_score"]["mismatched_rows"]
-            == 0
-        )
+        assert column_breakdown["patient_code"]["null_transition_rows"] == 1
+        assert column_breakdown["confidence_score"]["mismatched_rows"] == 0

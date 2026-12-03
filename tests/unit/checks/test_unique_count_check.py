@@ -9,12 +9,11 @@ Layers, cheapest first:
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring
+# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -48,11 +47,13 @@ def make_check(severity):
 
     def _make(
         name: str = "unique_id",
-        columns: Sequence[str] | str = ("id",),
+        columns: tuple[str, ...] | str = ("id",),
         max_allowed_duplicates: int = 0,
         **kw: Any,
     ) -> UniqueCountCheck:
         kw.setdefault("severity", severity)
+        if isinstance(columns, str):
+            columns = (columns,)
         return UniqueCountCheck(
             name=name,
             columns=columns,

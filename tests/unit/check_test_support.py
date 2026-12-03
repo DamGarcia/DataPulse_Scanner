@@ -14,6 +14,7 @@ from datapulse.execution.runtime_execution_context import (
     EngineDialect,
     QualityGateExecutionContext,
 )
+from datapulse.spec.specifications import SuiteSpec
 
 # One view name per dialect: Databricks requires a catalog.schema.view path,
 # DuckDB a bare name. Shared so every suite exercises the same two shapes.
@@ -187,24 +188,39 @@ def create_view(con: Any, select_sql: str, view_name: str = "target_view") -> No
 
 def build_runtime_context(
     engine: Any,
-    view_name: str,
+    view_name: str = "target_view",
     *,
-    dialect: EngineDialect = "duckdb",
+    spec: SuiteSpec | None = None,
     target_path: str = "test_dataset",
+    dialect: EngineDialect = "duckdb",
+    dataframe: pd.DataFrame | None = None,
 ) -> QualityGateExecutionContext:
-    """Create a QualityGateExecutionContext for check and catalog tests."""
-    # Production hands Databricks runs a DatabricksSparkAdapter, never a bare
-    # SparkSession. Wrap anything session-shaped (has .sql, no .execute) so CI
-    # exercises the adapter/proxy path instead of bypassing it.
-    if hasattr(engine, "sql") and not hasattr(engine, "execute"):
+    """Build a runtime context using the production context initializer.
+
+    Accepts `engine` and `view_name` positionally or by keyword, and wraps
+    FakeSparkSession instances in DatabricksSparkAdapter so they satisfy
+    the SqlExecutionEngine protocol.
+    """
+    if dialect == "databricks" and isinstance(engine, FakeSparkSession):
         engine = DatabricksSparkAdapter(engine)
+
     return QualityGateExecutionContext.initialize_context(
         connection=engine,
         view_name=view_name,
-        spec=cast(Any, None),
+        spec=cast(SuiteSpec, spec),
         target_path=target_path,
+        dataframe=dataframe,
         dialect=dialect,
     )
+
+
+def duckdb_ctx(
+    con: Any,
+    *,
+    view_name: str = "target_view",
+) -> QualityGateExecutionContext:
+    """Build a DuckDB runtime context for the given connection and view name."""
+    return build_runtime_context(con, view_name, dialect="duckdb")
 
 
 def assert_check_outcome(

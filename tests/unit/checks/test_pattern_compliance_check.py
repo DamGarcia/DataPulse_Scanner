@@ -10,7 +10,7 @@ Layers, cheapest first:
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,protected-access
+# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
 
 from __future__ import annotations
@@ -43,39 +43,20 @@ from datapulse.spec.specifications import (
 from tests.unit.check_test_support import (
     MockConnection,
     assert_check_outcome,
-    build_runtime_context,
     create_view,
+    duckdb_ctx,
 )
 
 
 # ----------------------------------------------------------------------------
 # Helpers and fixtures
 # ----------------------------------------------------------------------------
-def _duckdb_ctx(con: Any, *, view_name: str = "target_view"):
-    return build_runtime_context(con, view_name, dialect="duckdb")
-
-
 @dataclass
 class _Cursor:
     rows: list[Any]
 
     def fetchall(self):
         return self.rows
-
-
-# class _ContextProxy:
-#     """Delegate context behavior while replacing only the connection."""
-
-#     def __init__(
-#         self,
-#         context: Any,
-#         connection: MockConnection,
-#     ):
-#         self._context = context
-#         self.con = connection
-
-#     def __getattr__(self, name: str):
-#         return getattr(self._context, name)
 
 
 @pytest.fixture
@@ -191,7 +172,7 @@ class TestHelperFunctions:
 class TestConstruction:
     def test_defaults(self):
         check = PatternComplianceCheck(column="code")
-        assert check.name == "pattern_audit_check"
+        assert check.name == "pattern_compliance_check"
         assert check.severity == Severity.CRITICAL
         assert check.column == "code"
         assert check.pattern is None
@@ -331,26 +312,26 @@ class TestFromSpec:
 class TestPreCheck:
     def test_passes_when_valid_and_column_exists(self, con, make_check):
         create_view(con, "SELECT 'ABC' AS code")
-        assert make_check().pre_check(_duckdb_ctx(con)) is None
+        assert make_check().pre_check(duckdb_ctx(con)) is None
 
     def test_missing_column_raises_validation_error(self, con, make_check):
         create_view(con, "SELECT 'ABC' AS other")
         with pytest.raises(CheckValidationError, match="does not exist"):
-            make_check().pre_check(_duckdb_ctx(con))
+            make_check().pre_check(duckdb_ctx(con))
 
     def test_unsafe_mutated_column_is_rejected(self, con, make_check):
         create_view(con, 'SELECT \'ABC\' AS "bad""column"')
         check = make_check()
         check.column = 'bad"column'
         with pytest.raises(CheckConfigurationError):
-            check.pre_check(_duckdb_ctx(con))
+            check.pre_check(duckdb_ctx(con))
 
     def test_mutated_invalid_regex_is_rejected(self, con, make_check):
         create_view(con, "SELECT 'ABC' AS code")
         check = make_check()
         check.pattern = "["
         with pytest.raises(CheckConfigurationError, match="Invalid regex"):
-            check.pre_check(_duckdb_ctx(con))
+            check.pre_check(duckdb_ctx(con))
 
     def test_mutated_configuration_without_active_rules_is_rejected(
         self, con, make_check
@@ -360,7 +341,7 @@ class TestPreCheck:
         check.pattern = None
         check.check_whitespace = False
         with pytest.raises(CheckConfigurationError, match="At least one pattern"):
-            check.pre_check(_duckdb_ctx(con))
+            check.pre_check(duckdb_ctx(con))
 
 
 # ============================================================================
@@ -369,7 +350,7 @@ class TestPreCheck:
 class TestRunCheck:
     def test_detects_regex_mismatches(self, con, make_check):
         create_view(con, "SELECT * FROM (VALUES ('ABC'), ('AB1'), ('XYZ')) AS t(code)")
-        status, reason, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        status, reason, _, metrics = make_check().run_check(duckdb_ctx(con))
         assert (status, reason) == (
             CheckStatus.FAILED,
             ReasonCode.PATTERN_ANOMALIES_FOUND,
@@ -380,7 +361,7 @@ class TestRunCheck:
 
     def test_passes_when_all_values_match_regex(self, con, make_check):
         create_view(con, "SELECT * FROM (VALUES ('ABC'), ('XYZ')) AS t(code)")
-        status, reason, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        status, reason, _, metrics = make_check().run_check(duckdb_ctx(con))
         assert (status, reason) == (CheckStatus.PASSED, None)
         assert metrics["anomalous_records"] == 0
         assert metrics["anomaly_ratio"] == 0.0
@@ -390,7 +371,7 @@ class TestRunCheck:
             con,
             "SELECT * FROM (VALUES ('ABC'), (NULL::VARCHAR), ('AB1')) AS t(code)",
         )
-        status, reason, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        status, reason, _, metrics = make_check().run_check(duckdb_ctx(con))
         assert status is CheckStatus.FAILED
         assert reason is ReasonCode.PATTERN_ANOMALIES_FOUND
         assert metrics["audited_records"] == 2
@@ -399,14 +380,14 @@ class TestRunCheck:
     def test_detects_multiple_spaces(self, con, make_check):
         create_view(con, "SELECT * FROM (VALUES ('two  spaces'), ('clean')) AS t(code)")
         check = make_check(pattern=None, check_whitespace=True)
-        status, _, _, metrics = check.run_check(_duckdb_ctx(con))
+        status, _, _, metrics = check.run_check(duckdb_ctx(con))
         assert status is CheckStatus.FAILED
         assert metrics["violation_counts"].get("multi_spacing_count") == 1
 
     def test_detects_surrounding_whitespace(self, con, make_check):
         create_view(con, "SELECT * FROM (VALUES (' padded '), ('clean')) AS t(code)")
         check = make_check(pattern=None, check_whitespace=True)
-        status, _, _, metrics = check.run_check(_duckdb_ctx(con))
+        status, _, _, metrics = check.run_check(duckdb_ctx(con))
         assert status is CheckStatus.FAILED
         assert metrics["violation_counts"].get("surrounding_whitespace_count") == 1
 
@@ -415,7 +396,7 @@ class TestRunCheck:
         check = make_check(
             pattern=None, check_whitespace=False, check_special_chars=True
         )
-        status, _, _, metrics = check.run_check(_duckdb_ctx(con))
+        status, _, _, metrics = check.run_check(duckdb_ctx(con))
         assert status is CheckStatus.FAILED
         assert metrics["violation_counts"].get("unexpected_special_chars") == 1
 
@@ -424,7 +405,7 @@ class TestRunCheck:
         check = make_check(
             pattern=None, check_whitespace=False, check_embedded_uom=True
         )
-        status, _, _, metrics = check.run_check(_duckdb_ctx(con))
+        status, _, _, metrics = check.run_check(duckdb_ctx(con))
         assert status is CheckStatus.FAILED
         assert metrics["violation_counts"].get("embedded_uom_count", 0) >= 1
 
@@ -438,14 +419,14 @@ class TestRunCheck:
             check_whitespace=False,
             audit_date_formats=True,
         )
-        status, _, _, metrics = check.run_check(_duckdb_ctx(con))
+        status, _, _, metrics = check.run_check(duckdb_ctx(con))
         assert status is CheckStatus.FAILED
         assert metrics["violation_counts"].get("non_conforming_date_count") == 1
 
     def test_combines_regex_and_structural_rules(self, con, make_check):
         create_view(con, "SELECT * FROM (VALUES ('ABC'), ('AB 1')) AS t(code)")
         check = make_check(check_whitespace=True)
-        status, _, _, metrics = check.run_check(_duckdb_ctx(con))
+        status, _, _, metrics = check.run_check(duckdb_ctx(con))
         assert status is CheckStatus.FAILED
         assert "regex_mismatch_count" in metrics["violation_counts"]
         assert metrics["anomalous_records"] == 1
@@ -455,7 +436,7 @@ class TestRunCheck:
     ):
         create_view(con, "SELECT ' AB1 ' AS code")
         check = make_check(check_whitespace=True)
-        status, _, _, metrics = check.run_check(_duckdb_ctx(con))
+        status, _, _, metrics = check.run_check(duckdb_ctx(con))
         assert status is CheckStatus.FAILED
         assert metrics["anomalous_records"] == 1
         assert metrics["total_violations"] >= 2
@@ -463,14 +444,14 @@ class TestRunCheck:
     def test_passes_when_anomaly_ratio_equals_threshold(self, con, make_check):
         create_view(con, "SELECT * FROM (VALUES ('ABC'), ('AB1')) AS t(code)")
         check = make_check(max_anomaly_ratio=0.5)
-        status, reason, _, metrics = check.run_check(_duckdb_ctx(con))
+        status, reason, _, metrics = check.run_check(duckdb_ctx(con))
         assert (status, reason) == (CheckStatus.PASSED, None)
         assert metrics["anomaly_ratio"] == pytest.approx(0.5)
 
     def test_fails_when_anomaly_ratio_exceeds_threshold(self, con, make_check):
         create_view(con, "SELECT * FROM (VALUES ('ABC'), ('AB1')) AS t(code)")
         check = make_check(max_anomaly_ratio=0.4)
-        status, reason, _, metrics = check.run_check(_duckdb_ctx(con))
+        status, reason, _, metrics = check.run_check(duckdb_ctx(con))
         assert (status, reason) == (
             CheckStatus.FAILED,
             ReasonCode.PATTERN_ANOMALIES_FOUND,
@@ -478,7 +459,7 @@ class TestRunCheck:
 
     def test_zero_non_null_records_passes(self, con, make_check):
         create_view(con, "SELECT NULL::VARCHAR AS code WHERE false")
-        status, reason, message, metrics = make_check().run_check(_duckdb_ctx(con))
+        status, reason, message, metrics = make_check().run_check(duckdb_ctx(con))
         assert (status, reason) == (CheckStatus.PASSED, None)
         assert "no non-null values" in message
         assert metrics["audited_records"] == 0
@@ -490,14 +471,14 @@ class TestRunCheck:
             con,
             "SELECT * FROM (VALUES (NULL::VARCHAR), (NULL::VARCHAR)) AS t(code)",
         )
-        status, reason, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        status, reason, _, metrics = make_check().run_check(duckdb_ctx(con))
         assert (status, reason) == (CheckStatus.PASSED, None)
         assert metrics["audited_records"] == 0
         assert metrics["anomalous_records"] == 0
 
     def test_metrics_have_consistent_shape(self, con, make_check):
         create_view(con, "SELECT 'ABC' AS code")
-        _, _, _, metrics = make_check().run_check(_duckdb_ctx(con))
+        _, _, _, metrics = make_check().run_check(duckdb_ctx(con))
         assert set(metrics) == {
             "audited_records",
             "anomalous_records",
@@ -512,7 +493,7 @@ class TestRunCheck:
         check = make_check(check_whitespace=True)
         (_, _, _, _), queries = _run_with_rows(
             check,
-            _duckdb_ctx(con),
+            duckdb_ctx(con),
             (1, 0, 0, 0, 0),
         )
         assert len(queries) == 1
@@ -524,7 +505,7 @@ class TestRunCheck:
         check = make_check(column="code_value")
         (_, _, _, _), queries = _run_with_rows(
             check,
-            _duckdb_ctx(con),
+            duckdb_ctx(con),
             (1, 0, 0),
         )
         assert '"code_value"' in queries[0]
@@ -533,40 +514,40 @@ class TestRunCheck:
         create_view(con, "SELECT 'ABC' AS code")
         check = make_check()
         with pytest.raises(CheckExecutionError):
-            _run_with_rows(check, _duckdb_ctx(con), (-1, 0, 0))
+            _run_with_rows(check, duckdb_ctx(con), (-1, 0, 0))
 
     @pytest.mark.parametrize("bad_count", [-1, 2, True, 1.5, None])
     def test_rejects_invalid_violation_counts(self, con, make_check, bad_count):
         create_view(con, "SELECT 'ABC' AS code")
         check = make_check()
         with pytest.raises(CheckExecutionError):
-            _run_with_rows(check, _duckdb_ctx(con), (1, bad_count, 0))
+            _run_with_rows(check, duckdb_ctx(con), (1, bad_count, 0))
 
     @pytest.mark.parametrize("bad_count", [-1, 2, True, 1.5, None])
     def test_rejects_invalid_anomalous_record_count(self, con, make_check, bad_count):
         create_view(con, "SELECT 'ABC' AS code")
         check = make_check()
         with pytest.raises(CheckExecutionError):
-            _run_with_rows(check, _duckdb_ctx(con), (1, 0, bad_count))
+            _run_with_rows(check, duckdb_ctx(con), (1, 0, bad_count))
 
     def test_rejects_malformed_query_result(self, con, make_check):
         create_view(con, "SELECT 'ABC' AS code")
         proxy = MockConnection(rows=[])
-        context = replace(_duckdb_ctx(con), engine=proxy)
+        context = replace(duckdb_ctx(con), engine=proxy)
         with pytest.raises(CheckExecutionError):
             make_check().run_check(context)
 
     def test_propagates_check_execution_error(self, con, make_check):
         create_view(con, "SELECT 'ABC' AS code")
         proxy = MockConnection(run_error=CheckExecutionError("database unavailable"))
-        context = replace(_duckdb_ctx(con), engine=proxy)
+        context = replace(duckdb_ctx(con), engine=proxy)
         with pytest.raises(CheckExecutionError):
             make_check().run_check(context)
 
     def test_wraps_unexpected_sql_execution_error(self, con, make_check):
         create_view(con, "SELECT 'ABC' AS code")
         proxy = MockConnection(run_error=RuntimeError("driver failure"))
-        context = replace(_duckdb_ctx(con), engine=proxy)
+        context = replace(duckdb_ctx(con), engine=proxy)
         with pytest.raises(CheckExecutionError):
             make_check().run_check(context)
 
@@ -576,7 +557,7 @@ class TestRunCheck:
         check.pattern = None
         check.check_whitespace = False
         with pytest.raises(CheckConfigurationError):
-            check.run_check(_duckdb_ctx(con))
+            check.run_check(duckdb_ctx(con))
 
 
 # ============================================================================
@@ -585,7 +566,7 @@ class TestRunCheck:
 class TestEvaluateOutcomes:
     def test_pass_outcome(self, con, make_check, severity):
         create_view(con, "SELECT 'ABC' AS code")
-        result = make_check().evaluate(_duckdb_ctx(con))
+        result = make_check().evaluate(duckdb_ctx(con))
         assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
         assert result.check_name == "pattern_audit_check"
         assert result.check_type == "PatternComplianceCheck"
@@ -593,7 +574,7 @@ class TestEvaluateOutcomes:
 
     def test_fail_outcome_on_pattern_anomalies(self, con, make_check):
         create_view(con, "SELECT 'AB1' AS code")
-        result = make_check().evaluate(_duckdb_ctx(con))
+        result = make_check().evaluate(duckdb_ctx(con))
         assert_check_outcome(
             result,
             status=CheckStatus.FAILED,
@@ -602,7 +583,7 @@ class TestEvaluateOutcomes:
 
     def test_missing_column_maps_to_failed_column_missing(self, con, make_check):
         create_view(con, "SELECT 'ABC' AS other")
-        result = make_check().evaluate(_duckdb_ctx(con))
+        result = make_check().evaluate(duckdb_ctx(con))
         assert_check_outcome(
             result,
             status=CheckStatus.FAILED,
@@ -616,7 +597,7 @@ class TestEvaluateOutcomes:
         create_view(con, "SELECT 'ABC' AS code")
         check = make_check()
         check.max_anomaly_ratio = -0.1
-        result = check.evaluate(_duckdb_ctx(con))
+        result = check.evaluate(duckdb_ctx(con))
         assert_check_outcome(
             result,
             status=CheckStatus.ERROR,
@@ -629,11 +610,11 @@ class TestEvaluateOutcomes:
     ):
         create_view(con, "SELECT 'ABC' AS code")
         check = make_check()
-        raw_metrics = check.run_check(_duckdb_ctx(con))[3]
+        raw_metrics = check.run_check(duckdb_ctx(con))[3]
         assert not set(raw_metrics) & RESERVED_METRIC_KEYS
         assert not set(raw_metrics) & DIAGNOSTIC_KEYS
 
-        result = check.evaluate(_duckdb_ctx(con))
+        result = check.evaluate(duckdb_ctx(con))
         assert set(result.metrics["stage_timings_ms"]) == {
             "pre_check",
             "run_check",
@@ -648,7 +629,7 @@ class TestEvaluateOutcomes:
             severity=sev,
             column="code",
             pattern=r"^[A-Z]{3}$",
-        ).evaluate(_duckdb_ctx(con))
+        ).evaluate(duckdb_ctx(con))
         blocking = sev is Severity.CRITICAL
         assert result.is_blocking is blocking
         assert derive_exit_code([result]) is (
@@ -662,7 +643,7 @@ class TestEvaluateOutcomes:
 class TestAgainstRealDuckDB:
     def test_regex_compliance_against_real_duckdb(self, con, make_check):
         create_view(con, "SELECT * FROM (VALUES ('ABC'), ('XYZ'), ('A12')) AS t(code)")
-        result = make_check().evaluate(_duckdb_ctx(con))
+        result = make_check().evaluate(duckdb_ctx(con))
         assert_check_outcome(
             result,
             status=CheckStatus.FAILED,
@@ -675,7 +656,7 @@ class TestAgainstRealDuckDB:
         result = make_check(
             pattern=None,
             check_whitespace=True,
-        ).evaluate(_duckdb_ctx(con))
+        ).evaluate(duckdb_ctx(con))
         assert_check_outcome(
             result,
             status=CheckStatus.FAILED,
@@ -688,7 +669,7 @@ class TestAgainstRealDuckDB:
             pattern=None,
             check_whitespace=False,
             check_special_chars=True,
-        ).evaluate(_duckdb_ctx(con))
+        ).evaluate(duckdb_ctx(con))
         assert_check_outcome(
             result,
             status=CheckStatus.FAILED,
@@ -701,7 +682,7 @@ class TestAgainstRealDuckDB:
             pattern=None,
             check_whitespace=False,
             check_embedded_uom=True,
-        ).evaluate(_duckdb_ctx(con))
+        ).evaluate(duckdb_ctx(con))
         assert_check_outcome(
             result,
             status=CheckStatus.FAILED,
@@ -717,7 +698,7 @@ class TestAgainstRealDuckDB:
             pattern=None,
             check_whitespace=False,
             audit_date_formats=True,
-        ).evaluate(_duckdb_ctx(con))
+        ).evaluate(duckdb_ctx(con))
         assert_check_outcome(
             result,
             status=CheckStatus.FAILED,
@@ -731,13 +712,13 @@ class TestAgainstRealDuckDB:
             con,
             "SELECT * FROM (VALUES ('ABC'), (NULL::VARCHAR), ('AB1')) AS t(code)",
         )
-        result = make_check().evaluate(_duckdb_ctx(con))
+        result = make_check().evaluate(duckdb_ctx(con))
         assert result.metrics["audited_records"] == 2
         assert result.metrics["anomalous_records"] == 1
 
     def test_anomaly_ratio_threshold_against_real_duckdb(self, con, make_check):
         create_view(con, "SELECT * FROM (VALUES ('ABC'), ('AB1')) AS t(code)")
-        result = make_check(max_anomaly_ratio=0.5).evaluate(_duckdb_ctx(con))
+        result = make_check(max_anomaly_ratio=0.5).evaluate(duckdb_ctx(con))
         assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
 
     def test_empty_non_null_population_against_real_duckdb(self, con, make_check):
@@ -745,6 +726,6 @@ class TestAgainstRealDuckDB:
             con,
             "SELECT * FROM (VALUES (NULL::VARCHAR), (NULL::VARCHAR)) AS t(code)",
         )
-        result = make_check().evaluate(_duckdb_ctx(con))
+        result = make_check().evaluate(duckdb_ctx(con))
         assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
         assert result.metrics["audited_records"] == 0
