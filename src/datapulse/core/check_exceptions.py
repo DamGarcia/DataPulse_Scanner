@@ -49,7 +49,7 @@ class CheckError(Exception):
     ) -> None:
         super().__init__(message)
         self.message = message
-        self.details = details or {}
+        self.details = details if details is not None else {}
 
     def __str__(self) -> str:
         return self.message

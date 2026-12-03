@@ -17,5 +17,5 @@ class BaselineStore(Protocol):
         ...
 
     def append(self, baseline: SchemaBaseline) -> None:
-        """Insert a new version. Must raise BaselineConflictError on a duplicate version."""
+        """Append a baseline, raising BaselineConflictError on a duplicate key."""
         ...
