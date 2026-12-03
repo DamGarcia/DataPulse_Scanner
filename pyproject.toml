@@ -81,3 +81,7 @@ warn_required_dynamic_aliases = true
 minversion = "7.0"
 addopts = "-ra -q --import-mode=importlib --cov=datapulse --cov-report=term-missing:skip-covered"
 testpaths = ["tests"]
+
+[tool.pylint.main]
+load-plugins = ["pylint_pydantic"]
+extension-pkg-whitelist = ["pydantic"]
