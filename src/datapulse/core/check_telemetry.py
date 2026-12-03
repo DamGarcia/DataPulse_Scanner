@@ -9,7 +9,12 @@ from typing import Any
 
 from pydantic import JsonValue
 
-from datapulse.core.check_exceptions import CheckError
+from datapulse.core.check_exceptions import (
+    CheckError,
+    CheckExecutionError,
+    CheckResultError,
+    CheckTimeoutError,
+)
 
 DIAGNOSTIC_KEYS: frozenset[str] = frozenset(
     {
@@ -29,6 +34,11 @@ _SENSITIVE_PATTERN = re.compile(
 
 def sanitize_text(text: str, *, max_len: int = MAX_DIAGNOSTIC_STR_LEN) -> str:
     """Redact sensitive key/value patterns and bound diagnostic string length."""
+    if max_len < 1:
+        raise CheckResultError(
+            "max_len for diagnostic text sanitization must be at least 1.",
+            details={"max_len": max_len},
+        )
     redacted = _SENSITIVE_PATTERN.sub(r"\1=[REDACTED]", text)
     if len(redacted) > max_len:
         return f"{redacted[:max_len]}...[truncated]"
@@ -41,9 +51,7 @@ def to_json_value(
     _seen: frozenset[int] = frozenset(),
 ) -> JsonValue:
     """Recursively coerce arbitrary values into valid Pydantic JsonValue instances."""
-    if value is None or isinstance(value, (bool, str)):
-        return value
-    if isinstance(value, int):
+    if value is None or isinstance(value, (bool, str, int)):
         return value
     if isinstance(value, float):
         return value if math.isfinite(value) else None
@@ -79,14 +87,23 @@ def build_error_diagnostics(
     summary_metrics: dict[str, JsonValue] | None = None,
 ) -> dict[str, JsonValue]:
     """Build structured, sanitized failure diagnostics from an exception."""
+    if not isinstance(exc, Exception):
+        raise CheckResultError(
+            f"Expected an Exception instance for diagnostics, got {type(exc).__name__}.",
+            details={"stage": stage, "received_type": type(exc).__name__},
+        )
+
+    raw_message = exc.message if isinstance(exc, CheckError) else str(exc)
     diagnostics: dict[str, JsonValue] = {
-        "failed_stage": stage,
+        "failed_stage": sanitize_text(stage, max_len=256),
         "exception_type": type(exc).__name__,
-        "error_message": sanitize_text(str(exc)),
+        "error_message": sanitize_text(raw_message),
+        "is_timeout": isinstance(exc, CheckTimeoutError),
+        "is_execution_error": isinstance(exc, CheckExecutionError),
     }
 
     if isinstance(exc, CheckError) and exc.details:
-        sanitized_details = {
+        sanitized_details: dict[str, JsonValue] = {
             sanitize_text(str(k), max_len=256): to_json_value(v)
             for k, v in exc.details.items()
         }
@@ -108,21 +125,43 @@ def assemble_metrics(
     stage_timings_ms: Mapping[str, int],
 ) -> dict[str, JsonValue]:
     """Assemble metrics in priority order: summary -> error diagnostics -> stage timings."""
+    for label, arg in (
+        ("summary_metrics", summary_metrics),
+        ("diagnostics", diagnostics),
+    ):
+        if arg is not None and not isinstance(arg, Mapping):
+            raise CheckResultError(
+                f"{label} must be a Mapping or None, got {type(arg).__name__}.",
+                details={"received_type": type(arg).__name__},
+            )
+    if not isinstance(stage_timings_ms, Mapping):
+        raise CheckResultError(
+            f"stage_timings_ms must be a Mapping, got {type(stage_timings_ms).__name__}.",
+            details={"received_type": type(stage_timings_ms).__name__},
+        )
+
     assembled: dict[str, JsonValue] = {}
 
     if summary_metrics:
         for key, val in summary_metrics.items():
-            key_str = str(key)
+            key_str = sanitize_text(str(key), max_len=256)
             if key_str not in RESERVED_METRIC_KEYS:
                 assembled[key_str] = to_json_value(val)
 
     if diagnostics:
         for key, val in diagnostics.items():
-            key_str = str(key)
+            key_str = sanitize_text(str(key), max_len=256)
             if key_str in DIAGNOSTIC_KEYS:
                 assembled[key_str] = to_json_value(val)
 
-    assembled["stage_timings_ms"] = {
-        str(stage): int(ms) for stage, ms in stage_timings_ms.items()
-    }
+    normalized_timings: dict[str, JsonValue] = {}
+    for stage, ms in stage_timings_ms.items():
+        if isinstance(ms, bool) or not isinstance(ms, int) or ms < 0:
+            raise CheckResultError(
+                f"Invalid timing value for stage '{stage}': {ms!r}. Expected non-negative int.",
+                details={"stage": str(stage), "timing_ms": to_json_value(ms)},
+            )
+        normalized_timings[sanitize_text(str(stage), max_len=256)] = ms
+
+    assembled["stage_timings_ms"] = normalized_timings
     return assembled

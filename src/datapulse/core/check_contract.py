@@ -11,12 +11,14 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from typing import Any, Self
 
+from pydantic import TypeAdapter
+
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckResultError,
     CheckValidationError,
 )
-from datapulse.core.check_result import CheckResult
+from datapulse.core.check_result import ALLOWED_REASONS, CheckResult
 from datapulse.core.check_telemetry import (
     DIAGNOSTIC_KEYS,
     RESERVED_METRIC_KEYS,
@@ -25,9 +27,13 @@ from datapulse.core.check_telemetry import (
     sanitize_text,
     to_json_value,
 )
-from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.common import CheckStatus, Identifier, ReasonCode, Severity
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, PluginCheckSpec
+
+# Built once at import time: TypeAdapter construction compiles a validator, which is
+# too costly to repeat per check instance.
+_IDENTIFIER_ADAPTER: TypeAdapter[str] = TypeAdapter(Identifier)
 
 
 class BaseCheck(ABC):
@@ -48,7 +54,14 @@ class BaseCheck(ABC):
         if not isinstance(severity, Severity):
             raise TypeError("severity must be a Severity value.")
 
-        self._name = name.strip()
+        stripped = name.strip()
+        # Fail at construction, not at evaluate(): CheckResult enforces `Identifier` on
+        # check_name, so an invalid name would otherwise crash `_error_result` itself,
+        # the one code path that must never raise. pydantic's ValidationError subclasses
+        # ValueError, so callers catching ValueError keep working.
+        _IDENTIFIER_ADAPTER.validate_python(stripped)
+
+        self._name = stripped
         self._severity = severity
         self._logger = logging.getLogger(self.__class__.__name__)
 
@@ -135,6 +148,14 @@ class BaseCheck(ABC):
                 f"run_check() reason_code must be ReasonCode or None, "
                 f"got {type(reason_code).__name__}."
             )
+        # Pairing check mirrors CheckResult._reason_matches_status. Doing it here turns a
+        # plugin's contract violation into a CheckResultError inside the run_check stage,
+        # instead of a pydantic ValidationError raised later, outside any try block.
+        if reason_code not in ALLOWED_REASONS[status]:
+            raise CheckResultError(
+                f"run_check() returned reason_code {reason_code!r}, "
+                f"which is invalid for status {status.value}."
+            )
         if not isinstance(message, str):
             raise CheckResultError(
                 f"run_check() message must be a str, got {type(message).__name__}."
@@ -163,6 +184,19 @@ class BaseCheck(ABC):
                 f"got {type(enriched).__name__}."
             )
         return enriched
+
+    @staticmethod
+    def _split_metrics(
+        metrics: Mapping[str, Any],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Partition a metrics mapping into (summary, diagnostics)."""
+        # `CheckResult.metrics` is already a plain dict (pydantic coerces it), so no
+        # isinstance/cast guard is needed. Reserved keys are re-derived by
+        # `assemble_metrics`, so only non-reserved keys survive as summary; diagnostics
+        # are carried forward so errors recorded by `post_check` are not lost.
+        summary = {k: v for k, v in metrics.items() if k not in RESERVED_METRIC_KEYS}
+        diagnostics = {k: v for k, v in metrics.items() if k in DIAGNOSTIC_KEYS}
+        return summary, diagnostics
 
     def _error_result(
         self,
@@ -286,6 +320,7 @@ class BaseCheck(ABC):
             )
         stage_timings_ms["run_check"] = self._elapsed_ms(stage_start)
 
+        # Safe to construct unguarded: status/reason pairing was validated in stage 2.
         initial_result = CheckResult(
             check_name=self._name,
             check_type=self.__class__.__name__,
@@ -319,31 +354,34 @@ class BaseCheck(ABC):
             )
         stage_timings_ms["post_check"] = self._elapsed_ms(stage_start)
 
-        raw_metrics = enriched.metrics
-        post_summary: dict[str, Any] = {}
-        prior_diagnostics: dict[str, Any] = {}
-
-        if isinstance(raw_metrics, Mapping):
-            post_summary = {
-                k: v for k, v in raw_metrics.items() if k not in RESERVED_METRIC_KEYS
-            }
-            prior_diagnostics = {
-                k: v for k, v in raw_metrics.items() if k in DIAGNOSTIC_KEYS
-            }
-
-        final_metrics = assemble_metrics(
-            summary_metrics=post_summary,
-            diagnostics=prior_diagnostics or None,
-            stage_timings_ms=stage_timings_ms,
-        )
-
-        return CheckResult(
-            check_name=enriched.check_name,
-            check_type=enriched.check_type,
-            severity=enriched.severity,
-            status=enriched.status,
-            reason_code=enriched.reason_code,
-            message=enriched.message,
-            metrics=final_metrics,
-            duration_ms=self._elapsed_ms(start_time),
-        )
+        # Stage 4: Final merge, inside the boundary so no exception can escape evaluate()
+        stage_start = time.perf_counter()
+        try:
+            post_summary, prior_diagnostics = self._split_metrics(enriched.metrics)
+            final_metrics = assemble_metrics(
+                summary_metrics=post_summary,
+                diagnostics=prior_diagnostics or None,
+                stage_timings_ms=stage_timings_ms,
+            )
+            return CheckResult(
+                check_name=enriched.check_name,
+                check_type=enriched.check_type,
+                severity=enriched.severity,
+                status=enriched.status,
+                reason_code=enriched.reason_code,
+                message=enriched.message,
+                metrics=final_metrics,
+                duration_ms=self._elapsed_ms(start_time),
+            )
+        except Exception as exc:
+            stage_timings_ms["finalize"] = self._elapsed_ms(stage_start)
+            return self._error_result(
+                status=CheckStatus.ERROR,
+                reason_code=ReasonCode.ENGINE_ERROR,
+                message=f"Result finalization failed due to an internal error: {exc}",
+                exc=exc,
+                stage="finalize",
+                start_time=start_time,
+                stage_timings_ms=stage_timings_ms,
+                summary_metrics=run_summary,
+            )

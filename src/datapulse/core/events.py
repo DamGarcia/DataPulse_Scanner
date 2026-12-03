@@ -56,6 +56,7 @@ class PatternComplianceEvent(StrEnum):
     QUERY_FAILED = "query_failed"
     ANOMALIES_DETECTED = "anomalies_detected"
 
+
 class SchemaRegressionEvent(StrEnum):
     """The event types for schema regression events."""
 
@@ -65,3 +66,29 @@ class SchemaRegressionEvent(StrEnum):
     QUERY_FAILED = "query_failed"
     DUPLICATE_COLUMN_DETECTED = "duplicate_column_detected"
     SCHEMA_DRIFT_DETECTED = "schema_drift_detected"
+
+
+class UniqueConstraintEvent(StrEnum):
+    """Event types for unique constraint evaluation."""
+
+    EVALUATION_STARTED = "evaluation_started"
+    EVALUATION_COMPLETED = "evaluation_completed"
+    CONFIGURATION_INVALID = "configuration_invalid"
+    COLUMN_NOT_FOUND = "column_not_found"
+    QUERY_FAILED = "query_failed"
+    DUPLICATES_DETECTED = "duplicates_detected"
+
+class UniqueConstraintLogField(StrEnum):
+    """Structured logging fields for unique constraint evaluation."""
+
+    CHECK_NAME = "check_name"
+    COLUMNS = "columns"
+    RELATION = "relation"
+    DIALECT = "dialect"
+    TOTAL_ROWS = "total_rows"
+    DISTINCT_ROWS = "distinct_rows"
+    DUPLICATE_COUNT = "duplicate_count"
+    MAX_ALLOWED_DUPLICATES = "max_allowed_duplicates"
+    SAMPLE_COUNT = "sample_count"
+    DURATION_MS = "duration_ms"
+    ERROR_TYPE = "error_type"
