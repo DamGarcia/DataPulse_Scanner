@@ -5,7 +5,7 @@ detects structural regressions before downstream consumers are impacted.
 Architectural Role:
 - Quality gate evaluator within the DataPulse validation framework.
 - Executes metadata-based schema validation against a runtime dataset
-  adhering to the canonical BaseCheck lifecycle contract.
+  adhering to the canonical BaseCheck lifecycle contract across supported SQL dialects.
 """
 
 from __future__ import annotations
@@ -31,15 +31,15 @@ class SchemaRegressionCheck(BaseCheck):
     Responsibilities:
     - Stage 1 (pre_check): Validate dataset identifier structure for the active dialect.
     - Stage 2 (run_check): Retrieve schema metadata via execution context and detect drift.
-    - Stage 3 (post_check): Enrich standardized quality-gate results.
+    - Stage 3 (post_check): Pass through standardized quality-gate results.
     """
 
     def __init__(
         self,
-        schema_baseline: SchemaBaseline,  # Approved schema definition used as comparison source
-        allow_added_columns: bool = True,  # When True, newly introduced columns are reported but do not fail validation
-        severity: Severity = Severity.CRITICAL,  # Business impact classification for failures
-        name: str = "schema_regression_audit",  # Human-readable identifier for reporting
+        schema_baseline: SchemaBaseline,
+        allow_added_columns: bool = True,
+        severity: Severity = Severity.CRITICAL,
+        name: str = "schema_regression_check",
     ) -> None:
         super().__init__(name=name, severity=severity)
         if schema_baseline is None:
@@ -71,19 +71,12 @@ class SchemaRegressionCheck(BaseCheck):
             allow_added_columns=spec.allow_added_columns,
         )
 
-    def pre_check(
-        self,
-        context: QualityGateExecutionContext,
-    ) -> None:
+    def pre_check(self, context: QualityGateExecutionContext) -> None:
         """
         Stage 1: Validate dataset identifier structure for the active dialect.
 
         - `duckdb`: requires a single view/table identifier (`name`).
         - `databricks`: requires a 3-part Unity Catalog identifier (`catalog.schema.table`).
-
-        Raises:
-            CheckConfigurationError: If the runtime dataset identifier is malformed
-                or does not match the expected segment count for `context.dialect`.
         """
         identifier = context.virtual_table_identifier
         try:
@@ -137,7 +130,6 @@ class SchemaRegressionCheck(BaseCheck):
         )
 
         runtime_columns = self._load_runtime_columns(context)
-
         baseline_columns = {
             self._normalize_column_name(column.name): normalize_dtype(column.dtype)
             for column in self.schema_baseline.columns
@@ -203,7 +195,6 @@ class SchemaRegressionCheck(BaseCheck):
         reason = (
             ReasonCode.COLUMN_MISSING if missing_columns else ReasonCode.SCHEMA_CHANGED
         )
-
         return (
             CheckStatus.FAILED,
             reason,
@@ -221,7 +212,7 @@ class SchemaRegressionCheck(BaseCheck):
         context: QualityGateExecutionContext,
         result: CheckResult,
     ) -> CheckResult:
-        """Stage 3: Post-check enrichment hook."""
+        """Stage 3: Pass-through hook returning result unchanged."""
         return result
 
     def _load_runtime_columns(

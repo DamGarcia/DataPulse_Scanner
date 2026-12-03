@@ -1,8 +1,4 @@
-"""
-SQL-based quality gate responsible for validating column completeness
-requirements against datasets exposed through a DuckDB or Databricks execution
-context, aligned with the canonical BaseCheck contract.
-"""
+"""SQL-based quality gate validating column null ratios against a threshold."""
 
 from __future__ import annotations
 
@@ -23,7 +19,6 @@ from datapulse.spec.specifications import CheckSpec, NotNullCheckSpec
 
 
 def _is_strict_int(value: Any) -> bool:
-    """Return True only for non-boolean integer values (including numpy integers)."""
     if isinstance(value, bool):
         return False
     if isinstance(value, int):
@@ -34,7 +29,6 @@ def _is_strict_int(value: Any) -> bool:
 
 
 def _validate_threshold(max_null_ratio: Any) -> float:
-    """Validate max_null_ratio is a finite number in [0.0, 1.0] and not a boolean."""
     if (
         isinstance(max_null_ratio, bool)
         or not isinstance(max_null_ratio, (int, float))
@@ -50,7 +44,6 @@ def _validate_threshold(max_null_ratio: Any) -> float:
 
 
 def _normalize_columns(columns: str | Sequence[str]) -> tuple[str, ...]:
-    """Normalize a column name or sequence of names into a deduplicated, ordered tuple."""
     if isinstance(columns, str):
         raw_cols: list[Any] = [columns]
     elif isinstance(columns, Sequence) and not isinstance(columns, (bytes, bytearray)):
@@ -80,7 +73,6 @@ def _normalize_columns(columns: str | Sequence[str]) -> tuple[str, ...]:
 
 
 def _coerce_strict_int(value: Any, *, field_name: str) -> int:
-    """Convert a non-boolean integer aggregate value to int or raise CheckExecutionError."""
     if value is None or not _is_strict_int(value):
         raise CheckExecutionError(
             f"Invalid aggregate value for '{field_name}': expected integer, got {type(value).__name__}."
@@ -89,7 +81,6 @@ def _coerce_strict_int(value: Any, *, field_name: str) -> int:
 
 
 def _extract_single_row(cursor: Any, expected_columns: list[str]) -> dict[str, Any]:
-    """Normalize DB-API tuple rows or DataFrame-like cursor results into a column dict."""
     if cursor is None:
         raise CheckExecutionError("Aggregate query returned no result.")
 
@@ -147,14 +138,7 @@ def _extract_single_row(cursor: Any, expected_columns: list[str]) -> dict[str, A
 
 
 class NotNullCheck(BaseCheck):
-    """
-    SQL-based quality gate validating column null ratios against a configured threshold.
-
-    Responsibilities:
-    - Stage 1 (pre_check): Validate configuration/identifiers and verify column existence.
-    - Stage 2 (run_check): Execute a single aggregate null query and evaluate thresholds.
-    - Stage 3 (post_check): Inherits BaseCheck pass-through unless overridden.
-    """
+    """Validates column null ratios against a configured threshold via SQL."""
 
     def __init__(
         self,
@@ -170,7 +154,6 @@ class NotNullCheck(BaseCheck):
         self._validate_configuration()
 
     def _validate_configuration(self) -> None:
-        """Validate normalized column names, SQL quoting readiness, and threshold bounds."""
         self.columns = _normalize_columns(self.columns)
         self.max_null_ratio = _validate_threshold(self.max_null_ratio)
         for col in self.columns:
@@ -179,12 +162,10 @@ class NotNullCheck(BaseCheck):
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
         cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
-
         if not isinstance(spec, NotNullCheckSpec):
             raise TypeError(
                 f"{cls.__name__} expects NotNullCheckSpec, got {type(spec).__name__}."
             )
-
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -192,14 +173,9 @@ class NotNullCheck(BaseCheck):
             max_null_ratio=spec.max_null_ratio,
         )
 
-    def pre_check(
-        self,
-        context: QualityGateExecutionContext,
-    ) -> None:
-        """Stage 1: Verify check configuration and column existence in target relation."""
+    def pre_check(self, context: QualityGateExecutionContext) -> None:
         self._validate_configuration()
         existing_columns = context.get_table_columns()
-
         for col in self.columns:
             if col not in existing_columns:
                 raise CheckValidationError(
@@ -208,10 +184,8 @@ class NotNullCheck(BaseCheck):
                 )
 
     def run_check(
-        self,
-        context: QualityGateExecutionContext,
+        self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """Stage 2: Execute aggregate null evaluation query across DuckDB or Databricks."""
         self._validate_configuration()
         threshold = self.max_null_ratio
         table_identifier = context.format_relation()
@@ -270,11 +244,9 @@ class NotNullCheck(BaseCheck):
             )
 
         threshold_violations: dict[str, dict[str, Any]] = {}
-
         for column_name in self.columns:
             null_count = null_counts[column_name]
             null_ratio = null_count / total_row_count
-
             if null_ratio > threshold:
                 threshold_violations[column_name] = {
                     "null_count": null_count,
@@ -303,7 +275,6 @@ class NotNullCheck(BaseCheck):
             "failing_columns_count": len(threshold_violations),
             "failing_columns": threshold_violations,
         }
-
         return (
             CheckStatus.FAILED,
             ReasonCode.NULL_THRESHOLD_EXCEEDED,

@@ -1,8 +1,4 @@
-"""Built-in validation checks for DataPulse.
-
-Provides concrete implementations of foundational structural checks adhering
-to the canonical BaseCheck lifecycle contract (from_spec -> pre_check -> run_check -> post_check).
-"""
+"""Built-in structural validation checks (`UniqueCountCheck`, `RowCountCheck`)."""
 
 from __future__ import annotations
 
@@ -21,26 +17,14 @@ from datapulse.core.check_validation import (
     validate_non_negative_int,
     validate_row_bounds,
 )
-from datapulse.core.common import (
-    CheckStatus,
-    ColumnName,
-    ReasonCode,
-    Severity,
-)
-from datapulse.core.sql_utils import (
-    quote_column,
-    quote_relation,
-)
+from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
+from datapulse.core.sql_utils import quote_column, quote_relation
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
-from datapulse.spec.specifications import (
-    CheckSpec,
-    RowCountCheckSpec,
-    UniqueCheckSpec,
-)
+from datapulse.spec.specifications import CheckSpec, RowCountCheckSpec, UniqueCheckSpec
 
 
 class UniqueCountCheck(BaseCheck):
-    """Validates that duplicate values across specified columns do not exceed a threshold."""
+    """Validates duplicate row counts across target columns against a threshold."""
 
     def __init__(
         self,
@@ -53,40 +37,31 @@ class UniqueCountCheck(BaseCheck):
         if not columns:
             raise CheckConfigurationError("column list must not be empty.")
 
-        cleaned_columns: list[str] = []
-
+        cleaned: list[str] = []
         for col in columns:
             if not col or not col.strip():
                 raise CheckConfigurationError(
                     "Column names within list must not be empty."
                 )
-            cleaned_columns.append(col.strip())
+            cleaned.append(col.strip())
 
         try:
             validate_non_negative_int(
-                max_allowed_duplicates,
-                field_name="max_allowed_duplicates",
+                max_allowed_duplicates, field_name="max_allowed_duplicates"
             )
         except ValueError as exc:
             raise CheckConfigurationError(str(exc)) from exc
 
-        if max_allowed_duplicates < 0:
-            raise CheckConfigurationError(
-                "max_allowed_duplicates must be non-negative."
-            )
-
-        self.columns = tuple(cleaned_columns)
+        self.columns = tuple(cleaned)
         self.max_allowed_duplicates = max_allowed_duplicates
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
-        """Bind a strongly typed UniqueCheckSpec into a UniqueCountCheck instance."""
         if not isinstance(spec, UniqueCheckSpec):
             raise TypeError(
                 f"{cls.__name__} requires UniqueCheckSpec, got {type(spec).__name__}."
             )
         cls._validate_runtime_deps(runtime_deps)
-
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -95,11 +70,9 @@ class UniqueCountCheck(BaseCheck):
         )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
-        """Stage 1: Validate all target identifiers and verify columns exist in catalog."""
         try:
             validate_non_negative_int(
-                self.max_allowed_duplicates,
-                field_name="max_allowed_duplicates",
+                self.max_allowed_duplicates, field_name="max_allowed_duplicates"
             )
         except ValueError as exc:
             raise CheckConfigurationError(str(exc)) from exc
@@ -118,11 +91,9 @@ class UniqueCountCheck(BaseCheck):
     def run_check(
         self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """Stage 2: Execute duplicate-count query and return raw outcome tuple."""
         try:
             validate_non_negative_int(
-                self.max_allowed_duplicates,
-                field_name="max_allowed_duplicates",
+                self.max_allowed_duplicates, field_name="max_allowed_duplicates"
             )
         except ValueError as exc:
             raise CheckConfigurationError(str(exc)) from exc
@@ -146,17 +117,17 @@ class UniqueCountCheck(BaseCheck):
                     "Duplicate count query returned an invalid result."
                 )
             duplicate_count = query_result[0]
+        except CheckExecutionError:
+            raise
         except Exception as exc:
-            if isinstance(exc, CheckExecutionError):
-                raise
             raise CheckExecutionError(
                 "Failed to execute duplicate count query."
             ) from exc
 
         passed = duplicate_count <= self.max_allowed_duplicates
         status = CheckStatus.PASSED if passed else CheckStatus.FAILED
-        failure_reason = None if passed else ReasonCode.DUPLICATES_FOUND
-        result_message = (
+        reason = None if passed else ReasonCode.DUPLICATES_FOUND
+        message = (
             f"Dataset has {duplicate_count} duplicate rows across columns {self.columns} "
             f"(maximum allowed: {self.max_allowed_duplicates})."
         )
@@ -165,22 +136,21 @@ class UniqueCountCheck(BaseCheck):
             "max_allowed_duplicates": self.max_allowed_duplicates,
             "columns": list(self.columns),
         }
-
-        return status, failure_reason, result_message, metrics
+        return status, reason, message, metrics
 
     def post_check(
         self,
         context: QualityGateExecutionContext,
         result: CheckResult,
     ) -> CheckResult:
-        """Stage 3: Enrich uniqueness result with target metadata and execution context."""
         enriched_metrics = dict(result.metrics)
         enriched_metrics["checked_column_count"] = len(self.columns)
         enriched_metrics["dialect"] = context.dialect
         return result.model_copy(update={"metrics": enriched_metrics})
 
+
 class RowCountCheck(BaseCheck):
-    """Validates that total dataset row count falls within acceptable numerical bounds."""
+    """Validates that total dataset row count falls within configured bounds."""
 
     def __init__(
         self,
@@ -190,24 +160,20 @@ class RowCountCheck(BaseCheck):
         max_rows: int | None = None,
     ) -> None:
         super().__init__(name, severity)
-
         try:
             validate_row_bounds(min_rows, max_rows)
         except ValueError as exc:
             raise CheckConfigurationError(str(exc)) from exc
-
         self.min_rows = min_rows
         self.max_rows = max_rows
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
-        """Bind a strongly typed RowCountCheckSpec into a RowCountCheck instance."""
         if not isinstance(spec, RowCountCheckSpec):
             raise TypeError(
                 f"{cls.__name__} requires RowCountCheckSpec, got {type(spec).__name__}."
             )
         cls._validate_runtime_deps(runtime_deps)
-
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -216,7 +182,6 @@ class RowCountCheck(BaseCheck):
         )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
-        """Stage 1: Verify view identifier safety and confirm view exists in DuckDB catalog."""
         try:
             validate_row_bounds(self.min_rows, self.max_rows)
         except ValueError as exc:
@@ -226,7 +191,6 @@ class RowCountCheck(BaseCheck):
     def run_check(
         self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """Stage 2: Execute row count query and return raw outcome tuple."""
         try:
             validate_row_bounds(self.min_rows, self.max_rows)
         except ValueError as exc:
@@ -244,30 +208,23 @@ class RowCountCheck(BaseCheck):
             ):
                 raise CheckExecutionError("Row count query returned an invalid result.")
             row_count = query_result[0]
+        except CheckExecutionError:
+            raise
         except Exception as exc:
-            if isinstance(exc, CheckExecutionError):
-                raise
             raise CheckExecutionError("Failed to execute row count query.") from exc
 
-        below_minimum = self.min_rows is not None and row_count < self.min_rows
-        above_maximum = self.max_rows is not None and row_count > self.max_rows
-        passed = not below_minimum and not above_maximum
+        below_min = self.min_rows is not None and row_count < self.min_rows
+        above_max = self.max_rows is not None and row_count > self.max_rows
+        passed = not below_min and not above_max
 
         status = CheckStatus.PASSED if passed else CheckStatus.FAILED
-        if below_minimum:
-            failure_reason = ReasonCode.ROW_COUNT_OUT_OF_BOUNDS
-        elif above_maximum:
-            failure_reason = ReasonCode.ROW_COUNT_OUT_OF_BOUNDS
-        else:
-            failure_reason = None
-
-        bounds = f"[{self.min_rows if self.min_rows is not None else '-'}, "
-        bounds += f"{self.max_rows if self.max_rows is not None else '-'}]"
-        result_message = f"Dataset has {row_count} rows (acceptable range: {bounds})."
+        reason = ReasonCode.ROW_COUNT_OUT_OF_BOUNDS if not passed else None
+        low = str(self.min_rows) if self.min_rows is not None else "-"
+        hi = str(self.max_rows) if self.max_rows is not None else "-"
+        message = f"Dataset has {row_count} rows (acceptable range: [{low}, {hi}])."
         metrics = {
             "row_count": row_count,
             "min_rows": self.min_rows,
             "max_rows": self.max_rows,
         }
-
-        return status, failure_reason, result_message, metrics
+        return status, reason, message, metrics

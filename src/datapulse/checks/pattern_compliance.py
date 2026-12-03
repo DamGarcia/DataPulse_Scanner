@@ -1,6 +1,4 @@
-"""Provides column-level data quality validation focused on structural
-formatting and pattern compliance checks via dialect-agnostic SQL pushdown.
-"""
+"""Validates column-level pattern and formatting compliance via SQL pushdown."""
 
 from __future__ import annotations
 
@@ -29,7 +27,6 @@ from datapulse.spec.specifications import CheckSpec, DataPatternAnomalyCheckSpec
 
 
 def _is_strict_int(value: Any) -> bool:
-    """Return True only for non-boolean integer values (including integer-like scalars)."""
     if isinstance(value, bool):
         return False
     if isinstance(value, int):
@@ -40,7 +37,6 @@ def _is_strict_int(value: Any) -> bool:
 
 
 def _coerce_strict_int(value: Any, *, field_name: str) -> int:
-    """Convert a non-boolean integer aggregate value to int or raise CheckExecutionError."""
     if value is None or not _is_strict_int(value):
         raise CheckExecutionError(
             f"Invalid aggregate value for '{field_name}': expected integer, "
@@ -50,7 +46,6 @@ def _coerce_strict_int(value: Any, *, field_name: str) -> int:
 
 
 def _validate_ratio_threshold(value: Any) -> float:
-    """Validate max_anomaly_ratio is a finite non-boolean float/int in [0.0, 1.0]."""
     if (
         isinstance(value, bool)
         or not isinstance(value, (int, float))
@@ -66,7 +61,6 @@ def _validate_ratio_threshold(value: Any) -> float:
 
 
 def _extract_single_row(cursor: Any, expected_count: int) -> tuple[Any, ...]:
-    """Extract and validate a single result row from a DB-API-like cursor."""
     if cursor is None or not hasattr(cursor, "fetchall"):
         raise CheckExecutionError("Query result object does not support fetchall().")
 
@@ -92,17 +86,11 @@ def _extract_single_row(cursor: Any, expected_count: int) -> tuple[Any, ...]:
 
 
 class PatternComplianceCheck(BaseCheck):
-    """Evaluates column-level pattern and formatting compliance using SQL pushdown.
-
-    Responsibilities:
-    - Stage 1 (pre_check): Validate configuration/identifiers and verify column presence.
-    - Stage 2 (run_check): Execute single-pass SQL pattern compliance aggregations.
-    - Stage 3 (post_check): Inherit standardized result enrichment from BaseCheck.
-    """
+    """Evaluates column-level pattern and formatting rules in a single SQL scan."""
 
     def __init__(
         self,
-        name: str = "pattern_audit_check",
+        name: str = "pattern_compliance_check",
         severity: Severity = Severity.CRITICAL,
         *,
         column: str,
@@ -113,7 +101,6 @@ class PatternComplianceCheck(BaseCheck):
         audit_date_formats: bool = False,
         max_anomaly_ratio: float = 0.0,
     ) -> None:
-        """Initialize and validate the pattern evaluator configuration."""
         super().__init__(name=name, severity=severity)
         self.column = column
         self.pattern = pattern
@@ -125,7 +112,6 @@ class PatternComplianceCheck(BaseCheck):
         self._validate_configuration()
 
     def _validate_configuration(self) -> None:
-        """Validate column identifier, regex syntax, threshold, and active rules."""
         if not isinstance(self.column, str):
             raise CheckConfigurationError(
                 f"Target column must be a string, got {type(self.column).__name__}."
@@ -135,13 +121,17 @@ class PatternComplianceCheck(BaseCheck):
 
         pattern = self.pattern
         if pattern is not None and not isinstance(pattern, str):
-            raise CheckConfigurationError(f"Pattern must be a string or None, got {type(pattern).__name__}.")
+            raise CheckConfigurationError(
+                f"Pattern must be a string or None, got {type(pattern).__name__}."
+            )
         if pattern is not None and pattern.strip():
             has_pattern = True
             try:
                 re.compile(pattern)
             except re.error as exc:
-                raise CheckConfigurationError(f"Invalid regex pattern supplied for column '{self.column}'") from exc
+                raise CheckConfigurationError(
+                    f"Invalid regex pattern supplied for column '{self.column}'"
+                ) from exc
         else:
             has_pattern = False
 
@@ -161,14 +151,12 @@ class PatternComplianceCheck(BaseCheck):
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
-        """Instantiate PatternComplianceCheck from a declarative DataPatternAnomalyCheckSpec."""
         cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
-
         if not isinstance(spec, DataPatternAnomalyCheckSpec):
             raise TypeError(
-                f"{cls.__name__} expects DataPatternAnomalyCheckSpec, got {type(spec).__name__}."
+                f"{cls.__name__} expects DataPatternAnomalyCheckSpec, "
+                f"got {type(spec).__name__}."
             )
-
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -190,7 +178,6 @@ class PatternComplianceCheck(BaseCheck):
         total_violations: int,
         violation_counts: dict[str, int],
     ) -> dict[str, Any]:
-        """Build a consistent metrics dictionary across check outcomes."""
         return {
             "audited_records": audited_records,
             "anomalous_records": anomalous_records,
@@ -206,7 +193,6 @@ class PatternComplianceCheck(BaseCheck):
         safe_table: str,
         safe_col: str,
     ) -> tuple[str, list[str]]:
-        """Build the single-pass SQL aggregation query and ordered violation metric names."""
         col_expr = context.sql_cast_string(safe_col)
         conditions: dict[str, str] = {}
 
@@ -214,7 +200,6 @@ class PatternComplianceCheck(BaseCheck):
             conditions["regex_mismatch_count"] = (
                 f"NOT ({context.sql_regex_match(col_expr, self.pattern)})"
             )
-
         if self.check_whitespace:
             conditions["multi_spacing_count"] = context.sql_regex_match(
                 col_expr, MULTI_SPACE_PATTERN
@@ -222,19 +207,15 @@ class PatternComplianceCheck(BaseCheck):
             conditions["surrounding_whitespace_count"] = context.sql_regex_match(
                 col_expr, SURROUNDING_WHITESPACE_PATTERN
             )
-
         if self.check_special_chars:
             conditions["unexpected_special_chars"] = context.sql_regex_match(
                 col_expr, SPECIAL_CHAR_PATTERN
             )
-
         if self.check_embedded_uom:
             conditions["embedded_uom_count"] = context.sql_regex_match(
                 col_expr, EMBEDDED_UOM_PATTERN
             )
-
         if self.audit_date_formats:
-            # Delegate dialect-specific MM/DD/YYYY validation while keeping source values intact
             conditions["non_conforming_date_count"] = (
                 f"NOT ({context.sql_valid_mdy_date(col_expr)})"
             )
@@ -265,7 +246,6 @@ class PatternComplianceCheck(BaseCheck):
         row: tuple[Any, ...],
         metric_names: list[str],
     ) -> tuple[int, int, int, dict[str, int]]:
-        """Validate and extract audited records, anomalous records, and violation counts."""
         audited_records = _coerce_strict_int(row[0], field_name="audited_records")
         if audited_records < 0:
             raise CheckExecutionError(
@@ -298,7 +278,6 @@ class PatternComplianceCheck(BaseCheck):
         )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
-        """Stage 1: Validate configuration and verify target column presence in catalog."""
         self.logger.debug(
             PatternComplianceEvent.EVALUATION_STARTED,
             extra={"check_name": self.name, "column": self.column},
@@ -335,7 +314,6 @@ class PatternComplianceCheck(BaseCheck):
         self,
         context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """Stage 2: Execute single-pass SQL pattern compliance validation against the relation."""
         self._validate_configuration()
         safe_table = context.format_relation()
         safe_col = quote_column(self.column)

@@ -1,9 +1,4 @@
-"""Validates target dataset columns against a baseline table via SQL pushdown.
-
-Architectural Role:
-Enforces cross-table parity, null/empty baseline transition tracking, and
-environment-aware quality checks using the unified BaseCheck lifecycle.
-"""
+"""Validates target dataset columns against a baseline table via SQL pushdown."""
 
 from __future__ import annotations
 
@@ -18,11 +13,8 @@ from datapulse.core.check_exceptions import (
     CheckExecutionError,
     CheckValidationError,
 )
-from datapulse.core.common import (
-    CheckStatus,
-    ReasonCode,
-    Severity,
-)
+from datapulse.core.check_telemetry import sanitize_text
+from datapulse.core.common import CheckStatus, ReasonCode, Severity
 from datapulse.core.schema_baseline import SchemaBaseline
 from datapulse.core.sql_utils import quote_column, quote_relation
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
@@ -37,7 +29,6 @@ MAX_FUZZY_REFERENCE_SIZE = 10_000
 
 
 def _int_or_zero(value: Any) -> int:
-    """Convert an aggregate value to int, treating null and NaN as zero."""
     if value is None:
         return 0
     try:
@@ -51,7 +42,7 @@ def _int_or_zero(value: Any) -> int:
 def normalize_domain_value(
     value: Any, *, treat_blank_as_null: bool = True
 ) -> str | None:
-    """Normalize values for comparison, optionally treating blank/whitespace strings as None."""
+    """Normalize a domain value for comparison, optionally treating blanks as null."""
     if value is None:
         return None
     text = str(value).strip()
@@ -64,27 +55,19 @@ def find_best_match(
     value: str,
     candidates: Iterable[str],
 ) -> tuple[str | None, float]:
-    """Find the most similar candidate string using SequenceMatcher ratio."""
+    """Return the most similar candidate and its similarity score."""
     best_match: str | None = None
     best_score = 0.0
     normalized_value = value.casefold()
-
     for candidate in candidates:
-        score = SequenceMatcher(
-            None,
-            normalized_value,
-            candidate.casefold(),
-        ).ratio()
-
+        score = SequenceMatcher(None, normalized_value, candidate.casefold()).ratio()
         if score > best_score:
             best_score = score
             best_match = candidate
-
     return best_match, best_score
 
 
 def _quote_for_dialect(identifier: str, dialect: str, *, kind: str = "column") -> str:
-    """Validate and quote an identifier for the active SQL dialect."""
     quote_char = "`" if dialect == "databricks" else '"'
     if kind == "relation":
         return quote_relation(identifier, quote_char=quote_char)
@@ -92,14 +75,7 @@ def _quote_for_dialect(identifier: str, dialect: str, *, kind: str = "column") -
 
 
 class CrossTableComparisonCheck(BaseCheck):
-    """Validates target dataset columns against a baseline table with SQL pushdown.
-
-    Responsibilities:
-    - Stage 1 (pre_check): Validate configuration bounds, join/compare columns, and
-      relation/column availability across target and baseline relations.
-    - Stage 2 (run_check): Execute SQL parity and baseline-aware null/empty transition
-      checks, compute mismatch ratios, and attach bounded fuzzy diagnostics.
-    """
+    """Validates target columns against a baseline relation with SQL pushdown."""
 
     def __init__(
         self,
@@ -117,7 +93,6 @@ class CrossTableComparisonCheck(BaseCheck):
         max_sample_values: int = 10,
         treat_blank_as_null: bool = True,
     ) -> None:
-        """Initialize the cross-table comparison check with parity and baseline rules."""
         super().__init__(name=name, severity=severity)
         self.baseline_table = (
             baseline_table.strip() if isinstance(baseline_table, str) else ""
@@ -134,10 +109,10 @@ class CrossTableComparisonCheck(BaseCheck):
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
-        """Instantiate CrossTableComparisonCheck from CrossTableComparisonCheckSpec."""
         if not isinstance(spec, CrossTableComparisonCheckSpec):
             raise TypeError(
-                f"{cls.__name__} expects CrossTableComparisonCheckSpec, got {type(spec).__name__}."
+                f"{cls.__name__} expects CrossTableComparisonCheckSpec, "
+                f"got {type(spec).__name__}."
             )
         cls._validate_runtime_deps(
             runtime_deps,
@@ -149,7 +124,6 @@ class CrossTableComparisonCheck(BaseCheck):
                 f"{cls.__name__} expects 'schema_baseline' to be SchemaBaseline or None, "
                 f"got {type(raw_baseline).__name__}."
             )
-
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -166,22 +140,17 @@ class CrossTableComparisonCheck(BaseCheck):
         )
 
     def _validate_config(self) -> None:
-        """Validate check parameters and threshold ranges."""
         if not self.baseline_table:
             raise CheckConfigurationError("baseline_table cannot be empty.")
-
         if not self.join_keys:
             raise CheckConfigurationError("join_keys must contain at least one column.")
-
         if not self.compare_columns:
             raise CheckConfigurationError(
                 "compare_columns must contain at least one column."
             )
-
         for col in (*self.join_keys, *self.compare_columns):
             if not isinstance(col, str) or not col.strip():
                 raise CheckConfigurationError("Column identifiers cannot be empty.")
-
         if (
             isinstance(self.max_mismatch_ratio, bool)
             or not isinstance(self.max_mismatch_ratio, (int, float))
@@ -190,7 +159,6 @@ class CrossTableComparisonCheck(BaseCheck):
             raise CheckConfigurationError(
                 "max_mismatch_ratio must be between 0.0 and 1.0."
             )
-
         if (
             isinstance(self.fuzzy_tolerance, bool)
             or not isinstance(self.fuzzy_tolerance, (int, float))
@@ -199,7 +167,6 @@ class CrossTableComparisonCheck(BaseCheck):
             raise CheckConfigurationError(
                 "fuzzy_tolerance must be between 0.0 and 1.0."
             )
-
         if (
             isinstance(self.max_sample_values, bool)
             or not isinstance(self.max_sample_values, int)
@@ -210,16 +177,11 @@ class CrossTableComparisonCheck(BaseCheck):
             )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
-        """Stage 1: Validate configuration and verify target/baseline relations and columns."""
         self._validate_config()
-
         target_rel = context.format_relation()
         baseline_rel = _quote_for_dialect(
-            self.baseline_table,
-            context.dialect,
-            kind="relation",
+            self.baseline_table, context.dialect, kind="relation"
         )
-
         target_columns = context.get_table_columns()
 
         try:
@@ -243,8 +205,7 @@ class CrossTableComparisonCheck(BaseCheck):
                 f"Baseline relation '{self.baseline_table}' does not exist or has no columns."
             )
 
-        required_cols = (*self.join_keys, *self.compare_columns)
-        for col in required_cols:
+        for col in (*self.join_keys, *self.compare_columns):
             _quote_for_dialect(col, context.dialect, kind="column")
             if col not in target_columns:
                 raise CheckValidationError(
@@ -256,7 +217,6 @@ class CrossTableComparisonCheck(BaseCheck):
                 )
 
     def _sql_empty_or_null_expr(self, sql_expr: str, dialect: str) -> str:
-        """Return a SQL boolean predicate testing null (and optionally blank) values."""
         if not self.treat_blank_as_null:
             return f"({sql_expr} IS NULL)"
         casted = (
@@ -265,22 +225,16 @@ class CrossTableComparisonCheck(BaseCheck):
         return f"({sql_expr} IS NULL OR TRIM({casted}) = '')"
 
     def run_check(
-        self,
-        context: QualityGateExecutionContext,
+        self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """Stage 2: Execute SQL parity and baseline-aware null/empty evaluation."""
         self._validate_config()
-
         target_rel = context.format_relation()
         baseline_rel = _quote_for_dialect(
-            self.baseline_table,
-            context.dialect,
-            kind="relation",
+            self.baseline_table, context.dialect, kind="relation"
         )
-
         join_predicates = " AND ".join(
-            f"t.{_quote_for_dialect(key, context.dialect)} = b.{_quote_for_dialect(key, context.dialect)}"
-            for key in self.join_keys
+            f"t.{_quote_for_dialect(k, context.dialect)} = b.{_quote_for_dialect(k, context.dialect)}"
+            for k in self.join_keys
         )
 
         has_schema_baseline = self.schema_baseline is not None
@@ -291,31 +245,21 @@ class CrossTableComparisonCheck(BaseCheck):
             q_col = _quote_for_dialect(col, context.dialect)
             t_expr = f"t.{q_col}"
             b_expr = f"b.{q_col}"
-
             t_empty = self._sql_empty_or_null_expr(t_expr, context.dialect)
             b_empty = self._sql_empty_or_null_expr(b_expr, context.dialect)
-
-            # Both null/blank: approved when schema_baseline is absent; otherwise equal empty states
             both_empty = f"({t_empty} AND {b_empty})"
-            # Bidirectional null/empty transition: one side null/blank and the other populated
             null_transition = (
                 f"(({t_empty} AND NOT {b_empty}) OR (NOT {t_empty} AND {b_empty}))"
             )
-            # Populated on both sides but different values
             value_diff = (
                 f"(NOT {t_empty} AND NOT {b_empty} AND "
-                f"{context.sql_cast_string(t_expr)} <> "
-                f"{context.sql_cast_string(b_expr)})"
+                f"{context.sql_cast_string(t_expr)} <> {context.sql_cast_string(b_expr)})"
             )
-
-            if has_schema_baseline:
-                col_mismatch_expr = (
-                    f"CASE WHEN ({null_transition} OR {value_diff}) THEN 1 ELSE 0 END"
-                )
-            else:
-                # Initial run without schema_baseline: null/blank values are approved
-                col_mismatch_expr = f"CASE WHEN ({value_diff} OR (NOT {t_empty} AND {b_empty})) THEN 1 ELSE 0 END"
-
+            col_mismatch_expr = (
+                f"CASE WHEN ({null_transition} OR {value_diff}) THEN 1 ELSE 0 END"
+                if has_schema_baseline
+                else f"CASE WHEN ({value_diff} OR (NOT {t_empty} AND {b_empty})) THEN 1 ELSE 0 END"
+            )
             col_null_trans_expr = (
                 f"CASE WHEN {null_transition} THEN 1 ELSE 0 END"
                 if has_schema_baseline
@@ -326,24 +270,23 @@ class CrossTableComparisonCheck(BaseCheck):
                 if not has_schema_baseline
                 else "0"
             )
-
             mismatch_conditions.append(f"({col_mismatch_expr}) = 1")
-            select_parts.append(f"SUM({col_mismatch_expr}) AS col_mismatch_{idx}")
-            select_parts.append(f"SUM({col_null_trans_expr}) AS col_null_trans_{idx}")
-            select_parts.append(
-                f"SUM({col_approved_empty_expr}) AS col_approved_empty_{idx}"
+            select_parts.extend(
+                [
+                    f"SUM({col_mismatch_expr}) AS col_mismatch_{idx}",
+                    f"SUM({col_null_trans_expr}) AS col_null_trans_{idx}",
+                    f"SUM({col_approved_empty_expr}) AS col_approved_empty_{idx}",
+                ]
             )
 
         any_mismatch_sql = " OR ".join(mismatch_conditions)
         select_parts.append(
             f"SUM(CASE WHEN ({any_mismatch_sql}) THEN 1 ELSE 0 END) AS mismatched_rows"
         )
-
         query = (
             f"SELECT {', '.join(select_parts)} "
             f"FROM {target_rel} AS t "
-            f"INNER JOIN {baseline_rel} AS b "
-            f"ON {join_predicates}"
+            f"INNER JOIN {baseline_rel} AS b ON {join_predicates}"
         )
 
         try:
@@ -358,16 +301,13 @@ class CrossTableComparisonCheck(BaseCheck):
         row = df_agg.iloc[0].to_dict() if not df_agg.empty else {}
         total_joined_rows = _int_or_zero(row.get("total_joined_rows"))
         mismatched_rows = _int_or_zero(row.get("mismatched_rows"))
-
-        if total_joined_rows == 0:
-            mismatch_ratio = 0.0
-        else:
-            mismatch_ratio = mismatched_rows / total_joined_rows
+        mismatch_ratio = (
+            0.0 if total_joined_rows == 0 else mismatched_rows / total_joined_rows
+        )
 
         column_breakdown: dict[str, dict[str, int]] = {}
         total_null_transitions = 0
         total_approved_empty = 0
-
         for idx, col in enumerate(self.compare_columns):
             c_mismatch = _int_or_zero(row.get(f"col_mismatch_{idx}"))
             c_null_trans = _int_or_zero(row.get(f"col_null_trans_{idx}"))
@@ -394,8 +334,7 @@ class CrossTableComparisonCheck(BaseCheck):
                 f"{context.sql_cast_string('t.' + q_first)} AS target_val, "
                 f"{context.sql_cast_string('b.' + q_first)} AS baseline_val "
                 f"FROM {target_rel} AS t "
-                f"INNER JOIN {baseline_rel} AS b "
-                f"ON {join_predicates} "
+                f"INNER JOIN {baseline_rel} AS b ON {join_predicates} "
                 f"WHERE ({any_mismatch_sql}) "
                 f"LIMIT {max(MAX_DIAGNOSTIC_VALUES, self.max_sample_values)}"
             )
@@ -411,14 +350,13 @@ class CrossTableComparisonCheck(BaseCheck):
                 t_val = (
                     None
                     if s_row.get("target_val") is None
-                    else str(s_row.get("target_val"))
+                    else sanitize_text(str(s_row.get("target_val")), max_len=256)
                 )
                 b_val = (
                     None
                     if s_row.get("baseline_val") is None
-                    else str(s_row.get("baseline_val"))
+                    else sanitize_text(str(s_row.get("baseline_val")), max_len=256)
                 )
-
                 if (
                     b_val is not None
                     and b_val.strip() != ""
@@ -452,8 +390,9 @@ class CrossTableComparisonCheck(BaseCheck):
                 for val in distinct_unapproved_values[:MAX_DIAGNOSTIC_VALUES]:
                     match, score = find_best_match(val, baseline_candidates)
                     if match is not None and score >= self.fuzzy_tolerance:
-                        fuzzy_diagnostics[val] = {
-                            "suggested_match": match,
+                        safe_key = sanitize_text(val, max_len=256)
+                        fuzzy_diagnostics[safe_key] = {
+                            "suggested_match": sanitize_text(match, max_len=256),
                             "similarity": round(score, 3),
                         }
 
@@ -461,9 +400,11 @@ class CrossTableComparisonCheck(BaseCheck):
             "target_environment": self.target_environment,
             "baseline_table": self.baseline_table,
             "baseline_present": has_schema_baseline,
-            "baseline_version": self.schema_baseline.version
-            if self.schema_baseline is not None
-            else None,
+            "baseline_version": (
+                self.schema_baseline.version
+                if self.schema_baseline is not None
+                else None
+            ),
             "total_joined_rows": total_joined_rows,
             "matched_rows": max(0, total_joined_rows - mismatched_rows),
             "mismatched_rows": mismatched_rows,
@@ -473,7 +414,6 @@ class CrossTableComparisonCheck(BaseCheck):
             "column_breakdown": column_breakdown,
             "fuzzy_near_matches": fuzzy_diagnostics,
         }
-
         if self.include_value_samples:
             metrics["mismatch_samples"] = mismatch_samples[: self.max_sample_values]
 
@@ -484,7 +424,6 @@ class CrossTableComparisonCheck(BaseCheck):
                 f"Cross-table comparison for '{self.name}' found 0 joined rows.",
                 metrics,
             )
-
         if mismatch_ratio <= self.max_mismatch_ratio:
             return (
                 CheckStatus.PASSED,
@@ -492,10 +431,12 @@ class CrossTableComparisonCheck(BaseCheck):
                 f"Cross-table comparison for '{self.name}' passed within mismatch threshold.",
                 metrics,
             )
-
         return (
             CheckStatus.FAILED,
             ReasonCode.UNAPPROVED_VALUE_FOUND,
-            f"Found {mismatched_rows} mismatched row(s) across {total_joined_rows} joined row(s) in '{self.name}'.",
+            (
+                f"Found {mismatched_rows} mismatched row(s) across "
+                f"{total_joined_rows} joined row(s) in '{self.name}'."
+            ),
             metrics,
         )
