@@ -46,7 +46,7 @@ from datapulse.execution.runtime_execution_context import (
     EngineDialect,
 )
 from datapulse.spec.specifications import CheckSpec, NotNullCheckSpec, PluginCheckSpec
-from tests.unit.check_test_support import (
+from tests.unit.unit_test_utils import (
     DIALECT_VIEW_NAMES,
     FakeSparkSession,
     MockConnection,

@@ -40,7 +40,7 @@ from datapulse.spec.specifications import (
     DataPatternAnomalyCheckSpec,
     PluginCheckSpec,
 )
-from tests.unit.check_test_support import (
+from tests.unit.unit_test_utils import (
     MockConnection,
     assert_check_outcome,
     create_view,

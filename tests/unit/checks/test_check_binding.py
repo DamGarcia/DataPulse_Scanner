@@ -17,7 +17,7 @@ from datapulse.spec.specifications import (
     RowCountCheckSpec,
     UniqueCheckSpec,
 )
-from tests.unit.check_test_support import (
+from tests.unit.unit_test_utils import (
     assert_check_outcome,
     build_runtime_context,
 )

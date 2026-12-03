@@ -45,7 +45,7 @@ from datapulse.spec.specifications import (
     PluginCheckSpec,
     TargetEnvironment,
 )
-from tests.unit.check_test_support import (
+from tests.unit.unit_test_utils import (
     DIALECT_VIEW_NAMES,
     FakeSparkSession,
     MockConnection,

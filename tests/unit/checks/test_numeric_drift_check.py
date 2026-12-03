@@ -33,7 +33,7 @@ from datapulse.core.check_telemetry import DIAGNOSTIC_KEYS, RESERVED_METRIC_KEYS
 from datapulse.core.common import CheckStatus, ExitCode, ReasonCode, Severity
 from datapulse.core.schema_baseline import BaselineOrigin, ColumnSchema, SchemaBaseline
 from datapulse.spec.specifications import CheckSpec, DriftCheckSpec, PluginCheckSpec
-from tests.unit.check_test_support import (
+from tests.unit.unit_test_utils import (
     DIALECT_VIEW_NAMES,
     assert_check_outcome,
     build_runtime_context,

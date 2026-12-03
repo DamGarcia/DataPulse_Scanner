@@ -14,7 +14,7 @@ from datapulse.core.check_exceptions import (
     CheckExecutionError,
 )
 from datapulse.execution.runtime_execution_context import EngineDialect
-from tests.unit.check_test_support import (
+from tests.unit.unit_test_utils import (
     DIALECT_VIEW_NAMES,
     MockConnection,
     build_runtime_context,

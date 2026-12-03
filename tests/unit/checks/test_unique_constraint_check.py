@@ -44,7 +44,7 @@ from datapulse.core.check_telemetry import DIAGNOSTIC_KEYS, RESERVED_METRIC_KEYS
 from datapulse.core.common import CheckStatus, ExitCode, ReasonCode, Severity
 from datapulse.core.events import UniqueConstraintEvent, UniqueConstraintLogField
 from datapulse.spec.specifications import CheckSpec, PluginCheckSpec, UniqueCheckSpec
-from tests.unit.check_test_support import (
+from tests.unit.unit_test_utils import (
     DIALECT_VIEW_NAMES,
     FakeSparkSession,
     MockConnection,

@@ -20,7 +20,7 @@ from datapulse.spec.specifications import (
     CsvDatasetSpec,
     PluginCheckSpec,
 )
-from tests.unit.check_test_support import (
+from tests.unit.unit_test_utils import (
     DIALECT_VIEW_NAMES,
     MockConnection,
     assert_check_outcome,

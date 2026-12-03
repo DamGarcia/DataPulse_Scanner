@@ -27,7 +27,7 @@ from datapulse.core.check_exceptions import (
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
 from datapulse.execution.runtime_execution_context import EngineDialect
 from datapulse.spec.specifications import RowCountCheckSpec, UniqueCheckSpec
-from tests.unit.check_test_support import (
+from tests.unit.unit_test_utils import (
     DIALECT_VIEW_NAMES,
     MockConnection,
     assert_check_outcome,
