@@ -75,7 +75,7 @@ class JsonLogFormatter(logging.Formatter):
 
 
 def configure_logging(level: int = logging.INFO) -> None:
-    """Configures the root logger to emit JSON lines to stdout.
+    """Configures the root logger to emit JSON lines to stderr.
 
     Replaces any handlers already attached to the root logger (``force=True``) so all
     downstream libraries and DataPulse components log in one uniform format. Safe to
@@ -84,6 +84,6 @@ def configure_logging(level: int = logging.INFO) -> None:
     Args:
         level: The minimum logging severity threshold (default: logging.INFO).
     """
-    handler = logging.StreamHandler(sys.stdout)
+    handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(JsonLogFormatter())
     logging.basicConfig(level=level, handlers=[handler], force=True)
