@@ -1,12 +1,12 @@
 """Register built-in check types and their corresponding evaluator classes."""
 
 from datapulse.checks.builtin_checks import RowCountCheck, UniqueCountCheck
+from datapulse.checks.cross_table_comparison import CrossTableComparisonCheck
 from datapulse.checks.levenshtein_near_match import LevenshteinNearMatchCheck
 from datapulse.checks.normalization_cluster import NormalizationClusterCheck
-from datapulse.checks.not_null import SqlNotNullCheck
+from datapulse.checks.not_null import NotNullCheck
 from datapulse.checks.numeric_drift import NumericBaselineDriftCheck
 from datapulse.checks.pattern_compliance import PatternComplianceCheck
-from datapulse.checks.cross_table_comparison import ReferenceDomainCheck
 from datapulse.checks.schema_regression import SchemaRegressionCheck
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.registry import BaseRegistry
@@ -25,7 +25,7 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
 
     def _register_builtins(self) -> None:
         """Register built-in check implementations."""
-        self.register("cross_table_comparison", ReferenceDomainCheck)
+        self.register("cross_table_comparison", CrossTableComparisonCheck)
         self.register("cluster_detection", NormalizationClusterCheck)
         self.register("levenshtein_match", LevenshteinNearMatchCheck)
         self.register("data_pattern_anomaly", PatternComplianceCheck)
@@ -33,4 +33,4 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
         self.register("drift", NumericBaselineDriftCheck)
         self.register("unique", UniqueCountCheck)
         self.register("row_count", RowCountCheck)
-        self.register("not_null", SqlNotNullCheck)
+        self.register("not_null", NotNullCheck)
