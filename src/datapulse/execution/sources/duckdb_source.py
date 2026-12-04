@@ -19,6 +19,8 @@ Security & Trust Policy (P0 Hardened):
      SHA-256 verification over the pinned descriptor, and structured audit logging.
 """
 
+from __future__ import annotations
+
 import hashlib
 import logging
 import os
@@ -29,6 +31,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
+from typing import Any, Self
 
 import duckdb
 
@@ -40,18 +43,15 @@ from datapulse.core.sql_utils import (
 from datapulse.execution.sources.dataset_source import DatasetSource
 from datapulse.spec.specifications import (
     DEFAULT_MAX_SAMPLE_SIZE,
+    BaseDatasetSpec,
     DuckDBDatasetSpec,
     validate_sample_size,
 )
 
 logger = logging.getLogger(__name__)
 
-# Strict memory limit pattern (e.g., '512MB', '2GB') to prevent injection into SET statements
 _MEMORY_LIMIT_PATTERN = re.compile(r"^\d+(MB|GB)$")
-
-# Strict SHA-256 hex digest pattern for integrity pinning
 _SHA256_HEX_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-
 
 
 class SqlAuthorTrustLevel(StrEnum):
@@ -64,12 +64,7 @@ class SqlAuthorTrustLevel(StrEnum):
 
 @dataclass(frozen=True)
 class SqlExecutionPolicy:
-    """Explicit security and resource policy governing custom `sql_query` execution.
-
-    Treats `sql_query` as executable code rather than passive configuration data.
-    A read-only DuckDB connection alone is insufficient because table functions
-    (e.g., `read_csv`, `httpfs`, `getenv`) can still read host files or exhaust memory.
-    """
+    """Explicit security and resource policy governing custom `sql_query` execution."""
 
     allow_custom_sql: bool = False
     allowed_trust_levels: frozenset[SqlAuthorTrustLevel] = field(
@@ -89,11 +84,7 @@ class SqlExecutionPolicy:
 
 @dataclass(frozen=True)
 class DatabasePathPolicy:
-    """Filesystem boundary policy governing external `.duckdb` database files.
-
-    Fail-closed by default: if `approved_directories` is empty, attaching external
-    DuckDB files is denied until an operator configures explicit data roots.
-    """
+    """Filesystem boundary policy governing external `.duckdb` database files."""
 
     approved_directories: tuple[Path, ...] = ()
     allow_symlinks: bool = False
@@ -104,25 +95,15 @@ class DatabasePathPolicy:
 
 @dataclass(frozen=True)
 class DatabaseProvenancePolicy:
-    """Trust, ownership, and cryptographic integrity policy for external DuckDB files.
-    A `.duckdb` file can contain embedded SQL views or binary storage structures;
-    therefore, existence on disk and `READ_ONLY` mode are insufficient guarantees.
-    """
+    """Trust, ownership, and cryptographic integrity policy for external DuckDB files."""
 
-    # Default-deny: external database attachments must be explicitly permitted
     allow_external_databases: bool = False
-    # Allowlist of trusted producer identifiers (e.g., 'etl_warehouse_pipeline', 'ci_fixture_builder')
     approved_producers: frozenset[str] = field(default_factory=frozenset)
-    # Require a caller-supplied producer identity matching `approved_producers`
     require_approved_producer: bool = True
-    # Require a pre-registered SHA-256 digest before attaching the file
     require_sha256_verification: bool = True
-    # Disallow world-writable and group-writable files to ensure only authorized creators modify them
     reject_world_writable: bool = True
     reject_group_writable: bool = True
-    # Optional POSIX UID allowlist restricting which OS accounts may own source `.duckdb` files
     allowed_owner_uids: frozenset[int] | None = None
-    # Prevent mutable write attachments unless explicitly opted in by policy
     allow_read_write_attach: bool = False
 
 
@@ -180,14 +161,10 @@ def _enforce_sql_policy(
 
 
 def _compute_fd_sha256(fd: int) -> str:
-    """Compute the SHA-256 hex digest directly from an already-open file descriptor.
-
-    Reading from `fd` via `os.pread` (or rewound `os.read`) guarantees we hash the exact
-    inode verified by `fstat()` without reopening by pathname.
-    """
+    """Compute the SHA-256 hex digest directly from an already-open file descriptor."""
     hasher = hashlib.sha256()
     offset = 0
-    chunk_size = 1024 * 1024  # 1 MiB streaming buffer
+    chunk_size = 1024 * 1024
 
     if hasattr(os, "pread"):
         while True:
@@ -221,10 +198,10 @@ def _resolve_approved_database_path(
             "directories are configured in DatabasePathPolicy."
         )
 
-    candidate = Path(raw_database_path)
     if not str(raw_database_path).strip() or "\x00" in str(raw_database_path):
         raise ValueError(f"Invalid database path: {raw_database_path!r}")
 
+    candidate = Path(raw_database_path)
     if not path_policy.allow_symlinks and candidate.is_symlink():
         raise PermissionError(
             f"Symbolic links are prohibited for database paths: {candidate}"
@@ -252,9 +229,6 @@ def _resolve_approved_database_path(
             f"Database path {resolved_target} is outside all approved data directories."
         )
 
-    # Open the file descriptor directly using O_NOFOLLOW when supported by the OS
-    # (POSIX systems) so `fstat()` inspects the exact inode rather than racing on
-    # pathname lookups. Using `getattr(..., 0)` avoids static Pylint E1101 warnings.
     open_flags = os.O_RDONLY
     if not path_policy.allow_symlinks:
         open_flags |= getattr(os, "O_NOFOLLOW", 0)
@@ -300,10 +274,7 @@ def _verify_database_provenance(
     expected_sha256: str | None,
     audit_sink: Callable[[DatabaseAuditRecord], None] | None = None,
 ) -> DatabaseAuditRecord:
-    """Enforce trust provenance, file ownership/permissions, and SHA-256 integrity.
-    Ensures DataPulse never assumes an external `.duckdb` file is safe merely because
-    it exists on disk or is attached in `READ_ONLY` mode.
-    """
+    """Enforce trust provenance, file ownership/permissions, and SHA-256 integrity."""
     if not provenance_policy.allow_external_databases:
         raise PermissionError(
             f"Dataset '{dataset_name}' references external database {resolved_db_path}, "
@@ -316,7 +287,6 @@ def _verify_database_provenance(
             "which is prohibited by DatabaseProvenancePolicy."
         )
 
-    # 1. Verify producer trust provenance
     producer_label = (source_producer or "").strip()
     if provenance_policy.require_approved_producer:
         if not producer_label:
@@ -329,7 +299,6 @@ def _verify_database_provenance(
                 "is not in the approved producers allowlist."
             )
 
-    # 2. Verify controlled filesystem permissions & ownership on the pinned descriptor
     st = os.fstat(pinned_fd)
     if provenance_policy.reject_world_writable and (st.st_mode & stat.S_IWOTH):
         raise PermissionError(
@@ -350,7 +319,6 @@ def _verify_database_provenance(
             "is not in allowed_owner_uids."
         )
 
-    # 3. Compute cryptographic SHA-256 digest from `pinned_fd` and enforce integrity match
     actual_sha256 = _compute_fd_sha256(pinned_fd)
     if provenance_policy.require_sha256_verification:
         if not expected_sha256:
@@ -367,7 +335,6 @@ def _verify_database_provenance(
                 f"expected SHA-256 {normalized_expected}, computed {actual_sha256}."
             )
 
-    # 4. Record source identity & cryptographic integrity metadata for lineage/auditing
     audit_record = DatabaseAuditRecord(
         dataset_name=dataset_name,
         resolved_path=str(resolved_db_path),
@@ -445,7 +412,6 @@ def _attach_duckdb_database(
         [expected_path_str],
     )
 
-    # Post-ATTACH inode verification: confirm the path on disk still matches `pinned_fd`
     fd_stat = os.fstat(pinned_fd)
     post_stat = os.stat(resolved_db_path)
     if (fd_stat.st_dev, fd_stat.st_ino) != (post_stat.st_dev, post_stat.st_ino):
@@ -475,14 +441,20 @@ class DuckDBDatasetSource(DatasetSource):
     audit_sink: Callable[[DatabaseAuditRecord], None] | None = None
     max_sample_size: int = DEFAULT_MAX_SAMPLE_SIZE
 
+    @classmethod
+    def from_spec(cls, spec: BaseDatasetSpec, **kwargs: Any) -> Self:
+        """Construct a DuckDBDatasetSource from a validated DuckDBDatasetSpec."""
+        if not isinstance(spec, DuckDBDatasetSpec):
+            raise TypeError(
+                f"{cls.__name__} expects DuckDBDatasetSpec, got {type(spec).__name__}."
+            )
+        return cls(spec=spec, **kwargs)
+
     def register_view(self, con: duckdb.DuckDBPyConnection, view_name: str) -> None:
         """Register the target table or query as a virtual view in `con`."""
         quoted_view_name = quote_identifier(view_name, kind="view")
-
         catalog_name: str | None = None
 
-        # Enforce approved directory containment, symlink/file checks,
-        # TOCTOU inode pinning, provenance/permission/SHA-256 verification, and safe alias attach.
         if self.spec.database is not None:
             resolved_db_path, pinned_fd = _resolve_approved_database_path(
                 self.spec.database,
@@ -510,7 +482,6 @@ class DuckDBDatasetSource(DatasetSource):
             finally:
                 os.close(pinned_fd)
 
-        # Validate and quote every requested column identifier
         if self.spec.columns is not None:
             if len(self.spec.columns) == 0:
                 raise ValueError(
@@ -518,14 +489,12 @@ class DuckDBDatasetSource(DatasetSource):
                     "omit `columns` (None) to project all columns."
                 )
             projection = ", ".join(
-                quote_identifier(col, kind="column") for col in self.spec.columns
+                quote_identifier(col, kind="column", strict_naming=False)
+                for col in self.spec.columns
             )
         else:
             projection = "*"
 
-        # Defense-in-depth validation of `sample_size` at the execution boundary.
-        # Use explicit `is not None` (never Python truthiness) so `0` cannot silently fall back
-        # to an unbounded full-table scan if `model_construct()` bypassed Pydantic validation.
         validated_sample_size = validate_sample_size(
             self.spec.sample_size,
             max_sample_size=self.max_sample_size,
@@ -537,7 +506,6 @@ class DuckDBDatasetSource(DatasetSource):
         )
 
         if self.spec.table_name is not None:
-            # Validate presence and quote schema/table identifiers independently
             if not self.spec.schema_name:
                 raise ValueError(
                     f"Dataset '{self.spec.name}' must specify a non-empty `schema_name`."
@@ -550,20 +518,16 @@ class DuckDBDatasetSource(DatasetSource):
             )
             source_sql = f"SELECT {projection} FROM {relation}{limit_clause}"
         elif self.spec.sql_query is not None and self.spec.sql_query.strip():
-            # Enforce explicit trust policy and sandbox DuckDB before running sql_query
             _enforce_sql_policy(
                 con,
                 policy=self.sql_policy,
                 author_trust_level=self.author_trust_level,
                 dataset_name=self.spec.name,
             )
-
-            # Wrap user SQL in a subquery so column projection and sample_size apply uniformly
             source_sql = f"SELECT {projection} FROM ({self.spec.sql_query}) AS _sub{limit_clause}"
         else:
             raise ValueError(
                 f"Dataset '{self.spec.name}' must define either `table_name` or `sql_query`."
             )
 
-        # Use CREATE OR REPLACE TEMP VIEW so session views don't pollute persistent catalogs
         con.execute(f"CREATE OR REPLACE TEMP VIEW {quoted_view_name} AS {source_sql}")

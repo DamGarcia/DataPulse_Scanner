@@ -1,12 +1,22 @@
 """CSV dataset source adapter using DuckDB read_csv."""
 
-import re
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Self
 
 import duckdb
 
+from datapulse.core.check_exceptions import CheckConfigurationError
+from datapulse.core.sql_utils import quote_identifier, validate_identifier
 from datapulse.execution.sources.dataset_source import DatasetSource
+from datapulse.spec.specifications import (
+    DEFAULT_MAX_SAMPLE_SIZE,
+    BaseDatasetSpec,
+    CsvDatasetSpec,
+    validate_sample_size,
+)
 
 
 @dataclass(frozen=True)
@@ -15,71 +25,118 @@ class CsvDatasetSource(DatasetSource):
 
     path: Path
     delimiter: str = ","
-    header: bool = True
-    encoding: str = "utf8"
-    sample_size: int = -1
+    header: bool | int | None = True
+    encoding: str = "utf-8"
+    sample_size: int | None = None
+    columns: tuple[str, ...] | None = None
     columns_dtype: dict[str, str] = field(default_factory=dict)
+    skip_blank_lines: bool = True
     ignore_errors: bool = False
     strict_mode: bool = True
     null_padding: bool = False
+    max_sample_size: int = DEFAULT_MAX_SAMPLE_SIZE
+
+    @classmethod
+    def from_spec(cls, spec: BaseDatasetSpec, **kwargs: Any) -> Self:
+        """Construct a CsvDatasetSource from a validated CsvDatasetSpec."""
+        if not isinstance(spec, CsvDatasetSpec):
+            raise TypeError(
+                f"{cls.__name__} expects CsvDatasetSpec, got {type(spec).__name__}."
+            )
+
+        header_value: bool | int | None
+        if spec.header is None:
+            header_value = False
+        elif isinstance(spec.header, int) and not isinstance(spec.header, bool):
+            header_value = spec.header > 0
+        else:
+            header_value = bool(spec.header)
+
+        merged_dtypes: dict[str, str] = {}
+        if spec.datatype_map:
+            merged_dtypes.update(spec.datatype_map)
+        extra_dtypes = kwargs.pop("columns_dtype", None)
+        if extra_dtypes:
+            merged_dtypes.update(extra_dtypes)
+
+        return cls(
+            path=spec.path,
+            delimiter=kwargs.pop("delimiter", spec.delimiter),
+            header=kwargs.pop("header", header_value),
+            encoding=kwargs.pop("encoding", spec.encoding),
+            sample_size=kwargs.pop("sample_size", spec.sample_size),
+            columns=kwargs.pop("columns", spec.columns),
+            columns_dtype=merged_dtypes,
+            skip_blank_lines=kwargs.pop("skip_blank_lines", spec.skip_blank_lines),
+            **kwargs,
+        )
 
     def register_view(self, con: duckdb.DuckDBPyConnection, view_name: str) -> None:
         """Register a DuckDB view pointing to the CSV file with out-of-core pushdown and security guards."""
         if not self.path.exists():
             raise FileNotFoundError(f"Dataset CSV file not found: {self.path}")
 
-        # 1. Enforce strict regex validation on the view identifier to prevent DDL injection.
-        # Alphanumeric and underscores only, starting with a letter or underscore.
-        if not re.fullmatch(r"^[A-Za-z_][A-Za-z0-9_]*$", view_name):
-            raise ValueError(f"Invalid view name identifier: '{view_name}'")
+        quoted_view_name = quote_identifier(view_name, kind="view")
 
-        # 2. Sanitize configuration strings to prevent single-quote breakout attacks inside literals.
         for param_name, val in [
             ("delimiter", self.delimiter),
             ("encoding", self.encoding),
         ]:
-            if "'" in val:
-                raise ValueError(
-                    f"Configuration parameter '{param_name}' cannot contain single quotes."
+            if not isinstance(val, str) or not val or "'" in val or "\x00" in val:
+                raise CheckConfigurationError(
+                    f"Invalid configuration parameter '{param_name}': {val!r}."
                 )
 
-        # Construct DuckDB read_csv argument list dynamically with validated scalars
-        kwargs = [
+        validated_sample = validate_sample_size(
+            self.sample_size,
+            max_sample_size=self.max_sample_size,
+        )
+
+        kwargs: list[str] = [
             f"delim='{self.delimiter}'",
-            f"header={str(self.header).lower()}",
+            f"header={str(bool(self.header)).lower()}",
             f"encoding='{self.encoding}'",
-            f"sample_size={self.sample_size}",
-            f"ignore_errors={str(self.ignore_errors).lower()}",
-            f"strict_mode={str(self.strict_mode).lower()}",
-            f"null_padding={str(self.null_padding).lower()}",
+            f"ignore_errors={str(bool(self.ignore_errors)).lower()}",
+            f"strict_mode={str(bool(self.strict_mode)).lower()}",
+            f"null_padding={str(bool(self.null_padding)).lower()}",
         ]
+        if validated_sample is not None:
+            kwargs.append(f"sample_size={validated_sample}")
 
-        # Handle explicit column type overrides with strict identifier checking
         if self.columns_dtype:
-            struct_pairs = []
+            struct_pairs: list[str] = []
             for col, dtype in self.columns_dtype.items():
-                # Validate column names to prevent structural injection via data types struct
-                if not re.fullmatch(r"^[A-Za-z_][A-Za-z0-9_]*$", col):
-                    raise ValueError(
-                        f"Invalid column identifier in dtype overrides: '{col}'"
+                validate_identifier(col, kind="column", strict_naming=False)
+                if (
+                    not isinstance(dtype, str)
+                    or not dtype.strip()
+                    or "'" in dtype
+                    or "\x00" in dtype
+                ):
+                    raise CheckConfigurationError(
+                        f"Data type definition for '{col}' contains invalid or illegal characters."
                     )
-                if "'" in dtype:
-                    raise ValueError(
-                        f"Data type definition for '{col}' contains illegal characters."
-                    )
-                struct_pairs.append(f"'{col}': '{dtype}'")
-
+                quoted_col = quote_identifier(col, kind="column", strict_naming=False)
+                struct_pairs.append(f"{quoted_col}: '{dtype.strip()}'")
             kwargs.append(f"columns={{{', '.join(struct_pairs)}}}")
         else:
             kwargs.append("auto_detect=true")
 
+        if self.columns is not None:
+            if len(self.columns) == 0:
+                raise CheckConfigurationError(
+                    "Specified an empty `columns` tuple; omit `columns` (None) to select all columns."
+                )
+            projection = ", ".join(
+                quote_identifier(col, kind="column", strict_naming=False)
+                for col in self.columns
+            )
+        else:
+            projection = "*"
+
         args_string = ", ".join(kwargs)
-
-        # 3. Wrap view_name in double quotes to protect structural DDL boundaries.
-        query = f"""
-            CREATE OR REPLACE VIEW "{view_name}" AS
-            SELECT * FROM read_csv(?, {args_string})
-        """
-
-        # File path is safely passed via parameterized binding to prevent file path injection.
+        query = (
+            f"CREATE OR REPLACE TEMP VIEW {quoted_view_name} AS "
+            f"SELECT {projection} FROM read_csv(?, {args_string})"
+        )
         con.execute(query, [str(self.path.absolute())])
