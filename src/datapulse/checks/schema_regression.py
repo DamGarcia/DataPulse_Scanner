@@ -1,12 +1,4 @@
-"""
-Validates a runtime dataset schema against an approved SchemaBaseline and
-detects structural regressions before downstream consumers are impacted.
-
-Architectural Role:
-- Quality gate evaluator within the DataPulse validation framework.
-- Executes metadata-based schema validation against a runtime dataset
-  adhering to the canonical BaseCheck lifecycle contract across supported SQL dialects.
-"""
+"""Validates runtime dataset schema metadata against an approved SchemaBaseline."""
 
 from __future__ import annotations
 
@@ -15,24 +7,16 @@ from typing import Any, Self
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.core.check_result import CheckResult
-from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.events import SchemaRegressionEvent
 from datapulse.core.schema_baseline import SchemaBaseline
-from datapulse.core.sql_utils import normalize_dtype
+from datapulse.core.sql_utils import normalize_dtype, validate_column_name
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, SchemaRegressionCheckSpec
 
 
 class SchemaRegressionCheck(BaseCheck):
-    """
-    Evaluates schema compatibility between a runtime dataset and an approved
-    SchemaBaseline under the canonical BaseCheck execution contract.
-
-    Responsibilities:
-    - Stage 1 (pre_check): Validate dataset identifier structure for the active dialect.
-    - Stage 2 (run_check): Retrieve schema metadata via execution context and detect drift.
-    - Stage 3 (post_check): Pass through standardized quality-gate results.
-    """
+    """Evaluates structural and type compatibility against a SchemaBaseline."""
 
     def __init__(
         self,
@@ -46,6 +30,8 @@ class SchemaRegressionCheck(BaseCheck):
             raise ValueError(
                 f"{self.__class__.__name__} requires a non-None 'schema_baseline'."
             )
+        for column in schema_baseline.columns:
+            validate_column_name(column.name)
         self.schema_baseline = schema_baseline
         self.allow_added_columns = allow_added_columns
 
@@ -72,12 +58,7 @@ class SchemaRegressionCheck(BaseCheck):
         )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
-        """
-        Stage 1: Validate dataset identifier structure for the active dialect.
-
-        - `duckdb`: requires a single view/table identifier (`name`).
-        - `databricks`: requires a 3-part Unity Catalog identifier (`catalog.schema.table`).
-        """
+        """Validate dataset relation identifier structure for the active dialect."""
         identifier = context.virtual_table_identifier
         try:
             if not isinstance(identifier, str) or not identifier.strip():
@@ -97,7 +78,7 @@ class SchemaRegressionCheck(BaseCheck):
                     f"DuckDB dialect requires a single view/table identifier, got {identifier!r}."
                 )
 
-            context.format_relation(identifier)
+            context.format_relation()
         except CheckConfigurationError:
             self.logger.warning(
                 "Invalid dataset relation configuration for schema regression check.",
@@ -112,12 +93,7 @@ class SchemaRegressionCheck(BaseCheck):
         self,
         context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """
-        Stage 2: Execute core schema regression validation against the runtime dataset.
-
-        Returns:
-            Tuple containing CheckStatus, ReasonCode (or None), message, and metrics payload.
-        """
+        """Execute schema regression validation against the runtime dataset."""
         view_name = context.virtual_table_identifier
         self.logger.info(
             "Starting schema regression validation.",
@@ -130,10 +106,12 @@ class SchemaRegressionCheck(BaseCheck):
         )
 
         runtime_columns = self._load_runtime_columns(context)
-        baseline_columns = {
-            self._normalize_column_name(column.name): normalize_dtype(column.dtype)
-            for column in self.schema_baseline.columns
-        }
+        baseline_columns: dict[str, str] = {}
+        for column in self.schema_baseline.columns:
+            validate_column_name(column.name)
+            baseline_columns[self._normalize_column_name(column.name)] = (
+                normalize_dtype(column.dtype)
+            )
 
         missing_columns, type_mismatches, added_columns = self._diff_schemas(
             baseline_columns=baseline_columns,
@@ -212,7 +190,7 @@ class SchemaRegressionCheck(BaseCheck):
         context: QualityGateExecutionContext,
         result: CheckResult,
     ) -> CheckResult:
-        """Stage 3: Pass-through hook returning result unchanged."""
+        """Pass-through hook returning result unchanged."""
         return result
 
     def _load_runtime_columns(
@@ -235,6 +213,7 @@ class SchemaRegressionCheck(BaseCheck):
 
         runtime_columns: dict[str, str] = {}
         for raw_name, raw_dtype in raw_column_types.items():
+            validate_column_name(raw_name)
             col_name = self._normalize_column_name(raw_name)
             if col_name in runtime_columns:
                 self.logger.error(
@@ -274,6 +253,6 @@ class SchemaRegressionCheck(BaseCheck):
         return missing_columns, type_mismatches, added_columns
 
     @staticmethod
-    def _normalize_column_name(name: str) -> str:
-        """Normalize column identifiers to avoid case-sensitivity false positives."""
-        return str(name).lower()
+    def _normalize_column_name(name: ColumnName) -> str:
+        """Normalize column names to avoid case-sensitivity false positives."""
+        return str(name).strip().lower()
