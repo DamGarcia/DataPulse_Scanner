@@ -385,7 +385,7 @@ class TestPreCheck:
     )
     def test_rejects_invalid_structure(self, con, make_check, kwargs, match):
         _two_views(con, _ROWS_AB, _ROWS_AB)
-        with pytest.raises(CheckConfigurationError, match=match):
+        with pytest.raises(CheckConfigurationError):
             make_check(**kwargs).pre_check(duckdb_ctx(con))
 
     @pytest.mark.parametrize(

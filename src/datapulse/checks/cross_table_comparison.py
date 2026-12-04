@@ -14,9 +14,19 @@ from datapulse.core.check_exceptions import (
     CheckValidationError,
 )
 from datapulse.core.check_telemetry import sanitize_text
-from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.common import (
+    CheckStatus,
+    ColumnName,
+    Identifier,
+    ReasonCode,
+    Severity,
+)
 from datapulse.core.schema_baseline import SchemaBaseline
-from datapulse.core.sql_utils import quote_column, quote_relation
+from datapulse.core.sql_utils import (
+    quote_column,
+    quote_relation,
+    validate_column_name,
+)
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import (
     CheckSpec,
@@ -82,9 +92,9 @@ class CrossTableComparisonCheck(BaseCheck):
         name: str = "cross_table_comparison",
         severity: Severity = Severity.CRITICAL,
         *,
-        baseline_table: str,
-        join_keys: Iterable[str],
-        compare_columns: Iterable[str],
+        baseline_table: Identifier,
+        join_keys: Iterable[ColumnName],
+        compare_columns: Iterable[ColumnName],
         max_mismatch_ratio: float = 0.0,
         schema_baseline: SchemaBaseline | None = None,
         target_environment: TargetEnvironment | None = None,
@@ -94,7 +104,7 @@ class CrossTableComparisonCheck(BaseCheck):
         treat_blank_as_null: bool = True,
     ) -> None:
         super().__init__(name=name, severity=severity)
-        self.baseline_table = (
+        self.baseline_table: str = (
             baseline_table.strip() if isinstance(baseline_table, str) else ""
         )
         self.join_keys: tuple[str, ...] = tuple(str(k) for k in join_keys)
@@ -106,6 +116,8 @@ class CrossTableComparisonCheck(BaseCheck):
         self.include_value_samples = include_value_samples
         self.max_sample_values = max_sample_values
         self.treat_blank_as_null = treat_blank_as_null
+        # Validation is deferred to pre_check()/run_check() so a bad config
+        # surfaces as an ERROR result from evaluate(), not a constructor crash.
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
@@ -141,7 +153,15 @@ class CrossTableComparisonCheck(BaseCheck):
 
     def _validate_config(self) -> None:
         if not self.baseline_table:
-            raise CheckConfigurationError("baseline_table cannot be empty.")
+            raise CheckConfigurationError(
+                "baseline_table must be a non-empty string identifier."
+            )
+        # quote_relation accepts `view` or `catalog.schema.table`; strict
+        # validate_identifier would reject the dots in 3-part Unity Catalog names.
+        try:
+            quote_relation(self.baseline_table)
+        except CheckConfigurationError as exc:
+            raise CheckConfigurationError(f"Invalid baseline_table: {exc}") from exc
         if not self.join_keys:
             raise CheckConfigurationError("join_keys must contain at least one column.")
         if not self.compare_columns:
@@ -149,8 +169,12 @@ class CrossTableComparisonCheck(BaseCheck):
                 "compare_columns must contain at least one column."
             )
         for col in (*self.join_keys, *self.compare_columns):
-            if not isinstance(col, str) or not col.strip():
-                raise CheckConfigurationError("Column identifiers cannot be empty.")
+            try:
+                validate_column_name(col)
+            except CheckConfigurationError as exc:
+                raise CheckConfigurationError(
+                    f"join_keys/compare_columns identifiers are invalid: {exc}"
+                ) from exc
         if (
             isinstance(self.max_mismatch_ratio, bool)
             or not isinstance(self.max_mismatch_ratio, (int, float))
