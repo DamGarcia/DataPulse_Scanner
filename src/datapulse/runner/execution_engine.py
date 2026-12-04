@@ -19,6 +19,7 @@ from datapulse.core.check_result import CheckResult, Run
 from datapulse.core.common import CheckStatus, ReasonCode
 from datapulse.core.events import AuditLedgerEvent
 from datapulse.core.events import AuditLedgerLogField as LogField
+from datapulse.core.schema_baseline import DriftEvent, SchemaBaseline
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.execution.sources.duckdb_source import (
     DatabaseAuditRecord,
@@ -29,6 +30,12 @@ from datapulse.execution.sources.duckdb_source import (
     _enforce_sql_policy,
     _resolve_approved_database_path,
     _verify_database_provenance,
+)
+from datapulse.ledger.audit_ledger import (
+    BaselineConflictError as LedgerBaselineConflictError,
+)
+from datapulse.ledger.audit_ledger import (
+    QualityGateAuditLedgerRepository,
 )
 from datapulse.plugins.check_registry import CheckRegistry
 from datapulse.spec.dataset_loader import DatasetLoaderRegistry
@@ -42,9 +49,11 @@ from datapulse.spec.specifications import (
 )
 
 if TYPE_CHECKING:
-    from datapulse.core.schema_baseline import SchemaBaseline
+    pass
 
 logger = logging.getLogger(__name__)
+
+_MAX_BASELINE_CONFLICT_RETRIES = 3
 
 
 class ExecutionEngine:
@@ -58,6 +67,7 @@ class ExecutionEngine:
         approved_values_by_check: Mapping[str, Iterable[str]] | None = None,
         *,
         baseline_store: BaselineStore | None = None,
+        audit_ledger: QualityGateAuditLedgerRepository | None = None,
         baseline_created_by: str = "orchestrator_engine",
         sql_policy: SqlExecutionPolicy | None = None,
         author_trust_level: SqlAuthorTrustLevel = SqlAuthorTrustLevel.UNTRUSTED_USER,
@@ -73,6 +83,7 @@ class ExecutionEngine:
         )
         self.schema_baseline: SchemaBaseline | None = schema_baseline
         self.baseline_store: BaselineStore | None = baseline_store
+        self.audit_ledger: QualityGateAuditLedgerRepository | None = audit_ledger
         self.baseline_created_by: str = baseline_created_by
         self.approved_values_by_check: dict[str, tuple[str, ...]] = (
             {
@@ -96,27 +107,32 @@ class ExecutionEngine:
         self,
         dataset_name: str,
         context: QualityGateExecutionContext,
-    ) -> SchemaBaseline | None:
-        """Resolve an active baseline from explicit input, BaselineStore, or first-run profiling."""
+    ) -> tuple[SchemaBaseline | None, bool]:
+        """Resolve (baseline, is_newly_created) from explicit input, ledger/store, or profiler."""
         if self.schema_baseline is not None:
-            return self.schema_baseline
-        if self.baseline_store is None:
-            return None
+            return self.schema_baseline, False
 
-        existing = self.baseline_store.get_latest(dataset_name)
-        logger.debug(
-            "Baseline lookup completed.",
-            extra={
-                "event": AuditLedgerEvent.BASELINE_LOADED,
-                LogField.DATASET: dataset_name,
-                LogField.FOUND: existing is not None,
-                LogField.BASELINE_VERSION: existing.version
-                if existing is not None
-                else None,
-            },
-        )
+        existing: SchemaBaseline | None = None
+        if self.audit_ledger is not None:
+            existing = self.audit_ledger.latest_baseline(dataset_name)
+        elif self.baseline_store is not None:
+            existing = self.baseline_store.get_latest(dataset_name)
+            logger.debug(
+                "Baseline lookup completed.",
+                extra={
+                    "event": AuditLedgerEvent.BASELINE_LOADED,
+                    LogField.DATASET: dataset_name,
+                    LogField.FOUND: existing is not None,
+                    LogField.BASELINE_VERSION: (
+                        existing.version if existing is not None else None
+                    ),
+                },
+            )
+        else:
+            return None, False
+
         if existing is not None:
-            return existing
+            return existing, False
 
         created = build_first_run_baseline(context, created_by=self.baseline_created_by)
         logger.info(
@@ -129,7 +145,7 @@ class ExecutionEngine:
                 LogField.COLUMN_COUNT: len(created.columns),
             },
         )
-        return created
+        return created, True
 
     def _build_runtime_deps(
         self,
@@ -155,6 +171,59 @@ class ExecutionEngine:
         spec_dict: dict[str, Any] = suite.model_dump(mode="json")
         encoded_spec: bytes = json.dumps(spec_dict, sort_keys=True).encode("utf-8")
         return hashlib.sha256(encoded_spec).hexdigest()
+
+    @staticmethod
+    def _extract_drift_events(
+        run: Run,
+        active_baseline: SchemaBaseline | None,
+    ) -> list[DriftEvent]:
+        """Convert drift items emitted in CheckResult.metrics into DriftEvent records."""
+        if active_baseline is None:
+            return []
+
+        events: list[DriftEvent] = []
+        for result in run.results:
+            if result.status is not CheckStatus.FAILED:
+                continue
+            raw_items = result.metrics.get("drift_events")
+            if not isinstance(raw_items, list):
+                continue
+
+            for item in raw_items:
+                if not isinstance(item, Mapping):
+                    continue
+                column_name = item.get("column_name")
+                metric = item.get("metric")
+                observed = item.get("observed")
+                threshold = item.get("threshold")
+                baseline_version = item.get("baseline_version", active_baseline.version)
+
+                if (
+                    not isinstance(column_name, str)
+                    or not column_name.strip()
+                    or not isinstance(metric, str)
+                    or not metric.strip()
+                    or isinstance(observed, bool)
+                    or not isinstance(observed, (int, float))
+                    or isinstance(threshold, bool)
+                    or not isinstance(threshold, (int, float))
+                    or isinstance(baseline_version, bool)
+                    or not isinstance(baseline_version, int)
+                ):
+                    continue
+
+                events.append(
+                    DriftEvent(
+                        run_id=run.run_id,
+                        check_name=result.check_name,
+                        column_name=column_name,
+                        metric=metric,
+                        observed=float(observed),
+                        threshold=float(threshold),
+                        baseline_version=baseline_version,
+                    )
+                )
+        return events
 
     def _enforce_pre_execution_policies(
         self,
@@ -244,17 +313,15 @@ class ExecutionEngine:
 
         return evaluator.evaluate(context)
 
-    def execute_suite(
+    def _run_checks_once(
         self,
         suite: SuiteSpec,
-        dataset_spec: BaseDatasetSpec | None = None,
+        target_spec: BaseDatasetSpec,
+        active_baseline: SchemaBaseline | None,
         *,
-        fail_fast: bool = False,
-    ) -> Run:
-        """Resolve a dataset loader, register the target view, run checks, and return a Run."""
-        target_spec: BaseDatasetSpec = (
-            dataset_spec if dataset_spec is not None else suite.dataset
-        )
+        fail_fast: bool,
+    ) -> tuple[datetime, datetime, list[CheckResult]]:
+        """Run a single evaluation pass over the target view and return timings + results."""
         started_at: datetime = datetime.now(UTC)
         connection: duckdb.DuckDBPyConnection = duckdb.connect(database=":memory:")
         view_name: str = f"view_{target_spec.name}"
@@ -271,7 +338,6 @@ class ExecutionEngine:
                 spec=suite,
                 target_path=target_spec.name,
             )
-            active_baseline = self._resolve_baseline(target_spec.name, context)
             for spec in suite.checks:
                 result = self._evaluate_spec(
                     spec, context, active_baseline=active_baseline
@@ -282,11 +348,81 @@ class ExecutionEngine:
         finally:
             connection.close()
 
-        return Run.from_results(
-            suite_name=suite.name,
-            dataset_name=target_spec.name,
-            spec_sha256=self._calculate_spec_hash(suite),
-            started_at=started_at,
-            finished_at=datetime.now(UTC),
-            results=results,
+        return started_at, datetime.now(UTC), results
+
+    def execute_suite(
+        self,
+        suite: SuiteSpec,
+        dataset_spec: BaseDatasetSpec | None = None,
+        *,
+        fail_fast: bool = False,
+    ) -> Run:
+        """Execute a suite, materialize drift events, and atomically persist to the ledger."""
+        target_spec: BaseDatasetSpec = (
+            dataset_spec if dataset_spec is not None else suite.dataset
         )
+        spec_hash = self._calculate_spec_hash(suite)
+
+        # Resolve initial baseline using a short-lived context before check execution.
+        init_started_at: datetime = datetime.now(UTC)
+        init_con: duckdb.DuckDBPyConnection = duckdb.connect(database=":memory:")
+        view_name: str = f"view_{target_spec.name}"
+        try:
+            self._enforce_pre_execution_policies(target_spec, init_con)
+            loader = self.loader_registry.get_loader(target_spec)
+            loader.register_view(target_spec, init_con, view_name)
+            init_ctx = QualityGateExecutionContext.initialize_context(
+                connection=init_con,
+                view_name=view_name,
+                spec=suite,
+                target_path=target_spec.name,
+            )
+            active_baseline, is_new_baseline = self._resolve_baseline(
+                target_spec.name, init_ctx
+            )
+        finally:
+            init_con.close()
+
+        for attempt in range(_MAX_BASELINE_CONFLICT_RETRIES):
+            started_at, finished_at, results = self._run_checks_once(
+                suite,
+                target_spec,
+                active_baseline,
+                fail_fast=fail_fast,
+            )
+            run_record = Run.from_results(
+                suite_name=suite.name,
+                dataset_name=target_spec.name,
+                spec_sha256=spec_hash,
+                started_at=started_at if attempt == 0 else init_started_at,
+                finished_at=finished_at,
+                results=results,
+            )
+
+            if self.audit_ledger is None:
+                return run_record
+
+            drift_events = self._extract_drift_events(run_record, active_baseline)
+            baseline_to_write = (
+                active_baseline.model_copy(update={"source_run_id": run_record.run_id})
+                if (is_new_baseline and active_baseline is not None)
+                else None
+            )
+
+            try:
+                self.audit_ledger.record_validation_run(
+                    run_record,
+                    new_baseline=baseline_to_write,
+                    drift_events=drift_events,
+                )
+                return run_record
+            except LedgerBaselineConflictError:
+                if attempt + 1 >= _MAX_BASELINE_CONFLICT_RETRIES:
+                    raise
+                winner = self.audit_ledger.latest_baseline(target_spec.name)
+                if winner is None:
+                    raise
+                active_baseline = winner
+                is_new_baseline = False
+
+        raise RuntimeError("Exceeded baseline conflict retries while recording run.")
