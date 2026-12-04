@@ -13,7 +13,7 @@ from datapulse.core.check_exceptions import (
     CheckExecutionError,
     CheckValidationError,
 )
-from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.domain_patterns import (
     EMBEDDED_UOM_PATTERN,
     MULTI_SPACE_PATTERN,
@@ -21,7 +21,11 @@ from datapulse.core.domain_patterns import (
     SURROUNDING_WHITESPACE_PATTERN,
 )
 from datapulse.core.events import PatternComplianceEvent
-from datapulse.core.sql_utils import quote_column
+from datapulse.core.sql_utils import (
+    quote_char_for_dialect,
+    quote_column,
+    validate_column_name,
+)
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, DataPatternAnomalyCheckSpec
 
@@ -93,7 +97,7 @@ class PatternComplianceCheck(BaseCheck):
         name: str = "pattern_compliance_check",
         severity: Severity = Severity.CRITICAL,
         *,
-        column: str,
+        column: ColumnName,
         pattern: str | None = None,
         check_whitespace: bool = True,
         check_special_chars: bool = False,
@@ -102,7 +106,7 @@ class PatternComplianceCheck(BaseCheck):
         max_anomaly_ratio: float = 0.0,
     ) -> None:
         super().__init__(name=name, severity=severity)
-        self.column = column
+        self.column: str = column
         self.pattern = pattern
         self.check_whitespace = bool(check_whitespace)
         self.check_special_chars = bool(check_special_chars)
@@ -111,12 +115,13 @@ class PatternComplianceCheck(BaseCheck):
         self.max_anomaly_ratio = max_anomaly_ratio
         self._validate_configuration()
 
-    def _validate_configuration(self) -> None:
+    def _validate_configuration(self, quote_char: str = '"') -> None:
         if not isinstance(self.column, str):
             raise CheckConfigurationError(
                 f"Target column must be a string, got {type(self.column).__name__}."
             )
-        quote_column(self.column)
+        validate_column_name(self.column)
+        quote_column(self.column, strict_naming=False, quote_char=quote_char)
         self.max_anomaly_ratio = _validate_ratio_threshold(self.max_anomaly_ratio)
 
         pattern = self.pattern
@@ -282,8 +287,9 @@ class PatternComplianceCheck(BaseCheck):
             PatternComplianceEvent.EVALUATION_STARTED,
             extra={"check_name": self.name, "column": self.column},
         )
+        quote_char = quote_char_for_dialect(context.dialect)
         try:
-            self._validate_configuration()
+            self._validate_configuration(quote_char=quote_char)
             context.format_relation()
         except CheckConfigurationError:
             self.logger.warning(
@@ -314,9 +320,10 @@ class PatternComplianceCheck(BaseCheck):
         self,
         context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        self._validate_configuration()
+        quote_char = quote_char_for_dialect(context.dialect)
+        self._validate_configuration(quote_char=quote_char)
         safe_table = context.format_relation()
-        safe_col = quote_column(self.column)
+        safe_col = quote_column(self.column, strict_naming=False, quote_char=quote_char)
         query, metric_names = self._build_compliance_query(
             context, safe_table, safe_col
         )
