@@ -118,11 +118,40 @@ class SchemaRegressionCheck(BaseCheck):
             runtime_columns=runtime_columns,
         )
 
-        is_failed = bool(
-            missing_columns
-            or type_mismatches
-            or (not self.allow_added_columns and added_columns)
-        )
+        drift_events_payload: list[dict[str, Any]] = []
+        for col in missing_columns:
+            drift_events_payload.append(
+                {
+                    "column_name": col,
+                    "metric": "missing_column",
+                    "observed": 1.0,
+                    "threshold": 0.0,
+                    "baseline_version": self.schema_baseline.version,
+                }
+            )
+        for col in type_mismatches:
+            drift_events_payload.append(
+                {
+                    "column_name": col,
+                    "metric": "type_mismatch",
+                    "observed": 1.0,
+                    "threshold": 0.0,
+                    "baseline_version": self.schema_baseline.version,
+                }
+            )
+        if not self.allow_added_columns:
+            for col in added_columns:
+                drift_events_payload.append(
+                    {
+                        "column_name": col,
+                        "metric": "added_column",
+                        "observed": 1.0,
+                        "threshold": 0.0,
+                        "baseline_version": self.schema_baseline.version,
+                    }
+                )
+
+        is_failed = bool(drift_events_payload)
 
         metrics: dict[str, Any] = {
             "baseline_version": self.schema_baseline.version,
@@ -132,6 +161,7 @@ class SchemaRegressionCheck(BaseCheck):
             "missing_column_count": len(missing_columns),
             "type_mismatch_count": len(type_mismatches),
             "added_column_count": len(added_columns),
+            "drift_events": drift_events_payload,
         }
 
         if is_failed:

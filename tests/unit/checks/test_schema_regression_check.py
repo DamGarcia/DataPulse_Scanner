@@ -518,6 +518,7 @@ class TestRunCheck:
             "missing_column_count",
             "type_mismatch_count",
             "added_column_count",
+            "drift_events",
         }
 
     def test_metrics_shape_is_identical_on_failure(
