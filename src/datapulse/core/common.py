@@ -6,16 +6,23 @@ derivation, and granular reason codes classifying data quality defects versus en
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated
 
-from pydantic import StringConstraints
+from pydantic import AfterValidator, AwareDatetime, StringConstraints
 
 # Standard domain type aliases used across specifications and audit ledgers
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$")]
-ColumnName = str
-UtcDatetime = datetime
+ColumnName = Annotated[str, StringConstraints(min_length=1)]
+
+
+def _to_utc(value: datetime) -> datetime:
+    """Normalize a timezone-aware datetime to UTC."""
+    return value.astimezone(UTC)
+
+
+UtcDatetime = Annotated[AwareDatetime, AfterValidator(_to_utc)]
 
 
 class CheckStatus(StrEnum):
@@ -31,15 +38,33 @@ class Severity(StrEnum):
 
     INFO = "INFO"  # Recorded for observability; never blocks pipelines.
     WARNING = "WARNING"  # Generates alert notifications; non-blocking.
-    CRITICAL = "CRITICAL"  # Infrastructure, missing column, or configuration crash
+    CRITICAL = "CRITICAL"  # Data quality breach that blocks CI/CD when failed.
 
 
 class ExitCode(StrEnum):
-    """Operating system exit codes returned by the runner process upon completion."""
+    """Operating system exit classifications returned by the runner process upon completion."""
 
     OK = "OK"  # All checks passed or warnings only
     CHECKS_FAILED = "CHECKS_FAILED"  # One or more CRITICAL checks failed
     RUN_ERROR = "RUN_ERROR"  # System, schema mismatch, or runtime unhandled exception
+
+    def to_int(self) -> int:
+        """Convert this exit code into a numeric POSIX/CLI exit code (0, 1, or 2)."""
+        return exit_code_to_int(self)
+
+
+_EXIT_CODE_TO_INT: dict[ExitCode, int] = {
+    ExitCode.OK: 0,
+    ExitCode.CHECKS_FAILED: 1,
+    ExitCode.RUN_ERROR: 2,
+}
+
+
+def exit_code_to_int(code: ExitCode) -> int:
+    """Map an ExitCode member to its numeric CLI/process exit code."""
+    if not isinstance(code, ExitCode) or code not in _EXIT_CODE_TO_INT:
+        raise ValueError(f"Unsupported ExitCode value: {code!r}")
+    return _EXIT_CODE_TO_INT[code]
 
 
 class ReasonCode(StrEnum):
