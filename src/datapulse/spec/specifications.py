@@ -91,6 +91,7 @@ class BaseDatasetSpec(_SpecModel):
     sample_size: (
         Annotated[StrictInt, Field(ge=1, le=DEFAULT_MAX_SAMPLE_SIZE)] | None
     ) = None
+    # ColumnName allows non-empty external/tabular column names (e.g. "Customer ID")
     columns: tuple[ColumnName, ...] | None = None
 
     @field_validator("sample_size", mode="before")
@@ -118,20 +119,11 @@ class DuckDBDatasetSpec(BaseDatasetSpec):
     or already registered within the active DuckDB execution connection.
     """
 
-    # Discriminator tag allowing SuiteSpec to dispatch polymorphically across dataset types
     kind: Literal["duckdb"] = "duckdb"
-
-    # Optional path to an external .duckdb file; None targets the active in-memory/session DB
     database: Path | None = None
-
-    # Default to DuckDB's standard 'main' schema while enforcing Identifier injection safety
     schema_name: Identifier = Field(default="main", alias="schema")
-
-    # Mutually exclusive target: either a catalog table/view name OR a read-only SELECT query
     table_name: Identifier | None = None
     sql_query: str | None = None
-
-    # Open external database files in read-only mode by default to prevent accidental mutations
     read_only: bool = True
 
     @model_validator(mode="after")
@@ -150,8 +142,9 @@ class DuckDBDatasetSpec(BaseDatasetSpec):
 class DatabricksFilter(_SpecModel):
     """Structured, SQL-injection-safe filter predicate."""
 
-    # Enforcing ColumnName here guarantees identifier safety at parse time
-    column: ColumnName
+    # Strict Identifier for catalog filter columns; switch to ColumnName only if non-identifier
+    # column labels are explicitly supported in filter predicates.
+    column: Identifier
     operator: Literal["=", "!=", ">", ">=", "<", "<=", "LIKE", "IN"]
     value: Any
 
@@ -166,7 +159,6 @@ class DatabricksDatasetSpec(BaseDatasetSpec):
     filters: tuple[DatabricksFilter, ...] = ()
 
 
-# Discriminated union routing dataset payloads via the `kind` literal
 DatasetSpec = Annotated[
     Annotated[CsvDatasetSpec, Tag("csv")]
     | Annotated[DuckDBDatasetSpec, Tag("duckdb")]
@@ -184,7 +176,6 @@ class _CheckSpecBase(_SpecModel):
     """Common fields shared by every check specification, regardless of type."""
 
     name: Identifier
-    # Fail-loud default: an omitted severity blocks the pipeline rather than silently passing bad data.
     severity: Severity = Severity.CRITICAL
     description: str | None = None
 
@@ -202,7 +193,7 @@ class UniqueCheckSpec(_CheckSpecBase):
 
     type: Literal["unique"]
     columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
-    max_allowed_duplicates: int = 0
+    max_allowed_duplicates: StrictInt = 0
 
     @field_validator("max_allowed_duplicates")
     @classmethod
@@ -336,8 +327,6 @@ def _check_spec_tag(value: Any) -> str:
     return "plugin"
 
 
-# Callable discriminator: built-in types route to their strict model; everything else falls
-# through to PluginCheckSpec. A plain `Field(discriminator="type")` cannot perform this fallback.
 CheckSpec = Annotated[
     Annotated[NotNullCheckSpec, Tag("not_null")]
     | Annotated[UniqueCheckSpec, Tag("unique")]
