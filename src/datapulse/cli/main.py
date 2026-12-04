@@ -1,7 +1,7 @@
-"""DataPulse CLI: thin presentation layer over ExecutionEngine.
+"""DataPulse CLI: thin presentation layer over SuiteRunCoordinator.
 
-Flow: load_suite -> ExecutionEngine.execute_suite -> render Run -> exit with the
-POSIX integer derived from the domain ExitCode. No validation or fail-fast logic lives here.
+Flow: load_suite -> SuiteRunCoordinator.execute_and_persist -> render Run -> exit with
+the POSIX integer derived from the domain ExitCode.
 """
 
 from collections.abc import Mapping
@@ -16,7 +16,7 @@ from rich.table import Table
 
 from datapulse.core.check_result import Run
 from datapulse.core.common import CheckStatus, ExitCode
-from datapulse.runner.orchestrator_engine import ExecutionEngine
+from datapulse.runner.runner_coordinator import CoordinatedRunResult, SuiteRunCoordinator
 from datapulse.spec.yaml_loader import load_suite
 
 app = typer.Typer(
@@ -28,7 +28,7 @@ app = typer.Typer(
 console = Console()
 err_console = Console(stderr=True)
 
-# "orange" is not a valid Rich color name and raises at render time; "dark_orange" is.
+
 _STATUS_STYLE: Final[Mapping[CheckStatus, str]] = MappingProxyType(
     {
         CheckStatus.PASSED: "green",
@@ -40,17 +40,21 @@ _STATUS_STYLE: Final[Mapping[CheckStatus, str]] = MappingProxyType(
 
 def _to_posix(code: ExitCode) -> int:
     """Translate a domain ExitCode to a process exit status."""
-    # common.py owns the mapping (single source of truth). Fail closed: if it ever
-    # rejects a code, block the pipeline with RUN_ERROR instead of passing it.
     try:
         return code.to_int()
     except ValueError:
         return ExitCode.RUN_ERROR.to_int()
 
 
-def _render_run(run: Run, planned_checks: int) -> None:
-    """Print a per-check table and a summary that exposes skipped checks."""
-    table = Table(title=f"Suite: {run.suite_name}  ·  Dataset: {run.dataset_name}")
+def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
+    """Print run metadata, per-check results, and persisted artifact paths."""
+    run: Run = outcome.run
+    table = Table(
+        title=(
+            f"Suite: {run.suite_name}  ·  Dataset: {run.dataset_name}  ·  "
+            f"Run: {run.run_id}"
+        )
+    )
     for column in ("Check", "Severity", "Status", "Reason", "ms"):
         table.add_column(column)
 
@@ -65,12 +69,20 @@ def _render_run(run: Run, planned_checks: int) -> None:
         )
     console.print(table)
 
-    # Under fail-fast, len(results) < planned_checks is the only trace of skipped checks.
     skipped = planned_checks - len(run.results)
     if skipped > 0:
         console.print(
             f"[yellow]{skipped} of {planned_checks} checks were NOT executed "
             f"(fail-fast stopped the run).[/yellow]"
+        )
+
+    console.print(f"[dim]Audit ledger persisted:[/dim] {outcome.ledger_path}")
+    if outcome.artifacts.html_path is not None:
+        console.print(f"[dim]HTML report written:[/dim] {outcome.artifacts.html_path}")
+    if outcome.artifacts.json_paths:
+        console.print(
+            f"[dim]JSON check artifacts ({len(outcome.artifacts.json_paths)}):[/dim] "
+            f"{outcome.artifacts.json_paths[0].parent}"
         )
 
 
@@ -109,10 +121,27 @@ def run(
         "--dry-run",
         help="Validate the suite configuration without executing any checks.",
     ),
+    ledger_path: Path = typer.Option(
+        Path("datapulse_audit_ledger.sqlite3"),
+        "--ledger-path",
+        help="SQLite audit ledger path where runs, baselines, check results, and drift events are persisted.",
+        resolve_path=True,
+    ),
+    html_report: Path | None = typer.Option(
+        None,
+        "--html-report",
+        help="Optional output path to write a finalized HTML health report.",
+        resolve_path=True,
+    ),
+    json_dir: Path | None = typer.Option(
+        None,
+        "--json-dir",
+        help="Optional directory to write per-check JSON status artifacts.",
+        resolve_path=True,
+    ),
 ) -> None:
-    """Run a data-quality suite from a YAML configuration (local execution)."""
-
-    # Stage 1: configuration boundary. load_suite normalizes all failures to ValueError.
+    """Run a data-quality suite from a YAML configuration and record it in the audit ledger."""
+    # Stage 1: configuration boundary.
     try:
         suite = load_suite(config_path)
     except ValueError as exc:
@@ -126,27 +155,31 @@ def run(
         )
         raise typer.Exit(code=_to_posix(ExitCode.OK))
 
-    # Stage 2: execution. The engine turns per-check faults into ERROR results; anything
-    # escaping (policy rejection, loader/view registration, DuckDB faults, or an empty
-    # Run failing its min_length=1 invariant) is a run-level fault.
-    # ExecutionEngine() deliberately uses its secure defaults (UNTRUSTED_USER SQL author,
-    # default path/provenance policies): the CLI must not loosen them implicitly.
+    # Stage 2: execution + mandatory GxP audit ledger persistence.
     try:
-        outcome = ExecutionEngine().execute_suite(suite, fail_fast=fail_fast)
-    except Exception as exc:  # noqa: BLE001 - last-resort boundary, mapped to RUN_ERROR
-        # Type name matters: DuckDB/Pydantic messages are cryptic without it.
+        coordinator = SuiteRunCoordinator(ledger_path=ledger_path)
+        outcome = coordinator.execute_and_persist(
+            suite,
+            fail_fast=fail_fast,
+            html_report_path=html_report,
+            json_reports_dir=json_dir,
+        )
+    except Exception as exc:  # noqa: BLE001 - engine or ledger failure maps to RUN_ERROR
         err_console.print(
-            f"[bold red]Execution engine error ({type(exc).__name__}):[/bold red] {exc}"
+            f"[bold red]Execution/ledger error ({type(exc).__name__}):[/bold red] {exc}"
         )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
-    # Stage 3: lock the verdict BEFORE rendering. An uncaught render exception would
-    # otherwise exit 1 -- identical to CHECKS_FAILED -- and corrupt the gate's meaning.
-    exit_status = _to_posix(outcome.exit_code)
+    # Stage 3: lock verdict BEFORE rendering so presentation issues never mask gate status.
+    exit_status = _to_posix(outcome.run.exit_code)
+    for warning in outcome.artifacts.warnings:
+        err_console.print(f"[yellow]{warning}[/yellow]")
+
     try:
         _render_run(outcome, planned_checks=len(suite.checks))
     except Exception as exc:  # noqa: BLE001 - reporting must never change the verdict
         err_console.print(f"[yellow]Report rendering failed:[/yellow] {exc}")
+
     raise typer.Exit(code=exit_status)
 
 
