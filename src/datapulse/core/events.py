@@ -35,6 +35,7 @@ class NormalizationClusterEvent(StrEnum):
     VALUE_TOO_LONG = "value_too_long"
     CLUSTERS_DETECTED = "clusters_detected"
 
+
 class ClusterLogField(StrEnum):
     """Structured logging fields for normalization clusters."""
 
@@ -48,7 +49,8 @@ class ClusterLogField(StrEnum):
 
 
 class PatternComplianceEvent(StrEnum):
-    "The event types for Pattern compliance events."
+    """The event types for Pattern compliance events."""
+
     EVALUATION_STARTED = "evaluation_started"
     EVALUATION_COMPLETED = "evaluation_completed"
     CONFIGURATION_INVALID = "configuration_invalid"
@@ -78,6 +80,7 @@ class UniqueConstraintEvent(StrEnum):
     QUERY_FAILED = "query_failed"
     DUPLICATES_DETECTED = "duplicates_detected"
 
+
 class UniqueConstraintLogField(StrEnum):
     """Structured logging fields for unique constraint evaluation."""
 
@@ -90,5 +93,44 @@ class UniqueConstraintLogField(StrEnum):
     DUPLICATE_COUNT = "duplicate_count"
     MAX_ALLOWED_DUPLICATES = "max_allowed_duplicates"
     SAMPLE_COUNT = "sample_count"
+    DURATION_MS = "duration_ms"
+    ERROR_TYPE = "error_type"
+
+
+class AuditLedgerEvent(StrEnum):
+    """Event types for audit ledger persistence (migrations, baselines, run writes)."""
+
+    MIGRATION_APPLIED = "migration_applied"
+    MIGRATION_SKIPPED = "migration_skipped"
+    MIGRATION_RACE_LOST = "migration_race_lost"
+    MIGRATION_FAILED = "migration_failed"
+    BASELINE_LOADED = "baseline_loaded"
+    BASELINE_CREATED = "baseline_created"
+    BASELINE_CONFLICT = "baseline_conflict"
+    RUN_PERSISTED = "run_persisted"
+    WRITE_FAILED = "write_failed"
+
+
+class AuditLedgerLogField(StrEnum):
+    """Structured logging fields for audit ledger persistence.
+
+    Operational facts only (ids, counts, versions, timings). Finding messages and
+    metrics are audit payload and must never be added here. No value may equal a
+    LogRecord attribute name (name, module, message, args, ...): logging raises
+    KeyError for those.
+    """
+
+    RUN_ID = "run_id"
+    DATASET = "dataset"
+    SUITE = "suite"
+    SCHEMA_VERSION = "schema_version"
+    DATABASE_PATH = "database_path"
+    FOUND = "found"
+    BASELINE_VERSION = "baseline_version"
+    BASELINE_ORIGIN = "baseline_origin"
+    COLUMN_COUNT = "column_count"
+    EXIT_CODE = "exit_code"
+    FINDING_COUNT = "finding_count"
+    DRIFT_EVENT_COUNT = "drift_event_count"
     DURATION_MS = "duration_ms"
     ERROR_TYPE = "error_type"
