@@ -52,7 +52,7 @@ ALLOWED_REASONS: Mapping[CheckStatus, frozenset[ReasonCode | None]] = {
             ReasonCode.ENGINE_ERROR,
             ReasonCode.PLUGIN_LOAD_FAILED,
             ReasonCode.UNKNOWN_CHECK_TYPE,
-            ReasonCode.CONFIGURATION_INVALID
+            ReasonCode.CONFIGURATION_INVALID,
         }
     ),
 }
@@ -154,6 +154,11 @@ class Run(BaseModel):
     exit_code: ExitCode
     results: Annotated[tuple[CheckResult, ...], Field(min_length=1)]
 
+    @property
+    def posix_exit_code(self) -> int:
+        """Return the numeric POSIX exit code (0, 1, or 2) for CLI/process termination."""
+        return self.exit_code.to_int()
+
     @classmethod
     def from_results(
         cls,
@@ -181,12 +186,18 @@ class Run(BaseModel):
 
     @model_validator(mode="after")
     def _invariants(self) -> Self:
-        """Validates execution chronology and uniqueness of check names."""
+        """Validates execution chronology, unique check names, and derived exit status."""
         if self.finished_at < self.started_at:
             raise ValueError("finished_at precedes started_at")
         names = [r.check_name for r in self.results]
         if len(names) != len(set(names)):
             raise ValueError("duplicate check_name in results")
+        expected_exit = derive_exit_code(self.results)
+        if self.exit_code is not expected_exit:
+            raise ValueError(
+                f"exit_code {self.exit_code.value!r} does not match derived "
+                f"{expected_exit.value!r} from results"
+            )
         if _STATUS_FOR_EXIT[self.exit_code] is not self.overall_status:
             raise ValueError("overall_status does not match exit_code")
         return self

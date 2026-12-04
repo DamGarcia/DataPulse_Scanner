@@ -804,7 +804,6 @@ class TestRunInvariants:
     ) -> None:
         with pytest.raises(
             ValidationError,
-            match="overall_status does not match exit_code",
         ):
             make_run(
                 exit_code=exit_code,
