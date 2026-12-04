@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import numbers
 from collections.abc import Sequence
 from typing import Any, Self
 
@@ -12,38 +13,38 @@ from datapulse.core.check_exceptions import (
     CheckExecutionError,
     CheckValidationError,
 )
-from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.core.sql_utils import quote_column
+from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
+from datapulse.core.sql_utils import (
+    quote_char_for_dialect,
+    quote_column,
+    validate_identifier,
+)
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, NotNullCheckSpec
 
 
 def _is_strict_int(value: Any) -> bool:
-    if isinstance(value, bool):
-        return False
-    if isinstance(value, int):
-        return True
-    return type(value).__name__.startswith(("int", "uint")) and not isinstance(
-        value, float
-    )
+    # numbers.Integral covers int and numpy integers (registered ABC) without
+    # trusting class names; bool subclasses int, so it is excluded explicitly.
+    return isinstance(value, numbers.Integral) and not isinstance(value, bool)
 
 
 def _validate_threshold(max_null_ratio: Any) -> float:
-    if (
-        isinstance(max_null_ratio, bool)
-        or not isinstance(max_null_ratio, (int, float))
-        or not math.isfinite(float(max_null_ratio))
-    ):
-        raise CheckConfigurationError(
-            "max_null_ratio must be a finite numeric value between 0.0 and 1.0."
-        )
-    value = float(max_null_ratio)
+    message = "max_null_ratio must be a finite numeric value between 0.0 and 1.0."
+    if isinstance(max_null_ratio, bool) or not isinstance(max_null_ratio, (int, float)):
+        raise CheckConfigurationError(message)
+    try:
+        value = float(max_null_ratio)
+    except OverflowError as exc:  # e.g. 10**400 is a valid int but not a valid float
+        raise CheckConfigurationError(message) from exc
+    if not math.isfinite(value):
+        raise CheckConfigurationError(message)
     if not 0.0 <= value <= 1.0:
         raise CheckConfigurationError("max_null_ratio must be between 0.0 and 1.0.")
     return value
 
 
-def _normalize_columns(columns: str | Sequence[str]) -> tuple[str, ...]:
+def _normalize_columns(columns: ColumnName | Sequence[ColumnName]) -> tuple[str, ...]:
     if isinstance(columns, str):
         raw_cols: list[Any] = [columns]
     elif isinstance(columns, Sequence) and not isinstance(columns, (bytes, bytearray)):
@@ -65,8 +66,9 @@ def _normalize_columns(columns: str | Sequence[str]) -> tuple[str, ...]:
                 f"Column names must be strings, got {type(col).__name__}."
             )
         stripped = col.strip()
-        if not stripped:
-            raise CheckConfigurationError("Column names must not be empty.")
+        # Strict naming is a security boundary: names are interpolated into SQL,
+        # so only [A-Za-z_][A-Za-z0-9_]* may pass.
+        validate_identifier(stripped, kind="column", strict_naming=True)
         cleaned.append(stripped)
 
     return tuple(dict.fromkeys(cleaned))
@@ -145,7 +147,7 @@ class NotNullCheck(BaseCheck):
         name: str = "not_null_aggregate_check",
         severity: Severity = Severity.CRITICAL,
         *,
-        columns: str | Sequence[str],
+        columns: ColumnName | Sequence[ColumnName],
         max_null_ratio: float = 0.0,
     ) -> None:
         super().__init__(name=name, severity=severity)
@@ -153,11 +155,11 @@ class NotNullCheck(BaseCheck):
         self.max_null_ratio: float = _validate_threshold(max_null_ratio)
         self._validate_configuration()
 
-    def _validate_configuration(self) -> None:
+    def _validate_configuration(self, quote_char: str = '"') -> None:
         self.columns = _normalize_columns(self.columns)
         self.max_null_ratio = _validate_threshold(self.max_null_ratio)
         for col in self.columns:
-            quote_column(col)
+            quote_column(col, strict_naming=True, quote_char=quote_char)
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
@@ -174,7 +176,9 @@ class NotNullCheck(BaseCheck):
         )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
-        self._validate_configuration()
+        quote_char = quote_char_for_dialect(context.dialect)
+        self._validate_configuration(quote_char=quote_char)
+        context.format_relation()
         existing_columns = context.get_table_columns()
         for col in self.columns:
             if col not in existing_columns:
@@ -186,10 +190,14 @@ class NotNullCheck(BaseCheck):
     def run_check(
         self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        self._validate_configuration()
+        quote_char = quote_char_for_dialect(context.dialect)
+        self._validate_configuration(quote_char=quote_char)
         threshold = self.max_null_ratio
         table_identifier = context.format_relation()
-        validated_columns = [quote_column(col) for col in self.columns]
+        validated_columns = [
+            quote_column(col, strict_naming=True, quote_char=quote_char)
+            for col in self.columns
+        ]
 
         expected_null_aliases = [
             f"null_count_{index}" for index in range(1, len(validated_columns) + 1)

@@ -197,7 +197,7 @@ class TestNormalizeColumns:
 
     @pytest.mark.parametrize("bad", ["", "   ", ["a", ""], ["a", "  "]])
     def test_blank_names(self, bad):
-        with pytest.raises(CheckConfigurationError, match="must not be empty"):
+        with pytest.raises(CheckConfigurationError):
             _normalize_columns(bad)
 
     @pytest.mark.parametrize("bad", [["a", 1], [None], ["a", b"b"], [("a",)]])
@@ -1025,40 +1025,19 @@ class TestDatabricksSparkAdapterPath:
 
 
 # ============================================================================
-#    KNOWN DEFECTS: strict xfail. Each becomes a hard failure (XPASS) once the
-#    defect is fixed, which is the signal to delete the marker.
+#    REGRESSION TESTS: Previously identified defects that have been resolved.
+#    These tests ensure the corresponding behavior does not regress.
 # ============================================================================
-class TestKnownDefects:
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "Column identifiers are always ANSI double-quoted via quote_column, but "
-            "Databricks/Spark SQL treats double quotes as STRING LITERALS by default: "
-            'COUNT("a") counts a constant, so null_count is always 0 -> silent false PASS. '
-            "Fix: add a dialect-aware context.quote_column() (backticks for databricks)."
-        ),
-    )
+class TestRegressionCases:
     def test_databricks_column_identifiers_use_backticks(self, make_check):
         ctx, conn = _mock_ctx(result=(10, 0), columns=("a",), dialect="databricks")
         make_check(columns="a").run_check(ctx)
         assert "COUNT(`a`)" in conn.executed_queries[-1]
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="_validate_threshold: float(10**400) raises OverflowError, not CheckConfigurationError.",
-    )
     def test_huge_int_threshold_is_a_configuration_error(self):
         with pytest.raises(CheckConfigurationError):
             _validate_threshold(10**400)
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "_is_strict_int sniffs type(value).__name__.startswith(('int','uint')), so any "
-            "class named e.g. 'interval' is accepted, and int() then raises a raw TypeError. "
-            "Fix: use numbers.Integral (numpy integers are registered) and exclude bool."
-        ),
-    )
     def test_integer_detection_is_not_fooled_by_type_names(self):
         class interval_like:  # noqa: N801 - deliberately named to trip the heuristic  # pylint: disable=invalid-name,too-few-public-methods
             pass
