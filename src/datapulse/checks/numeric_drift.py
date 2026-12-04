@@ -67,6 +67,42 @@ class NumericBaselineDriftCheck(BaseCheck):
             threshold=spec.threshold,
         )
 
+    @staticmethod
+    def _usable_baseline_mean(raw_mean: Any) -> float | None:
+        """Return the baseline mean as a float, or None if it is not a usable number."""
+        # bool is an int subclass, so it must be excluded explicitly.
+        if (
+            raw_mean is None
+            or isinstance(raw_mean, bool)
+            or not isinstance(raw_mean, (int, float))
+            or not math.isfinite(float(raw_mean))
+        ):
+            return None
+        return float(raw_mean)
+
+    def _require_baseline_means(self, baseline: SchemaBaseline) -> dict[str, float]:
+        """Map each configured column to its usable baseline mean.
+
+        Columns without a usable mean are omitted (run_check reports them as skipped).
+        Raises CheckConfigurationError when no configured column has one, because the
+        check could then never evaluate anything. Pure and stateless, so pre_check and
+        run_check can both call it without sharing mutable state on the instance.
+        """
+        stats_by_col = {col.name: col.stats for col in baseline.columns}
+        means: dict[str, float] = {}
+        for column_name in self.columns:
+            mean = self._usable_baseline_mean(
+                stats_by_col.get(column_name, {}).get("mean")
+            )
+            if mean is not None:
+                means[column_name] = mean
+        if not means:
+            raise CheckConfigurationError(
+                "No configured columns have available baseline mean "
+                "statistics. Numeric drift cannot be evaluated."
+            )
+        return means
+
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         if (
             isinstance(self.threshold, bool)
@@ -98,12 +134,17 @@ class NumericBaselineDriftCheck(BaseCheck):
                     f"does not exist in dataset view '{context.view_name}'."
                 )
 
+        # After the dataset-structure checks so a missing column still surfaces as
+        # COLUMN_MISSING rather than being masked by a baseline problem.
+        self._require_baseline_means(self.schema_baseline)
+
     @staticmethod
     def _calculate_drift(
         baseline_mean: float | None,
         observed_mean: float | None,
         threshold: float,
     ) -> tuple[float | None, bool, str | None]:
+        """Compute (relative_drift, is_drifted, drift_reason) for numeric means."""
         if baseline_mean is None and observed_mean is None:
             return None, False, None
         if baseline_mean is None or observed_mean is None:
@@ -111,7 +152,7 @@ class NumericBaselineDriftCheck(BaseCheck):
         if baseline_mean == 0.0:
             is_drifted = observed_mean != 0.0
             return (
-                0.0 if not is_drifted else None,
+                None,
                 is_drifted,
                 "zero_baseline_transition" if is_drifted else None,
             )
@@ -132,6 +173,9 @@ class NumericBaselineDriftCheck(BaseCheck):
             raise CheckConfigurationError(
                 "schema_baseline must be provided for drift evaluation."
             )
+
+
+        baseline_means = self._require_baseline_means(baseline)
 
         quoted_relation = context.format_relation()
         quote_char = quote_char_for_dialect(context.dialect)
@@ -161,31 +205,16 @@ class NumericBaselineDriftCheck(BaseCheck):
                 "Runtime dataset contains no rows. Numeric drift cannot be evaluated."
             )
 
-        baseline_stats_by_col = {col.name: col.stats for col in baseline.columns}
         drifted_columns: dict[str, dict[str, Any]] = {}
         evaluated_columns: dict[str, dict[str, Any]] = {}
         columns_without_baseline: list[str] = []
+        drift_events_payload: list[dict[str, Any]] = []
 
         for column_name in self.columns:
             validate_column_name(column_name)
-            quoted_col = quote_column(
-                column_name, quote_char=quote_char
-            )
-            col_stats = baseline_stats_by_col.get(column_name, {})
-
-            if "mean" not in col_stats or col_stats["mean"] is None:
-                columns_without_baseline.append(column_name)
-                continue
-
-            raw_baseline_mean = col_stats["mean"]
-            if isinstance(raw_baseline_mean, bool) or not isinstance(
-                raw_baseline_mean, (int, float)
-            ):
-                columns_without_baseline.append(column_name)
-                continue
-
-            baseline_mean = float(raw_baseline_mean)
-            if not math.isfinite(baseline_mean):
+            quoted_col = quote_column(column_name, quote_char=quote_char)
+            baseline_mean = baseline_means.get(column_name)
+            if baseline_mean is None:
                 columns_without_baseline.append(column_name)
                 continue
 
@@ -250,14 +279,26 @@ class NumericBaselineDriftCheck(BaseCheck):
                 "observation_count": observation_count,
                 "total_row_count": total_row_count,
             }
-            evaluated_columns[column_name] = column_metrics
+            evaluated_columns[quoted_col] = column_metrics
             if is_drifted:
-                drifted_columns[column_name] = column_metrics
+                drifted_columns[quoted_col] = column_metrics
+                drift_events_payload.append(
+                    {
+                        "column_name": column_name,
+                        "metric": "mean",
+                        "observed": observed_mean,
+                        "threshold": float(self.threshold),
+                        "baseline_version": baseline.version,
+                    }
+                )
 
         if not evaluated_columns:
-            raise CheckConfigurationError(
-                "No configured columns have available baseline mean "
-                "statistics. Numeric drift cannot be evaluated."
+            # Baseline means were validated up front, so reaching here means every
+            # baselined column was unobservable at runtime (all-NULL or non-finite).
+            # That is a data/execution condition, not a configuration one.
+            raise CheckExecutionError(
+                "No configured columns have observable runtime values. "
+                "Numeric drift cannot be evaluated."
             )
 
         metrics: dict[str, Any] = {
@@ -270,6 +311,7 @@ class NumericBaselineDriftCheck(BaseCheck):
             "columns_without_baseline": columns_without_baseline,
             "skipped_column_count": len(columns_without_baseline),
             "total_row_count": total_row_count,
+            "drift_events": drift_events_payload,
         }
 
         if not drifted_columns:
