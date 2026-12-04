@@ -15,10 +15,9 @@ from datapulse.core.check_exceptions import (
 )
 from datapulse.core.check_telemetry import sanitize_text, to_json_value
 from datapulse.core.check_validation import validate_non_negative_int
-from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.core.domain_patterns import IDENTIFIER_PATTERN
+from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.events import UniqueConstraintEvent, UniqueConstraintLogField
-from datapulse.core.sql_utils import quote_column
+from datapulse.core.sql_utils import quote_column, validate_identifier
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, UniqueCheckSpec
 
@@ -27,43 +26,35 @@ logger = logging.getLogger(__name__)
 _MAX_DUPLICATE_SAMPLES: int = 5
 
 
-class SqlUniqueCheck(BaseCheck):
-    """Evaluates that target columns or column combinations satisfy uniqueness thresholds.
+def _validate_columns(columns: Sequence[Any]) -> list[str]:
+    """Validate each column with the shared strict rule, surfacing failures as ValueError.
 
-    Executes SQL pushdown queries via ``QualityGateExecutionContext`` so the same
-    evaluator runs against local DuckDB views and Databricks Unity Catalog relations
-    while honoring ``max_allowed_duplicates`` and emitting structured telemetry events.
+    This check's public contract is ValueError for bad column names, while the
+    shared sql_utils helper raises CheckConfigurationError; convert at the boundary.
     """
+    try:
+        return [validate_identifier(col, kind="column") for col in columns]
+    except CheckConfigurationError as exc:
+        raise ValueError(sanitize_text(str(exc))) from exc
+
+
+class SqlUniqueCheck(BaseCheck):
+    """Evaluates that target columns or column combinations satisfy uniqueness thresholds."""
 
     def __init__(
         self,
-        columns: Sequence[str],
+        columns: Sequence[ColumnName],
         severity: Severity = Severity.CRITICAL,
         name: str = "unique_constraint_check",
         max_allowed_duplicates: int = 0,
     ) -> None:
-        """Initialize and validate uniqueness check parameters.
-
-        Args:
-            columns: Non-empty sequence of target column names to evaluate.
-            severity: Business impact severity when a check fails.
-            name: Check name used for reporting and audit records.
-            max_allowed_duplicates: Maximum permitted duplicate records before failing.
-
-        Raises:
-            ValueError: If ``columns`` is empty or any column identifier is invalid.
-            CheckConfigurationError: If ``max_allowed_duplicates`` is negative or non-integer.
-        """
         super().__init__(name=name, severity=severity)
         if not columns:
             raise ValueError(
                 "At least one column must be supplied for uniqueness evaluation."
             )
 
-        # Validate column identifiers up front so malformed specs fail fast at construction
-        validated_columns: list[str] = []
-        for col in columns:
-            validated_columns.append(self._validate_identifier(col))
+        validated_columns = _validate_columns(columns)
 
         try:
             validated_max_dups = validate_non_negative_int(
@@ -95,17 +86,7 @@ class SqlUniqueCheck(BaseCheck):
         self,
         context: QualityGateExecutionContext,
     ) -> None:
-        """Validate target relation, identifier syntax, and required column presence.
-
-        Args:
-            context: Active execution context holding engine, dialect, and relation info.
-
-        Raises:
-            ValueError: If a column identifier violates identifier syntax rules.
-            CheckConfigurationError: If the target relation identifier is invalid.
-            CheckValidationError: If any target column is missing from the relation schema.
-            CheckExecutionError: If catalog/schema inspection fails.
-        """
+        """Validate target relation, column names, and required column presence."""
         logger.debug(
             UniqueConstraintEvent.EVALUATION_STARTED.value,
             extra=self._build_log_extra(
@@ -114,14 +95,11 @@ class SqlUniqueCheck(BaseCheck):
             ),
         )
 
-        # Validate relation syntax via context (raises CheckConfigurationError if malformed)
         context.format_relation()
 
-        # Re-check column identifiers in case `self.columns` was mutated after __init__
-        for col in self.columns:
-            self._validate_identifier(col)
+        # Re-validate: self.columns is a mutable list and may change after __init__.
+        _validate_columns(self.columns)
 
-        # Verify all requested columns exist before running aggregate scans
         available_columns = context.get_table_columns()
         missing_columns = [col for col in self.columns if col not in available_columns]
         if missing_columns:
@@ -148,22 +126,13 @@ class SqlUniqueCheck(BaseCheck):
         self,
         context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        """Execute uniqueness evaluation against the target SQL relation.
-
-        Args:
-            context: Active execution context providing SQL execution and quoting helpers.
-
-        Returns:
-            Standard 4-tuple of ``(status, reason_code, message, metrics)``.
-
-        Raises:
-            CheckExecutionError: If SQL execution fails or returns malformed/empty results.
-        """
+        """Execute uniqueness evaluation against the target SQL relation."""
         start_time = time.perf_counter()
         relation_sql = context.format_relation()
         quote_char = "`" if context.dialect == "databricks" else '"'
         quoted_columns = [
-            quote_column(col, quote_char=quote_char) for col in self.columns
+            quote_column(col, strict_naming=False, quote_char=quote_char)
+            for col in self.columns
         ]
         columns_csv = ", ".join(quoted_columns)
         columns_label = sanitize_text(", ".join(self.columns))
@@ -261,7 +230,6 @@ class SqlUniqueCheck(BaseCheck):
                 },
             )
 
-        # Fetch limited duplicate group samples for diagnostic inspection
         sample_query = f"""
         SELECT {columns_csv}, COUNT(*) AS duplicate_occurrences
         FROM {relation_sql}
@@ -395,30 +363,10 @@ class SqlUniqueCheck(BaseCheck):
                 context,
                 columns=self.columns,
                 duration_ms=elapsed_ms,
-                error_type=error_cls.__name__,
+                error_type=error_type_name(error_cls),
             ),
         )
 
-    @staticmethod
-    def _validate_identifier(identifier: str) -> str:
-        """Validate that a column/identifier matches the shared DataPulse identifier pattern.
 
-        Args:
-            identifier: Candidate identifier string.
-
-        Returns:
-            The validated identifier string.
-
-        Raises:
-            ValueError: If ``identifier`` is empty or contains disallowed characters.
-        """
-        if not isinstance(identifier, str) or not identifier:
-            raise ValueError("SQL identifier must be a non-empty string.")
-        if not IDENTIFIER_PATTERN.fullmatch(identifier):
-            raise ValueError(
-                sanitize_text(
-                    f"Invalid SQL identifier: '{identifier}'. "
-                    "Only alphanumeric characters and underscores are permitted."
-                )
-            )
-        return identifier
+def error_type_name(error_cls: type[BaseException]) -> str:
+    return getattr(error_cls, "__name__", str(error_cls))
