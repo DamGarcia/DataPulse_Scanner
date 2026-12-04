@@ -121,7 +121,7 @@ class TestConstruction:
     @pytest.mark.parametrize("bad_col", ["", "   ", "\t\n"])
     def test_rejects_empty_or_whitespace_column(self, bad_col: str) -> None:
         with pytest.raises(
-            CheckConfigurationError, match="Evaluation column name cannot be empty"
+            CheckConfigurationError
         ):
             LevenshteinNearMatchCheck(column=bad_col, reference_values=("alpha",))
 

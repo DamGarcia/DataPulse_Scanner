@@ -14,9 +14,13 @@ from datapulse.core.check_exceptions import (
 )
 from datapulse.core.check_telemetry import sanitize_text
 from datapulse.core.check_validation import validate_non_negative_int
-from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.events import LevenshteinNearMatchEvent
-from datapulse.core.sql_utils import quote_column, quote_relation
+from datapulse.core.sql_utils import (
+    quote_char_for_dialect,
+    quote_column,
+    validate_column_name,
+)
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, LevenshteinNearMatchCheckSpec
 
@@ -59,17 +63,15 @@ class LevenshteinNearMatchCheck(BaseCheck):
         self,
         name: str = "levenshtein_near_match_check",
         severity: Severity = Severity.CRITICAL,
-        column: str = "value",
+        column: ColumnName = "value",
         reference_values: Sequence[str] = (),
         max_distance: int = 2,
         max_violation_ratio: float = 0.0,
         max_distinct_threshold: int = 2000,
     ) -> None:
         super().__init__(name=name, severity=severity)
-        if not isinstance(column, str) or not column.strip():
-            raise CheckConfigurationError("Evaluation column name cannot be empty.")
-
-        self.column = column.strip()
+        validate_column_name(column)
+        self.column: str = column.strip()
         self.reference_values: tuple[str, ...] = tuple(
             str(value).strip() for value in reference_values if str(value).strip()
         )
@@ -87,8 +89,9 @@ class LevenshteinNearMatchCheck(BaseCheck):
             and left_numeric_tokens != right_numeric_tokens
         )
 
-    def _validate_configuration(self) -> None:
-        quote_column(self.column)
+    def _validate_configuration(self, quote_char: str = '"') -> None:
+        validate_column_name(self.column)
+        quote_column(self.column, strict_naming=False, quote_char=quote_char)
 
         if not self.reference_values:
             self.logger.warning(
@@ -186,8 +189,9 @@ class LevenshteinNearMatchCheck(BaseCheck):
         )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
-        self._validate_configuration()
-        quote_relation(context.view_name)
+        quote_char = quote_char_for_dialect(context.dialect)
+        self._validate_configuration(quote_char=quote_char)
+        context.format_relation()
 
         available_columns = context.get_table_columns()
         if self.column not in available_columns:
@@ -203,7 +207,8 @@ class LevenshteinNearMatchCheck(BaseCheck):
     def run_check(
         self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        self._validate_configuration()
+        quote_char = quote_char_for_dialect(context.dialect)
+        self._validate_configuration(quote_char=quote_char)
         self.logger.info(
             LevenshteinNearMatchEvent.EVALUATION_STARTED,
             extra={
@@ -215,13 +220,16 @@ class LevenshteinNearMatchCheck(BaseCheck):
             },
         )
 
-        relation_sql = quote_relation(context.view_name)
-        column_sql = quote_column(self.column)
+        relation_sql = context.format_relation()
+        column_sql = quote_column(
+            self.column, strict_naming=False, quote_char=quote_char
+        )
+        cast_type = "STRING" if context.dialect == "databricks" else "VARCHAR"
         query = (
-            f"SELECT DISTINCT CAST({column_sql} AS VARCHAR) AS val "
+            f"SELECT DISTINCT CAST({column_sql} AS {cast_type}) AS val "
             f"FROM {relation_sql} "
             f"WHERE {column_sql} IS NOT NULL "
-            f"AND TRIM(CAST({column_sql} AS VARCHAR)) <> ''"
+            f"AND TRIM(CAST({column_sql} AS {cast_type})) <> ''"
         )
 
         try:
