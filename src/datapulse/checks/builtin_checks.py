@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Self
-
-from pydantic import Field
+from typing import Any, Self
 
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
@@ -18,7 +16,11 @@ from datapulse.core.check_validation import (
     validate_row_bounds,
 )
 from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
-from datapulse.core.sql_utils import quote_column, quote_relation
+from datapulse.core.sql_utils import (
+    quote_char_for_dialect,
+    quote_column,
+    validate_column_name,
+)
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, RowCountCheckSpec, UniqueCheckSpec
 
@@ -30,30 +32,35 @@ class UniqueCountCheck(BaseCheck):
         self,
         name: str,
         severity: Severity,
-        columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)],
+        columns: tuple[ColumnName, ...],
         max_allowed_duplicates: int = 0,
     ) -> None:
         super().__init__(name, severity)
+
         if not columns:
-            raise CheckConfigurationError("column list must not be empty.")
+            raise CheckConfigurationError("Column list must not be empty.")
 
         cleaned: list[str] = []
+
         for col in columns:
-            if not col or not col.strip():
-                raise CheckConfigurationError(
-                    "Column names within list must not be empty."
-                )
-            cleaned.append(col.strip())
+            validate_column_name(col)
+            normalized = col.strip()
+
+            # Enforce conventional SQL identifier naming.
+            quote_column(normalized, strict_naming=True)
+
+            cleaned.append(normalized)
 
         try:
             validate_non_negative_int(
-                max_allowed_duplicates, field_name="max_allowed_duplicates"
+                max_allowed_duplicates,
+                field_name="max_allowed_duplicates",
             )
         except ValueError as exc:
             raise CheckConfigurationError(str(exc)) from exc
 
-        self.columns = tuple(cleaned)
-        self.max_allowed_duplicates = max_allowed_duplicates
+        self.columns: tuple[str, ...] = tuple(cleaned)
+        self.max_allowed_duplicates: int = max_allowed_duplicates
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
@@ -61,7 +68,9 @@ class UniqueCountCheck(BaseCheck):
             raise TypeError(
                 f"{cls.__name__} requires UniqueCheckSpec, got {type(spec).__name__}."
             )
+
         cls._validate_runtime_deps(runtime_deps)
+
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -69,19 +78,49 @@ class UniqueCountCheck(BaseCheck):
             max_allowed_duplicates=spec.max_allowed_duplicates,
         )
 
+    def _validated_columns(
+        self,
+        quote_char: str | None = None,
+    ) -> tuple[str, ...]:
+        """Validate the current column configuration and return normalized names."""
+        if not self.columns:
+            raise CheckConfigurationError("Column list must not be empty.")
+
+        validated: list[str] = []
+
+        for col in self.columns:
+            validate_column_name(col)
+            normalized = col.strip()
+
+            quote_column(
+                normalized,
+                strict_naming=True,
+                **({"quote_char": quote_char} if quote_char is not None else {}),
+            )
+
+            validated.append(normalized)
+
+        return tuple(validated)
+
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         try:
             validate_non_negative_int(
-                self.max_allowed_duplicates, field_name="max_allowed_duplicates"
+                self.max_allowed_duplicates,
+                field_name="max_allowed_duplicates",
             )
         except ValueError as exc:
             raise CheckConfigurationError(str(exc)) from exc
 
-        for col in self.columns:
-            quote_column(col)
+        relation_sql = context.format_relation()
+        quote_char = quote_char_for_dialect(context.dialect)
 
+        columns = self._validated_columns(quote_char)
+
+        # Ensure the target relation can be inspected.
+        _ = relation_sql
         available_columns = context.get_table_columns()
-        for col in self.columns:
+
+        for col in columns:
             if col not in available_columns:
                 raise CheckValidationError(
                     f"{ReasonCode.COLUMN_MISSING}: Column '{col}' "
@@ -89,24 +128,40 @@ class UniqueCountCheck(BaseCheck):
                 )
 
     def run_check(
-        self, context: QualityGateExecutionContext
+        self,
+        context: QualityGateExecutionContext,
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         try:
             validate_non_negative_int(
-                self.max_allowed_duplicates, field_name="max_allowed_duplicates"
+                self.max_allowed_duplicates,
+                field_name="max_allowed_duplicates",
             )
         except ValueError as exc:
             raise CheckConfigurationError(str(exc)) from exc
 
-        relation_sql = quote_relation(context.view_name)
-        cols_quoted = ", ".join(quote_column(col) for col in self.columns)
+        relation_sql = context.format_relation()
+        quote_char = quote_char_for_dialect(context.dialect)
+
+        columns = self._validated_columns(quote_char)
+
+        cols_quoted = ", ".join(
+            quote_column(
+                col,
+                strict_naming=True,
+                quote_char=quote_char,
+            )
+            for col in columns
+        )
+
         query = (
             f"SELECT (SELECT COUNT(*) FROM {relation_sql}) - "
-            f"(SELECT COUNT(*) FROM (SELECT DISTINCT {cols_quoted} FROM {relation_sql}))"
+            f"(SELECT COUNT(*) FROM "
+            f"(SELECT DISTINCT {cols_quoted} FROM {relation_sql}))"
         )
 
         try:
             query_result = context.con.execute(query).fetchone()
+
             if (
                 query_result is None
                 or not isinstance(query_result[0], int)
@@ -116,7 +171,9 @@ class UniqueCountCheck(BaseCheck):
                 raise CheckExecutionError(
                     "Duplicate count query returned an invalid result."
                 )
+
             duplicate_count = query_result[0]
+
         except CheckExecutionError:
             raise
         except Exception as exc:
@@ -125,17 +182,22 @@ class UniqueCountCheck(BaseCheck):
             ) from exc
 
         passed = duplicate_count <= self.max_allowed_duplicates
+
         status = CheckStatus.PASSED if passed else CheckStatus.FAILED
         reason = None if passed else ReasonCode.DUPLICATES_FOUND
+
         message = (
-            f"Dataset has {duplicate_count} duplicate rows across columns {self.columns} "
+            f"Dataset has {duplicate_count} duplicate rows across "
+            f"columns {columns} "
             f"(maximum allowed: {self.max_allowed_duplicates})."
         )
+
         metrics = {
             "duplicate_count": duplicate_count,
             "max_allowed_duplicates": self.max_allowed_duplicates,
-            "columns": list(self.columns),
+            "columns": list(columns),
         }
+
         return status, reason, message, metrics
 
     def post_check(
@@ -146,6 +208,7 @@ class UniqueCountCheck(BaseCheck):
         enriched_metrics = dict(result.metrics)
         enriched_metrics["checked_column_count"] = len(self.columns)
         enriched_metrics["dialect"] = context.dialect
+
         return result.model_copy(update={"metrics": enriched_metrics})
 
 
@@ -186,6 +249,7 @@ class RowCountCheck(BaseCheck):
             validate_row_bounds(self.min_rows, self.max_rows)
         except ValueError as exc:
             raise CheckConfigurationError(str(exc)) from exc
+        context.format_relation()
         context.get_table_columns()
 
     def run_check(
@@ -196,7 +260,7 @@ class RowCountCheck(BaseCheck):
         except ValueError as exc:
             raise CheckConfigurationError(str(exc)) from exc
 
-        relation_sql = quote_relation(context.view_name)
+        relation_sql = context.format_relation()
         query = f"SELECT COUNT(*) FROM {relation_sql}"
 
         try:

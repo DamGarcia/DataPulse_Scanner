@@ -191,15 +191,20 @@ class TestFromSpec:
 #  pre_check
 # ============================================================================
 class TestPreCheck:
-    def test_rejects_sql_injection_in_column_name(self, make_check, con):
+    def test_rejects_sql_injection_in_column_name(self, con, make_check):
         create_view(con, "SELECT 1 AS id", view_name="source_data")
         ctx = build_runtime_context(con, "source_data")
-        check = make_check(columns=('id"; DROP TABLE source_data;--',))
 
         with pytest.raises(CheckConfigurationError):
+            check = make_check(
+                columns=('id"; DROP TABLE source_data;--',)
+            )
             check.pre_check(ctx)
 
-        row = ctx.con.execute("SELECT COUNT(*) FROM source_data").fetchone()
+        row = ctx.con.execute(
+            "SELECT COUNT(*) FROM source_data"
+        ).fetchone()
+
         assert row is not None and row[0] == 1
 
     def test_rejects_invalid_relation_name(self, make_check, con):
