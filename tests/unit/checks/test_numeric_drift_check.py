@@ -336,7 +336,7 @@ class TestPreCheck:
             make_check(columns=["score", "missing_col"]).pre_check(ctx)
         assert (
             str(exc.value)
-            == "Column 'missing_col' does not exist in dataset view 'target_view'."
+            == "COLUMN_MISSING: Column 'missing_col' does not exist in dataset view 'target_view'."
         )
 
     def test_unsafe_column_identifier_rejected(self, con, make_check):
@@ -344,6 +344,66 @@ class TestPreCheck:
         ctx = duckdb_ctx(con)
         with pytest.raises(CheckConfigurationError):
             make_check(columns=['bad"col']).pre_check(ctx)
+
+    @pytest.mark.parametrize(
+        "bad_name",
+        [
+            pytest.param("bad col", id="space"),
+            pytest.param("first last name", id="multiple-spaces"),
+            pytest.param("bad-col", id="hyphen"),
+            pytest.param("a-b-c", id="multiple-hyphens"),
+            pytest.param("col$", id="dollar"),
+            pytest.param("col%", id="percent"),
+            pytest.param("price(usd)", id="parentheses"),
+            pytest.param("col.name", id="dot-reads-as-qualified-name"),
+            pytest.param("col'name", id="single-quote"),
+            pytest.param("col;", id="semicolon"),
+            pytest.param('x"; DROP TABLE t; --', id="injection-attempt"),
+            pytest.param("na\u00efve", id="non-ascii"),
+            pytest.param("1score", id="leading-digit"),
+        ],
+    )
+    def test_malformed_column_identifier_is_a_configuration_error(
+        self, con, make_check, bad_name
+    ):
+        # The column really exists in the view, so rejection must come from naming
+        # rules (CheckConfigurationError), not from a "column missing" lookup
+        # (CheckValidationError).
+        quoted = bad_name.replace('"', '""')
+        create_view(con, f'SELECT 1.0 AS score, 2.0 AS "{quoted}"')
+        ctx = duckdb_ctx(con)
+        with pytest.raises(CheckConfigurationError):
+            make_check(columns=[bad_name]).pre_check(ctx)
+
+    def test_one_malformed_name_among_valid_ones_rejects_the_whole_check(
+        self, con, make_check
+    ):
+        create_view(con, 'SELECT 1.0 AS score, 2.0 AS "bad col"')
+        ctx = duckdb_ctx(con)
+        with pytest.raises(CheckConfigurationError):
+            make_check(columns=["score", "bad col"]).pre_check(ctx)
+
+    @pytest.mark.parametrize(
+        "good_name",
+        [
+            pytest.param("score", id="lowercase"),
+            pytest.param("Score", id="mixed-case"),
+            pytest.param("SCORE", id="uppercase"),
+            pytest.param("_score", id="leading-underscore"),
+            pytest.param("_", id="single-underscore"),
+            pytest.param("score_2", id="underscore-and-digit"),
+            pytest.param("score2", id="trailing-digit"),
+            pytest.param("a_b_c_1", id="snake-case"),
+        ],
+    )
+    def test_valid_column_identifier_is_accepted(self, con, make_check, good_name):
+        create_view(con, f'SELECT 1.0 AS "{good_name}"')
+        ctx = duckdb_ctx(con)
+        baseline = _build_baseline(
+            columns_spec={good_name: ("DOUBLE", {"mean": 1.0})},
+        )
+        check = make_check(columns=[good_name], schema_baseline=baseline)
+        assert check.pre_check(ctx) is None
 
 
 # ============================================================================
@@ -381,7 +441,7 @@ class TestRunCheck:
         assert (status, reason) == (CheckStatus.PASSED, None)
         assert "0.15" in message and "1" in message
         assert metrics["baseline_version"] == 42
-        assert metrics["evaluated_columns"] == ['"score"']
+        assert metrics["evaluated_columns"] == ["score"]
         assert metrics["evaluated_column_count"] == 1
         assert metrics["drifted_columns"] == {}
         assert metrics["drifted_column_count"] == 0
@@ -389,7 +449,7 @@ class TestRunCheck:
         assert metrics["skipped_column_count"] == 0
         assert metrics["total_row_count"] == 2
 
-        col_m = metrics["evaluated_column_metrics"]['"score"']
+        col_m = metrics["evaluated_column_metrics"]["score"]
         assert col_m["expected_mean"] == 100.0
         assert col_m["observed_mean"] == pytest.approx(110.0)
         assert col_m["relative_drift"] == pytest.approx(0.10)
@@ -413,11 +473,11 @@ class TestRunCheck:
         assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_EXCEEDED)
         assert "1 of 1" in message
         assert metrics["drifted_column_count"] == 1
-        assert '"score"' in metrics["drifted_columns"]
-        assert metrics["drifted_columns"]['"score"']["drift_reason"] == (
+        assert "score" in metrics["drifted_columns"]
+        assert metrics["drifted_columns"]["score"]["drift_reason"] == (
             "relative_threshold_exceeded"
         )
-        assert metrics["drifted_columns"]['"score"']["relative_drift"] == pytest.approx(
+        assert metrics["drifted_columns"]["score"]["relative_drift"] == pytest.approx(
             0.5
         )
 
@@ -437,7 +497,7 @@ class TestRunCheck:
         ).run_check(ctx)
 
         assert (status, reason) == (CheckStatus.PASSED, None)
-        assert metrics["evaluated_columns"] == ['"known_col"']
+        assert metrics["evaluated_columns"] == ["known_col"]
         assert metrics["evaluated_column_count"] == 1
         assert metrics["columns_without_baseline"] == ["unprofiled_col"]
         assert metrics["skipped_column_count"] == 1
@@ -465,7 +525,7 @@ class TestRunCheck:
         ).run_check(ctx)
 
         assert (status, reason) == (CheckStatus.PASSED, None)
-        assert metrics["evaluated_columns"] == ['"known_col"']
+        assert metrics["evaluated_columns"] == ["known_col"]
         assert metrics["evaluated_column_count"] == 1
         assert metrics["columns_without_baseline"] == ["null_base_col", "all_null_col"]
         assert metrics["skipped_column_count"] == 2
@@ -538,7 +598,7 @@ class TestRunCheck:
         ).run_check(ctx)
 
         assert (status, reason) == (CheckStatus.PASSED, None)
-        col_m = metrics["evaluated_column_metrics"]['"score"']
+        col_m = metrics["evaluated_column_metrics"]["score"]
         assert col_m["observed_mean"] == pytest.approx(100.0)
         assert col_m["observation_count"] == 2
         assert col_m["total_row_count"] == 3

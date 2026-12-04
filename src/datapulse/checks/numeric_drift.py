@@ -12,9 +12,13 @@ from datapulse.core.check_exceptions import (
     CheckExecutionError,
     CheckValidationError,
 )
-from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.schema_baseline import SchemaBaseline
-from datapulse.core.sql_utils import quote_column, quote_relation
+from datapulse.core.sql_utils import (
+    quote_char_for_dialect,
+    quote_column,
+    validate_column_name,
+)
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, DriftCheckSpec
 
@@ -26,12 +30,17 @@ class NumericBaselineDriftCheck(BaseCheck):
         self,
         name: str = "numerical_drift_check",
         severity: Severity = Severity.CRITICAL,
-        columns: Sequence[str] | None = None,
+        columns: Sequence[ColumnName] | None = None,
         schema_baseline: SchemaBaseline | None = None,
         threshold: float = 0.15,
     ) -> None:
         super().__init__(name=name, severity=severity)
-        self.columns = list(columns) if columns else []
+        validated_columns: list[str] = []
+        if columns:
+            for col in columns:
+                validate_column_name(col)
+                validated_columns.append(col.strip())
+        self.columns: list[str] = validated_columns
         self.schema_baseline = schema_baseline
         self.threshold = threshold
 
@@ -77,13 +86,16 @@ class NumericBaselineDriftCheck(BaseCheck):
                 "schema_baseline must be provided for drift evaluation."
             )
 
+        context.format_relation()
+        quote_char = quote_char_for_dialect(context.dialect)
         existing_columns = context.get_table_columns()
         for column_name in self.columns:
-            quote_column(column_name)
+            validate_column_name(column_name)
+            quote_column(column_name, quote_char=quote_char)
             if column_name not in existing_columns:
                 raise CheckValidationError(
-                    f"Column '{column_name}' does not exist in dataset "
-                    f"view '{context.view_name}'."
+                    f"{ReasonCode.COLUMN_MISSING}: Column '{column_name}' "
+                    f"does not exist in dataset view '{context.view_name}'."
                 )
 
     @staticmethod
@@ -122,9 +134,11 @@ class NumericBaselineDriftCheck(BaseCheck):
             )
 
         quoted_relation = context.format_relation()
+        quote_char = quote_char_for_dialect(context.dialect)
+
         try:
             total_row_count_result = context.con.execute(
-                f"SELECT COUNT(*) FROM {quote_relation(context.view_name)}"
+                f"SELECT COUNT(*) FROM {quoted_relation}"
             ).fetchone()
         except CheckExecutionError:
             raise
@@ -153,7 +167,10 @@ class NumericBaselineDriftCheck(BaseCheck):
         columns_without_baseline: list[str] = []
 
         for column_name in self.columns:
-            quoted_col = quote_column(column_name)
+            validate_column_name(column_name)
+            quoted_col = quote_column(
+                column_name, quote_char=quote_char
+            )
             col_stats = baseline_stats_by_col.get(column_name, {})
 
             if "mean" not in col_stats or col_stats["mean"] is None:
@@ -223,7 +240,6 @@ class NumericBaselineDriftCheck(BaseCheck):
                 threshold=float(self.threshold),
             )
 
-            metric_key = quoted_col
             column_metrics: dict[str, Any] = {
                 "expected_mean": baseline_mean,
                 "observed_mean": observed_mean,
@@ -234,9 +250,9 @@ class NumericBaselineDriftCheck(BaseCheck):
                 "observation_count": observation_count,
                 "total_row_count": total_row_count,
             }
-            evaluated_columns[metric_key] = column_metrics
+            evaluated_columns[column_name] = column_metrics
             if is_drifted:
-                drifted_columns[metric_key] = column_metrics
+                drifted_columns[column_name] = column_metrics
 
         if not evaluated_columns:
             raise CheckConfigurationError(
