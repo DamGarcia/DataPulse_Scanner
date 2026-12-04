@@ -18,9 +18,13 @@ from datapulse.core.check_exceptions import (
 )
 from datapulse.core.check_telemetry import sanitize_text
 from datapulse.core.check_validation import validate_non_negative_int
-from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.events import ClusterLogField, NormalizationClusterEvent
-from datapulse.core.sql_utils import quote_column, quote_relation
+from datapulse.core.sql_utils import (
+    quote_char_for_dialect,
+    quote_column,
+    validate_column_name,
+)
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, ClusterDetectionCheckSpec
 
@@ -31,7 +35,7 @@ CLUSTER_EXCLUDE_FIELDS: frozenset[str] = frozenset(
 DEFAULT_MIN_SIMILARITY_RATIO: float = 0.7
 
 
-def _normalize_columns(columns: str | Sequence[str]) -> tuple[str, ...]:
+def _normalize_columns(columns: ColumnName | Sequence[ColumnName]) -> tuple[str, ...]:
     """Normalize and deduplicate configured target column names."""
     raw_cols = [columns] if isinstance(columns, str) else list(columns)
 
@@ -41,9 +45,7 @@ def _normalize_columns(columns: str | Sequence[str]) -> tuple[str, ...]:
     cleaned: list[str] = []
 
     for col in raw_cols:
-        if not isinstance(col, str) or not col.strip():
-            raise CheckConfigurationError("Target column names cannot be empty.")
-
+        validate_column_name(col)
         cleaned.append(col.strip())
 
     return tuple(dict.fromkeys(cleaned))
@@ -57,7 +59,7 @@ class NormalizationClusterCheck(BaseCheck):
 
     def __init__(
         self,
-        columns: str | Sequence[str],
+        columns: ColumnName | Sequence[ColumnName],
         name: str = "cluster_detection",
         severity: Severity = Severity.CRITICAL,
         include_cluster_values: bool = False,
@@ -104,7 +106,7 @@ class NormalizationClusterCheck(BaseCheck):
 
         return False
 
-    def _validate_configuration(self) -> None:
+    def _validate_configuration(self, quote_char: str = '"') -> None:
         """Validate column identifiers and check-specific configuration."""
         try:
             self.columns = _normalize_columns(self.columns)
@@ -114,7 +116,7 @@ class NormalizationClusterCheck(BaseCheck):
 
         for col in self.columns:
             try:
-                quote_column(col)
+                quote_column(col, strict_naming=False, quote_char=quote_char)
             except Exception:
                 self.logger.error(
                     NormalizationClusterEvent.CONFIGURATION_INVALID.value,
@@ -173,8 +175,9 @@ class NormalizationClusterCheck(BaseCheck):
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         """Validate the dataset relation and configured target columns."""
-        self._validate_configuration()
-        quote_relation(context.view_name)
+        quote_char = quote_char_for_dialect(context.dialect)
+        self._validate_configuration(quote_char=quote_char)
+        context.format_relation()
 
         available_columns = context.get_table_columns()
         missing = [col for col in self.columns if col not in available_columns]
@@ -197,15 +200,17 @@ class NormalizationClusterCheck(BaseCheck):
         column: str,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         """Inspect one column and return its detected clusters and metrics."""
-        relation_sql = quote_relation(context.view_name)
-        column_sql = quote_column(column)
+        relation_sql = context.format_relation()
+        quote_char = quote_char_for_dialect(context.dialect)
+        column_sql = quote_column(column, strict_naming=False, quote_char=quote_char)
+        cast_type = "STRING" if context.dialect == "databricks" else "VARCHAR"
 
         query = (
-            f"SELECT CAST({column_sql} AS VARCHAR) AS val, COUNT(*) AS cnt "
+            f"SELECT CAST({column_sql} AS {cast_type}) AS val, COUNT(*) AS cnt "
             f"FROM {relation_sql} "
             f"WHERE {column_sql} IS NOT NULL "
-            f"AND TRIM(CAST({column_sql} AS VARCHAR)) <> '' "
-            f"GROUP BY CAST({column_sql} AS VARCHAR)"
+            f"AND TRIM(CAST({column_sql} AS {cast_type})) <> '' "
+            f"GROUP BY CAST({column_sql} AS {cast_type})"
         )
 
         try:
@@ -329,7 +334,8 @@ class NormalizationClusterCheck(BaseCheck):
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         """Execute normalization cluster detection across configured columns."""
         start_time = time.perf_counter()
-        self._validate_configuration()
+        quote_char = quote_char_for_dialect(context.dialect)
+        self._validate_configuration(quote_char=quote_char)
 
         columns_label = ",".join(self.columns)
 
@@ -385,7 +391,6 @@ class NormalizationClusterCheck(BaseCheck):
             3,
         )
 
-        # Emit the detection event only when at least one cluster exists.
         if cluster_count > 0:
             self.logger.info(
                 NormalizationClusterEvent.CLUSTERS_DETECTED.value,
@@ -396,7 +401,6 @@ class NormalizationClusterCheck(BaseCheck):
                 },
             )
 
-        # A successful evaluation is completed whether or not clusters were found.
         self.logger.debug(
             NormalizationClusterEvent.EVALUATION_COMPLETED.value,
             extra={
