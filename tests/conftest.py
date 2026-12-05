@@ -1,4 +1,11 @@
-"""Shared Pytest fixtures for isolated DuckDB and mock dataset testing."""
+"""Shared Pytest fixtures for isolated DuckDB connections and mock dataset testing.
+
+Provides:
+    - Fresh in-memory DuckDB connections with guaranteed cleanup after each test.
+    - A default Severity enum member for reusable check configuration.
+    - A deterministic CSV fixture containing representative dataset rows and an intentional NULL value.
+    - Temporary CSV file creation with UTF-8 encoding and automatic temporary-directory cleanup.
+"""
 
 from collections.abc import Generator
 from pathlib import Path

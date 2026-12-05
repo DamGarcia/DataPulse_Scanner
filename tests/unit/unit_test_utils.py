@@ -1,5 +1,15 @@
-"""Provides reusable context factory, full `MockConnection` test double,
-and `CheckResult` assertion helpers needed to enable modular check suites"""
+"""Shared fixtures and helpers for modular data quality check test suites.
+
+Provides:
+    - Standardized DuckDB and Databricks target-view names.
+    - Shared SQL query classifiers for DESCRIBE and PRAGMA table_info statements.
+    - Conversion of DESCRIBE-style metadata rows into DuckDB PRAGMA result shapes.
+    - A configurable MockConnection supporting metadata queries, aggregate results, cursor operations, and execution errors.
+    - Fake Spark DataFrame and Spark session implementations for Databricks adapter testing without a cluster.
+    - Runtime execution context factories using the production context initializer.
+    - DuckDB-specific runtime context construction.
+    - Canonical CheckResult outcome assertions for status, reason code, and execution duration.
+"""
 
 from __future__ import annotations
 
