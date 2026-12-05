@@ -1,3 +1,13 @@
+"""Unit tests for DuckDB dataset specification validation and sample-size constraints.
+
+Verifies:
+    - Enforcement of exactly one dataset target: table name or SQL query.
+    - Rejection of dataset specifications with neither or both targets configured.
+    - Default read-only behavior for valid table-based dataset specifications.
+    - Rejection of zero, negative, boolean, non-integer, and excessively large sample sizes.
+    - Acceptance of optional sample sizes represented by None.
+    - Acceptance and preservation of valid positive sample-size values.
+"""
 
 import pytest
 from pydantic import ValidationError

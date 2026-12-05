@@ -273,6 +273,7 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
     check_whitespace: bool = True
     check_special_chars: bool = False
     check_embedded_uom: bool = False
+    check_missing_uom_space: bool = False
     audit_date_formats: bool = False
     max_anomaly_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.0
 
@@ -285,6 +286,7 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
                 self.check_whitespace,
                 self.check_special_chars,
                 self.check_embedded_uom,
+                self.check_missing_uom_space,
                 self.audit_date_formats,
             )
         )
@@ -292,7 +294,7 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
             raise ValueError(
                 "DataPatternAnomalyCheckSpec requires a non-empty 'pattern' or at least one "
                 "enabled rule ('check_whitespace', 'check_special_chars', "
-                "'check_embedded_uom', or 'audit_date_formats')."
+                "'check_embedded_uom', 'check_missing_uom_space', or 'audit_date_formats')."
             )
         return self
 
