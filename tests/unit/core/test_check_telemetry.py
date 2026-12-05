@@ -1,5 +1,15 @@
 
-"""Unit tests for telemetry normalization, diagnostics, and secret redaction."""
+"""Unit tests for telemetry normalization, diagnostics, and secret redaction.
+
+Verifies:
+    - JSON-compatible value normalization and type conversion.
+    - Circular reference detection and cycle redaction.
+    - Non-finite floating-point value handling.
+    - Deterministic ordering of unordered collections.
+    - Error diagnostic construction and metadata preservation.
+    - Credential and sensitive-value redaction in error messages.
+    - Preservation of structured CheckError diagnostic details.
+"""
 
 from __future__ import annotations
 

@@ -1,4 +1,14 @@
-"""In-memory BaselineStore implementation for contract tests."""
+"""In-memory BaselineStore implementation for append-only baseline persistence.
+
+Provides:
+    - Storage of schema baselines keyed by dataset name and version.
+    - Retrieval of the highest-version baseline for a specified dataset.
+    - Isolation of baseline retrieval across different datasets.
+    - Support for multiple versions of the same dataset.
+    - Acceptance of identical version numbers across different datasets.
+    - Duplicate dataset-version conflict detection through BaselineConflictError.
+    - Preservation of existing baselines when duplicate appends are rejected.
+"""
 
 from datapulse.core.baseline_store import BaselineConflictError
 from datapulse.core.schema_baseline import SchemaBaseline

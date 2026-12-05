@@ -1,4 +1,12 @@
-"""Fixtures for schema baseline domain and persistence tests."""
+"""Shared fixtures for schema baseline domain and persistence tests.
+
+Provides:
+    - A reusable SchemaBaseline factory with configurable dataset names and versions.
+    - Consistent baseline metadata, origin, and representative column schemas.
+    - UTC-aware creation timestamps and a standard test creator identity.
+    - A factory that returns fresh InMemoryBaselineStore instances.
+    - BaselineStore protocol-compatible fixtures for isolated persistence contract tests.
+"""
 
 from collections.abc import Callable
 from datetime import UTC, datetime

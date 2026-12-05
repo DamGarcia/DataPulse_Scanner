@@ -1,3 +1,17 @@
+"""Unit tests for core domain types, enums, and serialization contracts.
+
+Verifies:
+    - Identifier validation and naming constraints.
+    - ColumnName and UtcDatetime constrained type alias behavior.
+    - UTC timezone awareness, normalization, and timestamp parsing.
+    - CheckStatus, Severity, ExitCode, and ReasonCode enum definitions.
+    - Numeric exit-code conversion and invalid input rejection.
+    - StrEnum string and JSON serialization compatibility.
+    - Downstream suite exit-code precedence and CLI integration.
+    - Pydantic model validation and JSON round-trip compatibility.
+    - Consistent enforcement of domain constraints in downstream consumers.
+"""
+
 from __future__ import annotations
 
 import json

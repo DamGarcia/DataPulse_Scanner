@@ -1,4 +1,20 @@
-"""Tests for schema baseline domain models."""
+"""Unit tests for schema baseline domain models and validation contracts.
+
+Verifies:
+    - BaselineOrigin enum values and origin classifications.
+    - Valid ColumnSchema construction and default statistics initialization.
+    - Acceptance of column statistics and rejection of missing required fields.
+    - Rejection of extra fields and enforcement of immutable column attributes.
+    - Valid SchemaBaseline construction and supported baseline origins.
+    - Optional source run identifier acceptance.
+    - Positive version and non-empty column collection requirements.
+    - Duplicate column-name detection.
+    - Non-empty created_by validation and extra-field rejection.
+    - Enforcement of immutable schema baseline attributes.
+    - Valid DriftEvent construction and field preservation.
+    - Positive baseline version requirements for drift events.
+    - Rejection of extra drift event fields and enforcement of immutability.
+"""
 
 from collections.abc import Callable
 from uuid import uuid4

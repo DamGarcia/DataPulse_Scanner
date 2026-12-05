@@ -1,4 +1,14 @@
-"""Unit tests for BaseCheck lifecycle orchestration, validation, and data integrity."""
+"""Unit tests for BaseCheck lifecycle orchestration, validation, and data integrity.
+
+Verifies:
+    - Pre-check, run-check, and post-check lifecycle execution contracts.
+    - Exception classification and failure-stage identification.
+    - Execution output validation and malformed return handling.
+    - Runtime dependency and plugin specification validation.
+    - Metrics normalization, ownership, and reserved-key isolation.
+    - Diagnostic preservation and engine-managed telemetry integrity.
+    - Integration with real and mocked execution contexts.
+"""
 
 from __future__ import annotations
 

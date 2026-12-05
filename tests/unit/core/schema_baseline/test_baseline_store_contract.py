@@ -1,4 +1,17 @@
-"""Behavioral contract tests for BaselineStore implementations."""
+"""Behavioral contract tests for baseline storage and version management.
+
+Verifies:
+    - Empty-store and unknown-dataset retrieval behavior.
+    - Retrieval of appended baselines and highest-version selection.
+    - Latest-version selection independent of append order.
+    - Dataset isolation during baseline retrieval.
+    - Successful append operations and return-value contracts.
+    - Support for multiple versions of the same dataset.
+    - Support for identical version numbers across different datasets.
+    - Duplicate dataset-version conflict detection.
+    - Preservation of existing baselines after rejected duplicate appends.
+    - Conflict isolation by dataset name and version combination.
+"""
 
 from collections.abc import Callable
 

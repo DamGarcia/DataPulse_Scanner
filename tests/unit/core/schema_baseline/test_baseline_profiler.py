@@ -1,3 +1,18 @@
+"""Unit tests for baseline profiling, statistical aggregation, and first-run baseline construction.
+
+Verifies:
+    - SQL data-type classification across numeric, boolean, string, temporal, and other types.
+    - Type-specific SQL statistical expression generation.
+    - Finite numeric conversion and handling of invalid or non-finite values.
+    - First-run baseline construction and metadata initialization.
+    - Single-query aggregation and generated SQL expression aliases.
+    - Empty dataset and missing-column rejection.
+    - Null-rate and distinct-ratio calculations, including boundary conditions.
+    - Handling of unavailable, non-finite, and zero-valued statistics.
+    - Statistical profiling across multiple column types.
+    - Preservation of column metadata and execution-context interactions.
+"""
+
 from __future__ import annotations
 
 import math

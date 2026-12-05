@@ -1,5 +1,17 @@
-"""Unit tests for SQL identifier validation, quoting, relation formatting,
-and data-type normalization utilities.
+"""Unit tests for SQL identifier validation, quoting, and type normalization utilities.
+
+Verifies:
+    - SQL data-type alias normalization and canonical type preservation.
+    - Case, whitespace, and parameterized data-type normalization.
+    - Rejection of empty and non-string data-type values.
+    - Column-name validation, trimming, and invalid character rejection.
+    - Strict and relaxed SQL identifier naming rules.
+    - Null-byte rejection and identifier error context preservation.
+    - Identifier quoting, custom quote characters, and embedded quote escaping.
+    - Column quoting and dialect-specific quote character selection.
+    - Qualified relation formatting and segment validation.
+    - Catalog, schema, and table name validation in qualified table formatting.
+    - Consistent configuration error handling across SQL utilities.
 """
 
 import pytest

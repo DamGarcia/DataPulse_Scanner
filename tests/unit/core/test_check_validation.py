@@ -1,3 +1,16 @@
+"""Unit tests for non-negative integer and row-bound validation utilities.
+
+Verifies:
+    - Acceptance of valid non-negative integers and boundary values.
+    - Rejection of negative integers with descriptive error messages.
+    - Strict integer type enforcement, including boolean exclusion.
+    - Keyword-only argument enforcement for field identification.
+    - Acceptance of optional and unbounded row-limit combinations.
+    - Rejection of inverted minimum and maximum row bounds.
+    - Validation error messages for invalid bound types and values.
+    - Deterministic validation precedence across multiple invalid inputs.
+"""
+
 from __future__ import annotations
 
 import pytest

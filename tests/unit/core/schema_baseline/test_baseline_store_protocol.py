@@ -1,4 +1,13 @@
-"""Tests for the BaselineStore persistence protocol."""
+"""Unit tests for baseline storage exceptions and protocol definitions.
+
+Verifies:
+    - BaselineConflictError inheritance from RuntimeError.
+    - Preservation of exception messages.
+    - BaselineStore inheritance from typing.Protocol.
+    - Declaration and callability of required protocol methods.
+    - Public method signatures for baseline retrieval and append operations.
+    - Structural contract consistency of the BaselineStore interface.
+"""
 
 from inspect import getmro, signature
 from typing import Protocol
