@@ -1,19 +1,34 @@
-"""Unit tests for SchemaRegressionCheck.
+"""Unit tests for schema regression detection, baseline comparison, and lifecycle contracts.
 
-Layers, cheapest first:
-    1. Pure helpers                    (name normalization / schema diff)
-    2. Construction / from_spec        (configuration and declarative construction)
-    3. pre_check                       (identifier formatting & dialect rules; never touches the engine)
-    4. run_check                       (drift detection, metrics, status precedence, events)
-    5. post_check                      (pass-through hook)
-    6. evaluate()                      (lifecycle outcomes, error mapping, telemetry, severity/exit)
-    7. Real DuckDB                     (end-to-end schema diff behavior)
-
-evaluate() error-mapping contract exercised here (see BaseCheck.evaluate):
-    pre_check raises CheckConfigurationError / ValueError -> ERROR  + CONFIGURATION_INVALID
-    run_check raises anything                             -> ERROR  + ENGINE_ERROR
-    post_check raises / returns a non-CheckResult         -> ERROR  + ENGINE_ERROR
-    drift found                                           -> FAILED + COLUMN_MISSING | SCHEMA_CHANGED
+Verifies:
+    - Column-name normalization, string conversion, and case folding.
+    - Schema diff detection for missing, added, and type-mismatched columns.
+    - Separation of missing columns from type mismatches.
+    - Preservation of baseline and runtime column ordering in schema differences.
+    - Default configuration, custom names, severity, and added-column behavior.
+    - Constructor validation of baseline dependencies, names, and severity values.
+    - Construction from declarative SchemaRegressionCheckSpec configurations.
+    - Specification type enforcement, default propagation, and unexpected dependency rejection.
+    - Discriminated specification parsing and rejection of invalid configuration fields.
+    - Dialect-specific relation identifier validation for DuckDB and Databricks.
+    - Confirmation that pre-check validation does not execute engine queries.
+    - Configuration error logging and unsafe or incorrectly qualified identifier rejection.
+    - Detection of matching schemas, missing columns, type mismatches, and added columns.
+    - Case-insensitive column comparison and normalized duplicate-column detection.
+    - Missing-column failure precedence over type-mismatch classification.
+    - Configurable tolerance or rejection of added runtime columns.
+    - Baseline version propagation and preservation of baseline immutability.
+    - Consistent drift metrics and event emission across passing and failing outcomes.
+    - Dialect-specific schema inspection through DuckDB and Databricks metadata queries.
+    - Schema lookup failure handling and query-failure event logging.
+    - Post-check pass-through behavior and result identity preservation.
+    - Lifecycle outcome mapping for configuration, execution, and post-check failures.
+    - Failed-stage telemetry and short-circuiting after pre-check failures.
+    - Rejection of invalid post-check return types and classification of post-check exceptions.
+    - Stage timing completeness, reserved metric isolation, and JSON serialization round-trips.
+    - Severity-based blocking behavior and pipeline exit-code derivation.
+    - End-to-end DuckDB detection of dropped, retyped, added, and mixed-case columns.
+    - Real-engine schema matching, added-column tolerance, and missing-dataset error handling.
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.

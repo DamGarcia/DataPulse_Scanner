@@ -1,11 +1,20 @@
-"""Test suite for the SQL row-count quality gate (`RowCountCheck`).
+"""Unit tests for SQL row-count quality checks and lifecycle outcome classification.
 
-Layers, cheapest first:
-    1. Construction / from_spec          (bounds validation + real specs)
-    2. pre_check                         (identifier safety, relation existence, mutation checks)
-    3. run_check                         (MockConnection: invalid outputs, DB errors)
-    4. evaluate()                        (status/reason mapping across dialects and faults)
-    5. Real DuckDB                       (boundaries, unbounded, empty tables, missing views)
+Verifies:
+    - Construction-time validation of minimum and maximum row-count bounds.
+    - Acceptance of zero, equal, and optional row-count bounds.
+    - Rejection of negative, non-integer, and boolean bound values.
+    - Construction from declarative RowCountCheckSpec configurations.
+    - Specification type enforcement, extra-field rejection, and runtime dependency validation.
+    - Pre-check validation of relation identifiers and dataset existence.
+    - Revalidation of mutated row-count bounds during check execution.
+    - SQL result validation and database exception handling.
+    - Row-count outcome classification across supported engine dialects.
+    - Passing and failing outcomes for minimum and maximum row-count violations.
+    - Engine-error classification for malformed query results.
+    - Real DuckDB evaluation at inclusive boundaries and with unbounded constraints.
+    - Handling of empty datasets and missing dataset views.
+    - Preservation of row-count metrics and lifecycle reason codes.
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.

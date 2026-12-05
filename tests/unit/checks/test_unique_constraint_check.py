@@ -1,21 +1,41 @@
-"""Unit tests for SqlUniqueCheck.
+"""Unit tests for SQL uniqueness checks, duplicate detection, and lifecycle contracts.
 
-Layers, cheapest first:
-    1. Pure helpers                    (identifier validation)
-    2. Construction / from_spec        (configuration and declarative construction)
-    3. pre_check                       (relation + column-existence rules; metadata queries only)
-    4. run_check                       (aggregate scan, thresholds, samples, metrics, events)
-    5. post_check                      (pass-through hook)
-    6. evaluate()                      (lifecycle outcomes, error mapping, telemetry, severity/exit)
-    7. Real DuckDB / Databricks double (end-to-end behavior per dialect)
-
-evaluate() error-mapping contract exercised here (see BaseCheck.evaluate):
-    pre_check raises CheckConfigurationError / ValueError -> ERROR  + CONFIGURATION_INVALID
-    pre_check raises CheckValidationError (missing column) -> ERROR  + COLUMN_MISSING
-    pre_check finds an empty/missing relation              -> ERROR  + DATASET_NOT_FOUND
-    run_check raises anything                              -> ERROR  + ENGINE_ERROR
-    post_check raises / returns a non-CheckResult          -> ERROR  + ENGINE_ERROR
-    duplicates above threshold                             -> FAILED + DUPLICATES_FOUND
+Verifies:
+    - SQL identifier validation, including valid naming patterns and unsafe input rejection.
+    - Default configuration, custom names, severity, and column ordering.
+    - Defensive copying of configured columns and duplicate-threshold initialization.
+    - Constructor validation of empty columns, invalid identifiers, names, thresholds, and severity values.
+    - Construction from declarative UniqueCheckSpec configurations.
+    - Specification type enforcement, default propagation, and unexpected dependency rejection.
+    - Discriminated specification parsing and rejection of invalid or misspelled configuration fields.
+    - Dialect-specific relation and column validation during pre-check execution.
+    - Metadata-only schema inspection without executing aggregate data scans.
+    - Evaluation-started event logging and missing-column event reporting.
+    - Detection and reporting of all missing columns.
+    - Case-sensitive column lookup behavior.
+    - Revalidation of mutated configuration and rejection of unsafe relation identifiers.
+    - Empty or unavailable relation detection during pre-check execution.
+    - Duplicate counting for single-column and composite-key uniqueness checks.
+    - Inclusive duplicate-threshold boundaries and configurable duplicate tolerance.
+    - Empty relation handling and NULL-related duplicate-count behavior.
+    - Duplicate sample generation, occurrence reporting, and sample-count limits.
+    - Conditional sample-query execution only when duplicates exceed the threshold.
+    - Dialect-specific SQL identifier quoting for DuckDB and Databricks.
+    - Consistent success metrics and failure metrics with duplicate samples.
+    - Evaluation event ordering for successful and failed uniqueness checks.
+    - Aggregate query failure handling, exception preservation, and structured error logging.
+    - Validation of malformed aggregate results and incomplete database cursor responses.
+    - Duplicate-sample query failure handling and query-failure event reporting.
+    - Preservation of configured columns during check execution.
+    - Post-check pass-through behavior and result identity preservation.
+    - Lifecycle outcome mapping for missing columns, missing datasets, configuration errors, and engine failures.
+    - Short-circuiting after pre-check failures and prevention of aggregate scans.
+    - Post-check exception handling and rejection of invalid post-check return types.
+    - Stage timing completeness, reserved metric isolation, and JSON serialization round-trips.
+    - Severity-based blocking behavior and pipeline exit-code derivation.
+    - End-to-end DuckDB uniqueness evaluation for single and composite keys.
+    - CSV-backed uniqueness evaluation, including NULL-related duplicate behavior.
+    - Databricks adapter integration for unique outcomes, duplicate detection, and missing-column handling.
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.

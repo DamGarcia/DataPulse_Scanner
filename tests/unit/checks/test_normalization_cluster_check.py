@@ -1,24 +1,30 @@
-"""Test suite for NormalizationClusterCheck.
+"""Unit tests for normalization cluster detection, dataset registration, and lifecycle behavior.
 
-Test layers, ordered from cheapest to most comprehensive:
-    1. Construction and configuration validation
-    2. Check specification validation and from_spec
-    3. Dataset specification validation
-    4. Normalization algorithms
-    5. DuckDB dataset-source registration
-    6. Runtime-context integration
-    7. Evaluation behavior and metrics
-    8. Standard event logging
-    9. Full check lifecycle
-
-Dataset registration is performed through DuckDBDatasetSource. Tests do not
-manually create the target view when exercising the source/context integration.
-
-The DuckDB dataset specification uses:
-    - kind="duckdb"
-    - a required dataset name
-    - exactly one of table_name or sql_query
-    - schema="main" by default
+Verifies:
+    - Required column validation, whitespace normalization, and duplicate removal.
+    - Validation of distinct-value thresholds and similarity-ratio boundaries.
+    - Cluster detection specification construction and configuration mapping.
+    - Rejection of invalid check specification fields and configuration values.
+    - DuckDB dataset specification validation and table/query source exclusivity.
+    - Schema defaults, aliases, immutability, and unknown-field rejection.
+    - Dataset sample-size defaults, valid boundaries, and invalid value rejection.
+    - Runtime enforcement of sample-size limits and source projection constraints.
+    - Unicode NFKC normalization, case folding, and punctuation and whitespace handling.
+    - DuckDB registration of table-backed and query-backed datasets.
+    - SQL execution policy enforcement for developer-authored queries.
+    - Source table validation and registered-view column and row exposure.
+    - Runtime-context integration with source-registered views and DuckDB relations.
+    - Missing relation handling during runtime schema inspection.
+    - Detection of normalization clusters and successful evaluation without clusters.
+    - Handling of null, blank, empty-normalized, and oversized values.
+    - Distinct-value cardinality threshold enforcement.
+    - Multi-column evaluation and optional cluster-value reporting.
+    - Standard lifecycle event emission and structured logging fields.
+    - Cluster event counts, emission frequency, and suppression when no clusters exist.
+    - Completion event duration and skipped-value metrics.
+    - Missing-column and oversized-value diagnostic events.
+    - Pre-check, run-check, and evaluate lifecycle contracts.
+    - End-to-end evaluation behavior against registered DuckDB datasets.
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.

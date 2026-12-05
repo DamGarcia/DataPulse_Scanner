@@ -1,15 +1,35 @@
-"""Test suite for the SQL not-null quality gate (`NotNullCheck`).
+"""Unit tests for SQL not-null validation, aggregate execution, and quality gate lifecycle behavior.
 
-Layers, cheapest first:
-    1. Pure helpers                      (no DB, no context)
-    2. Construction / from_spec          (config validation + real specs)
-    3. pre_check                         (MockConnection, both dialects)
-    4. run_check                         (MockConnection: SQL shape + threshold math)
-    5. evaluate()                        (the lifecycle: status/reason mapping, telemetry)
-    6. Real DuckDB                       (generated SQL actually executes; .df() path)
-    7. Databricks path                   (DatabricksSparkAdapter + fake Spark session)
-    8. KNOWN DEFECTS                     (strict xfail: each flips to a failure once fixed,
-                                          forcing the marker to be removed)
+Verifies:
+    - Strict integer detection across Python and NumPy numeric types.
+    - Rejection of booleans, floating-point values, and non-integer inputs.
+    - Null-ratio threshold validation, finite-value enforcement, and boundary handling.
+    - Column normalization, whitespace trimming, deduplication, and input validation.
+    - Strict integer coercion and field-specific execution error reporting.
+    - Single-row result extraction through DataFrame and fetchall cursor interfaces.
+    - Cursor result validation, column mapping, positional fallback, and malformed result rejection.
+    - Default check configuration, keyword-only arguments, and severity propagation.
+    - Safe SQL identifier validation and check-name constraints.
+    - Declarative specification conversion, discriminated parsing, and runtime dependency rejection.
+    - Pre-check schema validation across DuckDB and Databricks dialects.
+    - Dialect-specific relation quoting and schema inspection SQL generation.
+    - Missing-column, malformed-relation, empty-relation, and driver-error handling.
+    - Revalidation of mutated configuration before SQL execution.
+    - Aggregate SQL generation, single-scan behavior, and duplicate-column normalization.
+    - Null-ratio threshold comparisons, including exact boundaries and all-null columns.
+    - Per-column failure metrics, null-count alignment, and zero-row handling.
+    - Aggregate result validation and execution exception preservation.
+    - Lifecycle mapping of validation, configuration, dataset, and engine errors.
+    - Stage timing collection and termination at the failing lifecycle stage.
+    - JSON round-trip compatibility and isolation of reserved telemetry metric keys.
+    - Diagnostic redaction of secrets in rejected identifiers.
+    - Severity-based blocking behavior and pipeline exit-code derivation.
+    - End-to-end SQL execution against real DuckDB views and CSV-backed datasets.
+    - Handling of empty relations, null values, quoted identifiers, and non-null sentinels.
+    - Specification-to-check-to-result integration through the complete evaluation lifecycle.
+    - Databricks Spark adapter execution through the DataFrame result interface.
+    - Databricks-specific relation and column identifier quoting.
+    - Regression coverage for large thresholds and strict integer type detection.
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.

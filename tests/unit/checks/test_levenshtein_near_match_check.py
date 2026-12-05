@@ -1,12 +1,24 @@
-"""Test suite for the Levenshtein near-match quality gate (`LevenshteinNearMatchCheck`).
+"""Unit tests for Levenshtein near-match detection and quality gate lifecycle behavior.
 
-Layers, cheapest first:
-    1. Pure helpers                      (no DB, no context)
-    2. Construction / from_spec          (config validation + real specs)
-    3. pre_check                         (MockConnection, both dialects)
-    4. run_check                         (MockConnection: SQL shape, thresholds, pruning)
-    5. evaluate()                        (the lifecycle: status/reason mapping, events)
-    6. Real DuckDB                       (generated SQL actually executes end-to-end)
+Verifies:
+    - Levenshtein distance calculations across empty, identical, and differing strings.
+    - Rejection of empty and whitespace-only column names.
+    - Construction from declarative specifications and supported field mapping.
+    - Rejection of incorrect specification types and unexpected runtime dependencies.
+    - Pre-check validation of column availability across supported SQL dialects.
+    - Validation of reference values, edit-distance limits, and violation-ratio bounds.
+    - Validation of distinct-value cardinality thresholds and parameter types.
+    - SQL pushdown generation for distinct-value retrieval and null/blank filtering.
+    - Near-match detection, edit-distance reporting, and violation-ratio calculations.
+    - Inclusive violation-ratio threshold behavior and successful checks without near matches.
+    - Numeric variant exclusion and length-based comparison pruning.
+    - Oversized string handling and comparison-count optimization.
+    - Capping of reported near-match pairs at the configured maximum.
+    - Cardinality-limit enforcement and SQL execution error wrapping.
+    - Preservation of underlying exceptions as execution error causes.
+    - Lifecycle mapping of execution, configuration, and missing-column errors.
+    - Evaluation outcome classification and lifecycle event emission.
+    - End-to-end near-match detection against a real DuckDB view.
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.

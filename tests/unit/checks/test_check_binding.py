@@ -1,4 +1,20 @@
-"""Contract tests for binding declarative check specs into built-in check instances."""
+"""Contract tests for binding declarative check specifications to built-in checks.
+
+Verifies:
+    - Rejection of mismatched specification types for built-in checks.
+    - Rejection of non-spec inputs with descriptive type errors.
+    - Rejection of unexpected runtime dependency arguments.
+    - Binding of check names, severity levels, columns, and duplicate thresholds.
+    - Default initialization of maximum allowed duplicates.
+    - Binding of row-count bounds, including optional and unbounded configurations.
+    - Acceptance of non-negative integers and rejection of negative values and booleans.
+    - Acceptance of valid row-count ranges and open-ended bounds.
+    - Rejection of negative row-count bounds and inverted ranges.
+    - End-to-end construction and evaluation of unique-count checks.
+    - Detection of duplicate values across single and composite columns.
+    - End-to-end construction and evaluation of row-count checks.
+    - Correct check outcomes and reason-code classification through DuckDB execution.
+"""
 
 from __future__ import annotations
 

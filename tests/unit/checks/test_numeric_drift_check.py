@@ -1,18 +1,23 @@
-"""Test suite for numeric baseline drift evaluation (`NumericBaselineDriftCheck`).
+"""Unit tests for numeric baseline drift evaluation and lifecycle contracts.
 
-Layers, cheapest first:
-    1. Pure helper / drift policy    (_calculate_drift rules & edge cases)
-    2. Construction / from_spec      (defaults, validation, DriftCheckSpec, runtime_deps)
-    3. pre_check                     (threshold, columns, baseline, schema check)
-    4. run_check (DuckDB-backed)     (baseline stats, drift math, metrics shape)
-    5. run_check (scripted driver)   (defensive branches no real engine can produce)
-    6. evaluate()                    (lifecycle triage, metrics, JSON, severity/exit)
-    7. Real DuckDB                   (end-to-end execution against DuckDB views/CSV)
-
-Source contract worth remembering when reading the assertions:
-    * Per-column metric dicts are keyed by the *quoted* column (e.g. '"score"').
-    * `columns_without_baseline` and `drift_events[*].column_name` use the *raw* name.
-    * A zero baseline mean never yields a relative drift (`None`), and ignores `threshold`.
+Verifies:
+    - Relative drift calculation, threshold boundaries, and symmetric change detection.
+    - Null-state transitions and zero-baseline drift behavior.
+    - Handling of negative baseline means, sign changes, and zero thresholds.
+    - Default check configuration, column normalization, and identifier validation.
+    - Construction from declarative drift specifications and runtime dependency validation.
+    - Pre-check validation of thresholds, configured columns, baseline statistics, and dataset schema.
+    - Validation precedence between configuration errors and missing-column failures.
+    - Baseline mean availability, numeric type enforcement, and partial baseline coverage.
+    - DuckDB-backed row counts, observed means, and per-column drift evaluation.
+    - Drift metrics, event generation, baseline version propagation, and configured column ordering.
+    - Skipped-column reporting for missing, invalid, null, or unavailable baseline and runtime statistics.
+    - Relative drift handling for zero and negative means, including inclusive threshold boundaries.
+    - SQL execution order, identifier quoting, and metric key naming conventions.
+    - Defensive handling of malformed driver results, invalid statistics, and database exceptions.
+    - Lifecycle outcome classification, failed-stage telemetry, and reserved metric isolation.
+    - JSON serialization round-trips, severity-based blocking behavior, and exit-code derivation.
+    - End-to-end drift detection against DuckDB views and CSV-backed datasets.
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.

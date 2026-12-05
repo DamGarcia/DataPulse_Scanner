@@ -1,11 +1,31 @@
-"""Test suite for the SQL unique-count quality gate (`UniqueCountCheck`).
+"""Unit tests for SQL unique-count checks, duplicate thresholds, and lifecycle outcome classification.
 
-Layers, cheapest first:
-    1. Construction / from_spec          (config validation + real specs)
-    2. pre_check                         (identifier safety, missing columns, mutations)
-    3. run_check & post_check            (direct tuples, enrichment, post_check errors)
-    4. evaluate()                        (dialect verdicts, missing view/column, DB errors)
-    5. Real DuckDB                       (single/composite keys, NULL tuples, empty views)
+Verifies:
+    - Construction-time validation of configured columns and duplicate thresholds.
+    - Rejection of empty, blank, and invalid duplicate-count configurations.
+    - Strict integer threshold enforcement, including boolean and numeric type rejection.
+    - Column-name whitespace normalization and immutable input copying behavior.
+    - Construction from declarative UniqueCheckSpec configurations.
+    - Specification type enforcement and rejection of unexpected runtime dependencies.
+    - Successful specification binding and end-to-end evaluation.
+    - Pre-check validation of SQL identifiers and relation names.
+    - Protection against SQL injection through configured column names.
+    - Detection of missing columns and rejection of mutated invalid column configurations.
+    - Revalidation of mutated duplicate thresholds during pre-check execution.
+    - Configuration error classification for invalid runtime configuration.
+    - Direct run-check status, reason, message, and metric contracts.
+    - Duplicate detection and inclusive maximum-duplicate threshold behavior.
+    - Post-check enrichment of result metrics with checked-column count and dialect.
+    - Rejection of invalid post-check return values and engine-error classification.
+    - Validation of malformed query results, including null, non-integer, boolean, and negative counts.
+    - Database exception wrapping through CheckExecutionError.
+    - Passing and failing outcome classification across DuckDB and Databricks dialects.
+    - Dialect and duplicate-count metric propagation during evaluation.
+    - Missing-column, missing-view, and database-failure lifecycle outcome mapping.
+    - Engine-error classification for malformed aggregate query results.
+    - End-to-end DuckDB evaluation of unique composite keys and repeated key pairs.
+    - SQL DISTINCT behavior for repeated NULL-containing composite tuples.
+    - Empty dataset handling with zero duplicate counts.
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.

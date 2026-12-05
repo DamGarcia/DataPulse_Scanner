@@ -1,13 +1,34 @@
-"""Test suite for cross-table parity evaluation (`CrossTableComparisonCheck`).
+"""Unit tests for cross-table comparison checks, parity evaluation, and lifecycle contracts.
 
-Layers, cheapest first:
-    1. Pure helpers                  (normalize_domain_value, find_best_match, quoting)
-    2. Construction / from_spec      (defaults, CrossTableComparisonCheckSpec, runtime_deps)
-    3. pre_check                     (config bounds, baseline relation, column availability)
-    4. run_check                     (join math, null/empty policy, thresholds, diagnostics)
-    5. evaluate()                    (lifecycle triage, metrics, JSON, severity/exit)
-    6. Databricks dialect            (SQL shape via FakeSparkSession)
-    7. Real DuckDB                   (end-to-end execution against DuckDB views/CSV)
+Verifies:
+    - Domain value normalization, including null handling, whitespace stripping, and case folding.
+    - Best-match selection, similarity scoring, tie-breaking, and iterable candidate support.
+    - Dialect-specific identifier quoting for DuckDB and Databricks.
+    - Default check configuration and constructor field normalization.
+    - Construction from declarative specifications and runtime dependency validation.
+    - Specification type enforcement and optional schema baseline attachment.
+    - Pre-check validation of relation names, join keys, comparison columns, and numeric configuration bounds.
+    - Inclusive threshold boundaries and rejection of invalid numeric types and values.
+    - Baseline relation availability and target/baseline column validation.
+    - Dialect-specific SQL quoting during baseline schema inspection.
+    - Parity evaluation, mismatch calculations, and inclusive mismatch thresholds.
+    - Unrounded threshold comparisons and rounded mismatch reporting.
+    - Inner join behavior, composite join keys, and duplicate baseline key fan-out.
+    - String-based value comparison and case-sensitive SQL parity semantics.
+    - Row-level mismatch counting and per-column mismatch breakdowns.
+    - Initial-run and baselined null, blank, and empty-value handling.
+    - Configurable blank-to-null equivalence and null-transition detection.
+    - Baseline version and target environment metric propagation.
+    - Fuzzy matching diagnostics, similarity tolerance, and normalized suggestion keys.
+    - Optional mismatch samples, sample limits, and diagnostic query execution conditions.
+    - Diagnostic query limits and exception handling for aggregate and sample queries.
+    - Configuration revalidation during check execution.
+    - Lifecycle outcome classification for passing, failing, configuration, validation, and engine errors.
+    - Failed-stage telemetry, reserved metric isolation, stage timings, and JSON round-trip compatibility.
+    - Severity-based blocking behavior and pipeline exit-code derivation.
+    - Databricks SQL generation, identifier quoting, and dialect-specific string casts.
+    - End-to-end DuckDB parity evaluation against views and CSV-backed datasets.
+    - Initial-run approval of shared empty values and baselined detection of lost values.
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.
