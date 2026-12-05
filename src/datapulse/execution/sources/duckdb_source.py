@@ -4,7 +4,7 @@ Security & Trust Policy (P0 Hardened):
   1. Custom SQL (`sql_query`): Treated as executable code. Rejected unless explicitly
      authorized by `SqlExecutionPolicy` and an approved `SqlAuthorTrustLevel`, and
      executed inside a locked-down DuckDB sandbox (`enable_external_access = false`,
-     `lock_configuration = true`, bounded memory/threads).
+     `lock_configuration = true`, bounded memory/threads, and finite execution timeout).
   2. Column Identifiers: Validated and ANSI double-quoted via `quote_identifier()`.
   3. Schema & Table Identifiers: Validated for presence and quoted independently via
      `format_qualified_table()`.
@@ -23,15 +23,17 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import os
 import re
 import stat
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Self
+from typing import Any, Self, TypeVar
 
 import duckdb
 
@@ -52,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 _MEMORY_LIMIT_PATTERN = re.compile(r"^\d+(MB|GB)$")
 _SHA256_HEX_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+_T = TypeVar("_T")
 
 
 class SqlAuthorTrustLevel(StrEnum):
@@ -60,6 +63,39 @@ class SqlAuthorTrustLevel(StrEnum):
     UNTRUSTED_USER = "untrusted_user"
     ADMIN_CONTROLLED = "admin_controlled"
     DEVELOPER_AUTHORED = "developer_authored"
+
+
+def validate_max_execution_seconds(timeout_seconds: float) -> float:
+    """Validate that `max_execution_seconds` is a finite, strictly positive number."""
+    if (
+        isinstance(timeout_seconds, bool)
+        or not isinstance(timeout_seconds, (int, float))
+        or not math.isfinite(timeout_seconds)
+        or timeout_seconds <= 0.0
+    ):
+        raise ValueError(
+            "max_execution_seconds must be a positive finite number, "
+            f"got {timeout_seconds!r}."
+        )
+    return float(timeout_seconds)
+
+
+def execute_with_timeout(
+    con: duckdb.DuckDBPyConnection,
+    operation: Callable[[duckdb.DuckDBPyConnection], _T],
+    *,
+    max_execution_seconds: float,
+) -> _T:
+    """Execute `operation(con)` with a watchdog timer that interrupts `con` on expiry."""
+    timeout = validate_max_execution_seconds(max_execution_seconds)
+    timer = threading.Timer(timeout, con.interrupt)
+    timer.daemon = True
+    timer.start()
+    try:
+        return operation(con)
+    finally:
+        timer.cancel()
+        timer.join(timeout=0.05)
 
 
 @dataclass(frozen=True)
@@ -80,6 +116,10 @@ class SqlExecutionPolicy:
     memory_limit: str = "512MB"
     max_threads: int = 2
     max_execution_seconds: float = 10.0
+
+    def __post_init__(self) -> None:
+        validated_timeout = validate_max_execution_seconds(self.max_execution_seconds)
+        object.__setattr__(self, "max_execution_seconds", validated_timeout)
 
 
 @dataclass(frozen=True)
@@ -148,6 +188,7 @@ def _enforce_sql_policy(
         raise ValueError(f"Invalid memory_limit format: {policy.memory_limit!r}")
     if policy.max_threads < 1:
         raise ValueError("max_threads must be >= 1")
+    validate_max_execution_seconds(policy.max_execution_seconds)
 
     con.execute(f"SET memory_limit = '{policy.memory_limit}'")
     con.execute(f"SET threads = {int(policy.max_threads)}")
