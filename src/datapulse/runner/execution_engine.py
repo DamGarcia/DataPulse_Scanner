@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
@@ -30,6 +31,7 @@ from datapulse.execution.sources.duckdb_source import (
     _enforce_sql_policy,
     _resolve_approved_database_path,
     _verify_database_provenance,
+    execute_with_timeout,
 )
 from datapulse.ledger.audit_ledger import (
     BaselineConflictError as LedgerBaselineConflictError,
@@ -262,6 +264,29 @@ class ExecutionEngine:
             finally:
                 os.close(pinned_fd)
 
+    def _open_initialized_connection(
+        self,
+        suite: SuiteSpec,
+        target_spec: BaseDatasetSpec,
+        view_name: str,
+    ) -> tuple[duckdb.DuckDBPyConnection, QualityGateExecutionContext]:
+        """Open a fresh in-memory DuckDB connection, apply policies, and register the view."""
+        connection = duckdb.connect(database=":memory:")
+        try:
+            self._enforce_pre_execution_policies(target_spec, connection)
+            loader = self.loader_registry.get_loader(target_spec)
+            loader.register_view(target_spec, connection, view_name)
+            context = QualityGateExecutionContext.initialize_context(
+                connection=connection,
+                view_name=view_name,
+                spec=suite,
+                target_path=target_spec.name,
+            )
+            return connection, context
+        except Exception:
+            connection.close()
+            raise
+
     def _evaluate_spec(
         self,
         check_spec: CheckSpec,
@@ -323,25 +348,53 @@ class ExecutionEngine:
     ) -> tuple[datetime, datetime, list[CheckResult]]:
         """Run a single evaluation pass over the target view and return timings + results."""
         started_at: datetime = datetime.now(UTC)
-        connection: duckdb.DuckDBPyConnection = duckdb.connect(database=":memory:")
         view_name: str = f"view_{target_spec.name}"
         results: list[CheckResult] = []
+        connection, context = self._open_initialized_connection(
+            suite, target_spec, view_name
+        )
 
         try:
-            self._enforce_pre_execution_policies(target_spec, connection)
-            loader = self.loader_registry.get_loader(target_spec)
-            loader.register_view(target_spec, connection, view_name)
+            total_checks = len(suite.checks)
+            for idx, spec in enumerate(suite.checks):
+                check_start = time.monotonic()
+                try:
+                    result = execute_with_timeout(
+                        connection,
+                        lambda _con, s=spec, ctx=context: self._evaluate_spec(
+                            s, ctx, active_baseline=active_baseline
+                        ),
+                        max_execution_seconds=self.sql_policy.max_execution_seconds,
+                    )
+                except duckdb.InterruptException as exc:
+                    elapsed_ms = int((time.monotonic() - check_start) * 1000)
+                    result = CheckResult(
+                        check_name=spec.name,
+                        check_type=spec.type,
+                        severity=spec.severity,
+                        status=CheckStatus.ERROR,
+                        reason_code=ReasonCode.ENGINE_ERROR,
+                        message=(
+                            f"Check {spec.name!r} exceeded max_execution_seconds="
+                            f"{self.sql_policy.max_execution_seconds} and was interrupted: {exc}"
+                        ),
+                        metrics={
+                            "exception_type": type(exc).__name__,
+                            "max_execution_seconds": self.sql_policy.max_execution_seconds,
+                        },
+                        duration_ms=elapsed_ms,
+                    )
+                    results.append(result)
+                    if fail_fast:
+                        break
+                    # Recycle the interrupted connection so subsequent checks start clean.
+                    if idx + 1 < total_checks:
+                        connection.close()
+                        connection, context = self._open_initialized_connection(
+                            suite, target_spec, view_name
+                        )
+                    continue
 
-            context = QualityGateExecutionContext.initialize_context(
-                connection=connection,
-                view_name=view_name,
-                spec=suite,
-                target_path=target_spec.name,
-            )
-            for spec in suite.checks:
-                result = self._evaluate_spec(
-                    spec, context, active_baseline=active_baseline
-                )
                 results.append(result)
                 if fail_fast and result.status is CheckStatus.ERROR:
                     break
@@ -365,20 +418,15 @@ class ExecutionEngine:
 
         # Resolve initial baseline using a short-lived context before check execution.
         init_started_at: datetime = datetime.now(UTC)
-        init_con: duckdb.DuckDBPyConnection = duckdb.connect(database=":memory:")
         view_name: str = f"view_{target_spec.name}"
+        init_con, init_ctx = self._open_initialized_connection(
+            suite, target_spec, view_name
+        )
         try:
-            self._enforce_pre_execution_policies(target_spec, init_con)
-            loader = self.loader_registry.get_loader(target_spec)
-            loader.register_view(target_spec, init_con, view_name)
-            init_ctx = QualityGateExecutionContext.initialize_context(
-                connection=init_con,
-                view_name=view_name,
-                spec=suite,
-                target_path=target_spec.name,
-            )
-            active_baseline, is_new_baseline = self._resolve_baseline(
-                target_spec.name, init_ctx
+            active_baseline, is_new_baseline = execute_with_timeout(
+                init_con,
+                lambda _con: self._resolve_baseline(target_spec.name, init_ctx),
+                max_execution_seconds=self.sql_policy.max_execution_seconds,
             )
         finally:
             init_con.close()
