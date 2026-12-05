@@ -1,8 +1,14 @@
-"""Pin QualityGateExecutionContext: relation quoting and catalog inspection.
+"""Unit tests for QualityGateExecutionContext relation formatting and catalog inspection.
 
-The context is the single place that turns a view name into SQL text and asks
-the database what columns exist. Checks trust it, so it is tested on its own,
-without involving any check class.
+Verifies:
+    - Dialect-specific relation identifier quoting for DuckDB and Databricks.
+    - Retrieval of available column names from valid database views.
+    - Missing-view error classification as CheckExecutionError.
+    - Distinction between missing relations and missing-column errors.
+    - Rejection of malformed and potentially unsafe relation identifiers.
+    - Wrapping of database execution failures in CheckExecutionError.
+    - Rejection of empty or unavailable schema inspection results.
+    - Consistent error messaging that avoids misclassifying relation failures as column failures.
 """
 
 from typing import Any

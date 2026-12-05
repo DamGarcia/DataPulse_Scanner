@@ -220,9 +220,9 @@ class QualityGateExecutionContext:
         return f"regexp_matches({column_expr}, '{escaped}')"
 
     def sql_valid_mdy_date(self, column_expr: str) -> str:
-        """Render a dialect-safe MM/DD/YYYY calendar date validation expression."""
+        """Render a dialect-safe DD/MM/YYYY calendar date validation expression."""
         if self.dialect == "databricks":
-            return f"try_to_date({column_expr}, 'MM/dd/yyyy') IS NOT NULL"
+            return f"try_to_date({column_expr}, 'dd/MM/yyyy') IS NOT NULL"
         return f"try_strptime({column_expr}, '{MDY_DATE_FORMAT}') IS NOT NULL"
 
     @classmethod
