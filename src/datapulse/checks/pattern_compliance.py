@@ -16,6 +16,7 @@ from datapulse.core.check_exceptions import (
 from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.domain_patterns import (
     EMBEDDED_UOM_PATTERN,
+    MISSING_UOM_SPACE_PATTERN,
     MULTI_SPACE_PATTERN,
     SPECIAL_CHAR_PATTERN,
     SURROUNDING_WHITESPACE_PATTERN,
@@ -102,6 +103,7 @@ class PatternComplianceCheck(BaseCheck):
         check_whitespace: bool = True,
         check_special_chars: bool = False,
         check_embedded_uom: bool = False,
+        check_missing_uom_space: bool = False,
         audit_date_formats: bool = False,
         max_anomaly_ratio: float = 0.0,
     ) -> None:
@@ -111,6 +113,7 @@ class PatternComplianceCheck(BaseCheck):
         self.check_whitespace = bool(check_whitespace)
         self.check_special_chars = bool(check_special_chars)
         self.check_embedded_uom = bool(check_embedded_uom)
+        self.check_missing_uom_space = bool(check_missing_uom_space)
         self.audit_date_formats = bool(audit_date_formats)
         self.max_anomaly_ratio = max_anomaly_ratio
         self._validate_configuration()
@@ -145,6 +148,7 @@ class PatternComplianceCheck(BaseCheck):
                 self.check_whitespace,
                 self.check_special_chars,
                 self.check_embedded_uom,
+                self.check_missing_uom_space,
                 self.audit_date_formats,
             )
         )
@@ -170,6 +174,7 @@ class PatternComplianceCheck(BaseCheck):
             check_whitespace=spec.check_whitespace,
             check_special_chars=spec.check_special_chars,
             check_embedded_uom=spec.check_embedded_uom,
+            check_missing_uom_space=spec.check_missing_uom_space,
             audit_date_formats=spec.audit_date_formats,
             max_anomaly_ratio=spec.max_anomaly_ratio,
         )
@@ -219,6 +224,10 @@ class PatternComplianceCheck(BaseCheck):
         if self.check_embedded_uom:
             conditions["embedded_uom_count"] = context.sql_regex_match(
                 col_expr, EMBEDDED_UOM_PATTERN
+            )
+        if self.check_missing_uom_space:
+            conditions["missing_uom_space_count"] = context.sql_regex_match(
+                col_expr, MISSING_UOM_SPACE_PATTERN
             )
         if self.audit_date_formats:
             conditions["non_conforming_date_count"] = (

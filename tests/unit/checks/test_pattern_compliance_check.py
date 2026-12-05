@@ -1,12 +1,23 @@
-"""Unit tests for PatternComplianceCheck.
+"""Unit tests for numeric baseline drift evaluation and lifecycle contracts.
 
-Layers, cheapest first:
-    1. Pure helpers                    (strict aggregate validation / cursor shape)
-    2. Construction / from_spec        (configuration and declarative construction)
-    3. pre_check                       (configuration, identifiers, column presence)
-    4. run_check                       (SQL execution, anomaly metrics and boundaries)
-    5. evaluate()                     (lifecycle outcomes, telemetry, severity/exit)
-    6. Real DuckDB                     (end-to-end SQL behavior)
+Verifies:
+    - Relative drift calculation, threshold boundaries, and symmetric change detection.
+    - Null-state transitions and zero-baseline drift behavior.
+    - Handling of negative baseline means, sign changes, and zero thresholds.
+    - Default check configuration, column normalization, and identifier validation.
+    - Construction from declarative drift specifications and runtime dependency validation.
+    - Pre-check validation of thresholds, configured columns, baseline statistics, and dataset schema.
+    - Validation precedence between configuration errors and missing-column failures.
+    - Baseline mean availability, numeric type enforcement, and partial baseline coverage.
+    - DuckDB-backed row counts, observed means, and per-column drift evaluation.
+    - Drift metrics, event generation, baseline version propagation, and configured column ordering.
+    - Skipped-column reporting for missing, invalid, null, or unavailable baseline and runtime statistics.
+    - Relative drift handling for zero and negative means, including inclusive threshold boundaries.
+    - SQL execution order, identifier quoting, and metric key naming conventions.
+    - Defensive handling of malformed driver results, invalid statistics, and database exceptions.
+    - Lifecycle outcome classification, failed-stage telemetry, and reserved metric isolation.
+    - JSON serialization round-trips, severity-based blocking behavior, and exit-code derivation.
+    - End-to-end drift detection against DuckDB views and CSV-backed datasets.
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.
@@ -412,7 +423,7 @@ class TestRunCheck:
     def test_detects_non_conforming_date_formats(self, con, make_check):
         create_view(
             con,
-            "SELECT * FROM (VALUES ('01/31/2025'), ('2025-01-31')) AS t(code)",
+            "SELECT * FROM (VALUES ('31/01/2025'), ('2025-01-31')) AS t(code)",
         )
         check = make_check(
             pattern=None,
