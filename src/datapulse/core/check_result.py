@@ -39,7 +39,7 @@ ALLOWED_REASONS: Mapping[CheckStatus, frozenset[ReasonCode | None]] = {
             ReasonCode.COLUMN_MISSING,
             ReasonCode.ROW_COUNT_OUT_OF_BOUNDS,
             ReasonCode.SCHEMA_CHANGED,
-            ReasonCode.DRIFT_EXCEEDED,
+            ReasonCode.DRIFT_DETECTED,
             ReasonCode.UNAPPROVED_VALUE_FOUND,
             ReasonCode.SPELLING_CLUSTERS_DETECTED,
             ReasonCode.TYPOGRAPHICAL_NEAR_MATCH,

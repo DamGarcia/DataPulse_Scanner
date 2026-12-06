@@ -6,7 +6,7 @@ from datapulse.checks.levenshtein_near_match import LevenshteinNearMatchCheck
 from datapulse.checks.normalization_cluster import NormalizationClusterCheck
 from datapulse.checks.not_null import NotNullCheck
 from datapulse.checks.numeric_drift import NumericBaselineDriftCheck
-from datapulse.checks.pattern_compliance import PatternComplianceCheck
+from datapulse.checks.pattern_anomaly import PatternAnomalyCheck
 from datapulse.checks.schema_regression import SchemaRegressionCheck
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.registry import BaseRegistry
@@ -28,7 +28,7 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
         self.register("cross_table_comparison", CrossTableComparisonCheck)
         self.register("cluster_detection", NormalizationClusterCheck)
         self.register("levenshtein_match", LevenshteinNearMatchCheck)
-        self.register("data_pattern_anomaly", PatternComplianceCheck)
+        self.register("data_pattern_anomaly", PatternAnomalyCheck)
         self.register("schema_regression", SchemaRegressionCheck)
         self.register("drift", NumericBaselineDriftCheck)
         self.register("unique", UniqueCountCheck)
