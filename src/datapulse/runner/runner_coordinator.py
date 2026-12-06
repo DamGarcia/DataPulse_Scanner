@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from datapulse.presentation.execution_results_writer import ReportWriter
 from datapulse.presentation.html_report_generator import HtmlReportGenerator
 from datapulse.runner.execution_engine import ExecutionEngine
 from datapulse.spec.specifications import SuiteSpec
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,9 +44,15 @@ class SuiteRunCoordinator:
     ) -> None:
         self.ledger_path = Path(ledger_path)
         self.ledger = QualityGateAuditLedgerRepository(self.ledger_path)
-        self.engine = engine or ExecutionEngine(audit_ledger=self.ledger)
-        if self.engine.audit_ledger is None:
-            self.engine.audit_ledger = self.ledger
+        if engine is None:
+            self.engine = ExecutionEngine(audit_ledger=self.ledger)
+        else:
+            self.engine = engine
+            if self.engine.audit_ledger is None:
+                logger.warning(
+                    "Injected ExecutionEngine has audit_ledger=None; "
+                    "SuiteRunCoordinator will not mutate engine.audit_ledger."
+                )
 
     def execute_and_persist(
         self,
@@ -68,7 +77,42 @@ class SuiteRunCoordinator:
         )
 
     @staticmethod
+    def _write_html_report(
+        *,
+        suite: SuiteSpec,
+        run: Run,
+        html_report_path: Path,
+    ) -> Path:
+        target_label = str(getattr(suite.dataset, "path", None) or run.dataset_name)
+        generator = HtmlReportGenerator(
+            suite_name=run.suite_name,
+            target_path=target_label,
+        )
+        html_content = generator.generate(
+            results=list(run.results),
+            exit_code=run.posix_exit_code,
+        )
+        html_report_path.parent.mkdir(parents=True, exist_ok=True)
+        html_report_path.write_text(html_content, encoding="utf-8")
+        return html_report_path
+
+    @staticmethod
+    def _write_json_reports(
+        *,
+        run: Run,
+        json_reports_dir: Path,
+    ) -> tuple[Path, ...]:
+        writer = ReportWriter(json_reports_dir)
+        run_id_str = str(run.run_id)
+        written = [
+            writer.write_check_status(result, suite_run_id=run_id_str)
+            for result in run.results
+        ]
+        return tuple(written)
+
+    @classmethod
     def _write_artifacts(
+        cls,
         *,
         suite: SuiteSpec,
         run: Run,
@@ -77,41 +121,30 @@ class SuiteRunCoordinator:
     ) -> ArtifactWriteSummary:
         """Generate HTML and/or per-check JSON files without mutating the run verdict."""
         written_html: Path | None = None
-        written_json: list[Path] = []
+        written_json: tuple[Path, ...] = ()
         warnings: list[str] = []
 
         if html_report_path is not None:
             try:
-                target_label = str(
-                    getattr(suite.dataset, "path", None) or run.dataset_name
+                written_html = cls._write_html_report(
+                    suite=suite,
+                    run=run,
+                    html_report_path=html_report_path,
                 )
-                generator = HtmlReportGenerator(
-                    suite_name=run.suite_name,
-                    target_path=target_label,
-                )
-                html_content = generator.generate(
-                    results=list(run.results),
-                    exit_code=run.posix_exit_code,
-                )
-                html_report_path.parent.mkdir(parents=True, exist_ok=True)
-                html_report_path.write_text(html_content, encoding="utf-8")
-                written_html = html_report_path
             except Exception as exc:  # noqa: BLE001 - report I/O must not mask exit code
                 warnings.append(f"HTML report generation failed: {exc}")
 
         if json_reports_dir is not None:
             try:
-                writer = ReportWriter(json_reports_dir)
-                run_id_str = str(run.run_id)
-                for result in run.results:
-                    written_json.append(
-                        writer.write_check_status(result, suite_run_id=run_id_str)
-                    )
+                written_json = cls._write_json_reports(
+                    run=run,
+                    json_reports_dir=json_reports_dir,
+                )
             except Exception as exc:  # noqa: BLE001 - report I/O must not mask exit code
                 warnings.append(f"JSON artifact export failed: {exc}")
 
         return ArtifactWriteSummary(
             html_path=written_html,
-            json_paths=tuple(written_json),
+            json_paths=written_json,
             warnings=tuple(warnings),
         )
