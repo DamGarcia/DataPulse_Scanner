@@ -240,12 +240,12 @@ def _resolve_approved_database_path(
         )
 
     if not str(raw_database_path).strip() or "\x00" in str(raw_database_path):
-        raise ValueError(f"Invalid database path: {raw_database_path!r}")
+        raise ValueError("Invalid database path")
 
     candidate = Path(raw_database_path)
     if not path_policy.allow_symlinks and candidate.is_symlink():
         raise PermissionError(
-            f"Symbolic links are prohibited for database paths: {candidate}"
+            "Symbolic links are prohibited for database paths."
         )
 
     resolved_target = candidate.resolve(strict=True)
@@ -255,8 +255,8 @@ def _resolve_approved_database_path(
         and resolved_target.suffix.lower() not in path_policy.allowed_extensions
     ):
         raise PermissionError(
-            f"Database file {resolved_target.name!r} has disallowed extension "
-            f"{resolved_target.suffix!r}; expected one of {sorted(path_policy.allowed_extensions)}."
+            f"Database file has disallowed extension {resolved_target.suffix!r}; "
+            f"expected one of {sorted(path_policy.allowed_extensions)}."
         )
 
     approved_roots: list[Path] = []
@@ -267,7 +267,7 @@ def _resolve_approved_database_path(
 
     if not any(resolved_target.is_relative_to(root) for root in approved_roots):
         raise PermissionError(
-            f"Database path {resolved_target} is outside all approved data directories."
+            "Database path is outside all approved data directories."
         )
 
     open_flags = os.O_RDONLY
@@ -280,22 +280,22 @@ def _resolve_approved_database_path(
 
         if not stat.S_ISREG(st.st_mode):
             raise PermissionError(
-                f"Database path must be a regular file, got mode {oct(st.st_mode)}: {resolved_target}"
+                f"Database path must be a regular file, got mode {oct(st.st_mode)}."
             )
 
         if not os.access(resolved_target, os.R_OK):
             raise PermissionError(
-                f"Insufficient read permissions for database: {resolved_target}"
+                "Insufficient read permissions for database"
             )
         if not read_only and not os.access(resolved_target, os.W_OK):
             raise PermissionError(
-                f"Insufficient write permissions for read-write database: {resolved_target}"
+                "Insufficient write permissions for read-write database"
             )
 
         path_stat = os.stat(resolved_target)
         if (st.st_dev, st.st_ino) != (path_stat.st_dev, path_stat.st_ino):
             raise RuntimeError(
-                f"Filesystem race condition detected while opening database: {resolved_target}"
+                "Filesystem race condition detected while opening database"
             )
     except Exception:
         os.close(fd)
@@ -318,13 +318,13 @@ def _verify_database_provenance(
     """Enforce trust provenance, file ownership/permissions, and SHA-256 integrity."""
     if not provenance_policy.allow_external_databases:
         raise PermissionError(
-            f"Dataset '{dataset_name}' references external database {resolved_db_path}, "
+            f"Dataset '{dataset_name}' references external database, "
             "but external DuckDB attachment is disabled by DatabaseProvenancePolicy."
         )
 
     if not read_only and not provenance_policy.allow_read_write_attach:
         raise PermissionError(
-            f"Dataset '{dataset_name}' requested read-write attachment of {resolved_db_path}, "
+            f"Dataset '{dataset_name}' requested read-write attachment of , "
             "which is prohibited by DatabaseProvenancePolicy."
         )
 
@@ -332,23 +332,23 @@ def _verify_database_provenance(
     if provenance_policy.require_approved_producer:
         if not producer_label:
             raise PermissionError(
-                f"Rejected external database {resolved_db_path}: missing required source producer provenance."
+                "Rejected external database: missing required source producer provenance."
             )
         if producer_label not in provenance_policy.approved_producers:
             raise PermissionError(
-                f"Rejected external database {resolved_db_path}: producer {producer_label!r} "
+                f"Rejected external database: producer {producer_label!r} "
                 "is not in the approved producers allowlist."
             )
 
     st = os.fstat(pinned_fd)
     if provenance_policy.reject_world_writable and (st.st_mode & stat.S_IWOTH):
         raise PermissionError(
-            f"Rejected external database {resolved_db_path}: file is world-writable "
+            f"Rejected external database: file is world-writable "
             f"(mode {oct(st.st_mode)})."
         )
     if provenance_policy.reject_group_writable and (st.st_mode & stat.S_IWGRP):
         raise PermissionError(
-            f"Rejected external database {resolved_db_path}: file is group-writable "
+            f"Rejected external database: file is group-writable "
             f"(mode {oct(st.st_mode)})."
         )
     if (
@@ -356,7 +356,7 @@ def _verify_database_provenance(
         and st.st_uid not in provenance_policy.allowed_owner_uids
     ):
         raise PermissionError(
-            f"Rejected external database {resolved_db_path}: owner UID {st.st_uid} "
+            f"Rejected external database: owner UID {st.st_uid} "
             "is not in allowed_owner_uids."
         )
 
@@ -364,7 +364,7 @@ def _verify_database_provenance(
     if provenance_policy.require_sha256_verification:
         if not expected_sha256:
             raise PermissionError(
-                f"Rejected external database {resolved_db_path}: SHA-256 integrity verification "
+                "Rejected external database: SHA-256 integrity verification "
                 "is required, but no `expected_sha256` digest was supplied."
             )
         normalized_expected = expected_sha256.strip().lower()
@@ -372,8 +372,8 @@ def _verify_database_provenance(
             raise ValueError(f"Invalid SHA-256 digest format: {expected_sha256!r}")
         if actual_sha256 != normalized_expected:
             raise PermissionError(
-                f"Integrity mismatch for external database {resolved_db_path}: "
-                f"expected SHA-256 {normalized_expected}, computed {actual_sha256}."
+                "Integrity mismatch for external database: computed SHA-256 digest "
+                "does not match expected digest."
             )
 
     audit_record = DatabaseAuditRecord(
@@ -437,8 +437,7 @@ def _attach_duckdb_database(
 
         if resolved_existing != expected_path_str:
             raise RuntimeError(
-                f"DuckDB catalog alias collision for {alias!r}: already attached to "
-                f"{resolved_existing!r}, expected {expected_path_str!r}."
+                f"DuckDB catalog alias collision for {alias!r}: already attached to a different path."
             )
         if bool(existing_readonly) != bool(read_only):
             raise RuntimeError(
@@ -458,7 +457,7 @@ def _attach_duckdb_database(
     if (fd_stat.st_dev, fd_stat.st_ino) != (post_stat.st_dev, post_stat.st_ino):
         con.execute(f"DETACH {quoted_alias}")
         raise RuntimeError(
-            f"TOCTOU race detected during ATTACH of {resolved_db_path}; catalog detached."
+            "TOCTOU race detected during ATTACH; catalog detached."
         )
 
     return alias
