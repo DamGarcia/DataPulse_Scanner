@@ -1,20 +1,29 @@
-version: 1.0
-name: mock_data_product
+---
+name: ocr_batch_validation_suite 
 
-dataset:
-  type: csv
-  path: data/data_product.csv
-  delimiter: ","
-  header: true
-  encoding: utf8
-
+dataset: 
+  kind: "csv"
+  name: "stability_data"
+  path: "stability_data.csv" 
+  delimiter: "," 
+  header: 0 
+  encoding: "utf-8" 
+  
 checks:
   - name: mkv_number_not_null
-    type: null_count
-    column: mkv_number
-    threshold: 0
+    type: not_null 
+    columns: 
+    - mkv_number 
+    max_null_ratio: 0.0 
 
-  - name: source_system_name_not_null
-    type: null_count
-    column: source_system_name
-    threshold: 0
+  - name: confidence_score_anomaly
+    type: data_pattern_anomaly 
+    column: 
+    - confidence_score
+    check_whitespace: TRUE 
+    check_special_chars: TRUE
+    check_embedded_uom: TRUE
+    check_missing_uom_space: TRUE
+    audit_date_formats: TRUE
+    max_anomaly_ratio: 0.0
+...

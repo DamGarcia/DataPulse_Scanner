@@ -152,9 +152,11 @@ def run(
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
     if dry_run:
+        exit_code = _to_posix(ExitCode.OK)
         console.print(
             f"[green]✓[/green] Suite [bold]{suite.name}[/bold] is valid: "
             f"{len(suite.checks)} checks against dataset [bold]{suite.dataset.name}[/bold]."
+            f"\n[dim](exit code {exit_code})[/dim]"
         )
         raise typer.Exit(code=_to_posix(ExitCode.OK))
 
