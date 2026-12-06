@@ -268,7 +268,9 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
     """Detect structural regex or format pattern violations in text fields."""
 
     type: Literal["data_pattern_anomaly"]
-    column: ColumnName
+    # None audits every column in the dataset; mirrors BaseDatasetSpec.columns semantics.
+    # An empty tuple is rejected (min_length=1) so "no columns" can never silently mean "all".
+    columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)] | None = None
     pattern: str | None = None
     check_whitespace: bool = True
     check_special_chars: bool = False
@@ -276,6 +278,16 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
     check_missing_uom_space: bool = False
     audit_date_formats: bool = False
     max_anomaly_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.0
+
+    @model_validator(mode="after")
+    def _validate_unique_columns(self) -> Self:
+        """Reject repeated column names so per-column results map unambiguously."""
+        if self.columns is not None:
+            counts = Counter(self.columns)
+            duplicates = sorted(name for name, n in counts.items() if n > 1)
+            if duplicates:
+                raise ValueError(f"Duplicate columns are not permitted: {duplicates}")
+        return self
 
     @model_validator(mode="after")
     def _validate_active_rules(self) -> Self:
