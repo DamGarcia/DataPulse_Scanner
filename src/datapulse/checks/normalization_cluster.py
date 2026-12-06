@@ -23,7 +23,7 @@ from datapulse.core.events import ClusterLogField, NormalizationClusterEvent
 from datapulse.core.sql_utils import (
     quote_char_for_dialect,
     quote_column,
-    validate_column_name,
+    validate_sql_identifier,
 )
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, ClusterDetectionCheckSpec
@@ -45,7 +45,7 @@ def _normalize_columns(columns: ColumnName | Sequence[ColumnName]) -> tuple[str,
     cleaned: list[str] = []
 
     for col in raw_cols:
-        validate_column_name(col)
+        validate_sql_identifier(col)
         cleaned.append(col.strip())
 
     return tuple(dict.fromkeys(cleaned))

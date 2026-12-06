@@ -42,25 +42,43 @@ def normalize_dtype(dtype: Any) -> str:
 
     return _BASE_TYPE_ALIASES.get(raw, raw)
 
+def validate_sql_identifier(identifier: str) -> str:
+    """Validate a conventional, unquoted SQL identifier."""
+    if not isinstance(identifier, str) or not identifier.strip():
+        raise CheckConfigurationError(
+            "SQL identifier cannot be empty or whitespace-only."
+        )
+
+    normalized = identifier.strip()
+
+    if "\x00" in normalized:
+        raise CheckConfigurationError("SQL identifier cannot contain null bytes.")
+
+    if not IDENTIFIER_PATTERN.fullmatch(normalized):
+        raise CheckConfigurationError(
+            f"Invalid SQL identifier: {identifier!r}. "
+            "Identifiers must start with a letter or underscore and contain "
+            "only alphanumeric characters and underscores."
+        )
+
+    return normalized
+
 
 def validate_column_name(column_name: str) -> str:
-    """Validate a ColumnName: non-empty, null-byte-free, and matching IDENTIFIER_PATTERN."""
+    """Validate a logical database column name."""
     if not isinstance(column_name, str) or not column_name.strip():
         raise CheckConfigurationError(
             "SQL column name cannot be empty or whitespace-only."
         )
-    if "\x00" in column_name:
-        raise CheckConfigurationError("SQL column name cannot contain null bytes.")
-    # fullmatch (not match/search): "a b" or "a; DROP" must not pass on a valid prefix.
 
     normalized = column_name.strip()
 
-    if not IDENTIFIER_PATTERN.fullmatch(normalized):
-        raise CheckConfigurationError(
-            f"Invalid SQL column name: {column_name!r}. "
-            "Column names must start with a letter or underscore and contain only "
-            "alphanumeric characters and underscores."
-        )
+    if "\x00" in normalized:
+        raise CheckConfigurationError("SQL column name cannot contain null bytes.")
+
+    if '"' in normalized:
+        raise CheckConfigurationError("SQL column name cannot contain double quotes.")
+
     return normalized
 
 
@@ -95,9 +113,13 @@ def quote_identifier(
     strict_naming: bool = True,
     quote_char: str = '"',
 ) -> str:
-    """Validate and quote a SQL identifier while escaping embedded quote characters."""
+    """Safely quote a validated SQL identifier."""
     if quote_char not in _ALLOWED_QUOTE_CHARS:
-        raise CheckConfigurationError(f"Unsupported quote character: {quote_char!r}.")
+        raise CheckConfigurationError(
+            f"Invalid SQL quote character: {quote_char!r}. "
+            "Expected ' or `"
+        )
+
     validated = validate_identifier(
         identifier,
         kind=kind,

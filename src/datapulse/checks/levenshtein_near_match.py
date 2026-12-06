@@ -19,7 +19,7 @@ from datapulse.core.events import LevenshteinNearMatchEvent
 from datapulse.core.sql_utils import (
     quote_char_for_dialect,
     quote_column,
-    validate_column_name,
+    validate_sql_identifier,
 )
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, LevenshteinNearMatchCheckSpec
@@ -70,7 +70,7 @@ class LevenshteinNearMatchCheck(BaseCheck):
         max_distinct_threshold: int = 2000,
     ) -> None:
         super().__init__(name=name, severity=severity)
-        validate_column_name(column)
+        validate_sql_identifier(column)
         self.column: str = column.strip()
         self.reference_values: tuple[str, ...] = tuple(
             str(value).strip() for value in reference_values if str(value).strip()
@@ -90,7 +90,7 @@ class LevenshteinNearMatchCheck(BaseCheck):
         )
 
     def _validate_configuration(self, quote_char: str = '"') -> None:
-        validate_column_name(self.column)
+        validate_sql_identifier(self.column)
         quote_column(self.column, strict_naming=False, quote_char=quote_char)
 
         if not self.reference_values:

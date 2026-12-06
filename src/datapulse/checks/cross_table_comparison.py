@@ -25,7 +25,7 @@ from datapulse.core.schema_baseline import SchemaBaseline
 from datapulse.core.sql_utils import (
     quote_column,
     quote_relation,
-    validate_column_name,
+    validate_sql_identifier,
 )
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import (
@@ -170,7 +170,7 @@ class CrossTableComparisonCheck(BaseCheck):
             )
         for col in (*self.join_keys, *self.compare_columns):
             try:
-                validate_column_name(col)
+                validate_sql_identifier(col)
             except CheckConfigurationError as exc:
                 raise CheckConfigurationError(
                     f"join_keys/compare_columns identifiers are invalid: {exc}"

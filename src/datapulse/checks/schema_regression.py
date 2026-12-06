@@ -10,7 +10,7 @@ from datapulse.core.check_result import CheckResult
 from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.events import SchemaRegressionEvent
 from datapulse.core.schema_baseline import SchemaBaseline
-from datapulse.core.sql_utils import normalize_dtype, validate_column_name
+from datapulse.core.sql_utils import normalize_dtype, validate_sql_identifier
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, SchemaRegressionCheckSpec
 
@@ -31,7 +31,7 @@ class SchemaRegressionCheck(BaseCheck):
                 f"{self.__class__.__name__} requires a non-None 'schema_baseline'."
             )
         for column in schema_baseline.columns:
-            validate_column_name(column.name)
+            validate_sql_identifier(column.name)
         self.schema_baseline = schema_baseline
         self.allow_added_columns = allow_added_columns
 
@@ -108,7 +108,7 @@ class SchemaRegressionCheck(BaseCheck):
         runtime_columns = self._load_runtime_columns(context)
         baseline_columns: dict[str, str] = {}
         for column in self.schema_baseline.columns:
-            validate_column_name(column.name)
+            validate_sql_identifier(column.name)
             baseline_columns[self._normalize_column_name(column.name)] = (
                 normalize_dtype(column.dtype)
             )
@@ -243,7 +243,7 @@ class SchemaRegressionCheck(BaseCheck):
 
         runtime_columns: dict[str, str] = {}
         for raw_name, raw_dtype in raw_column_types.items():
-            validate_column_name(raw_name)
+            validate_sql_identifier(raw_name)
             col_name = self._normalize_column_name(raw_name)
             if col_name in runtime_columns:
                 self.logger.error(

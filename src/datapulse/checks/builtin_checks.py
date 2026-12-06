@@ -19,7 +19,7 @@ from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.sql_utils import (
     quote_char_for_dialect,
     quote_column,
-    validate_column_name,
+    validate_sql_identifier,
 )
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, RowCountCheckSpec, UniqueCheckSpec
@@ -43,7 +43,7 @@ class UniqueCountCheck(BaseCheck):
         cleaned: list[str] = []
 
         for col in columns:
-            validate_column_name(col)
+            validate_sql_identifier(col)
             normalized = col.strip()
 
             # Enforce conventional SQL identifier naming.
@@ -89,7 +89,7 @@ class UniqueCountCheck(BaseCheck):
         validated: list[str] = []
 
         for col in self.columns:
-            validate_column_name(col)
+            validate_sql_identifier(col)
             normalized = col.strip()
 
             quote_column(

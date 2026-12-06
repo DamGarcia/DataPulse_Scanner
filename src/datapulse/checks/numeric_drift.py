@@ -17,7 +17,7 @@ from datapulse.core.schema_baseline import SchemaBaseline
 from datapulse.core.sql_utils import (
     quote_char_for_dialect,
     quote_column,
-    validate_column_name,
+    validate_sql_identifier,
 )
 from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, DriftCheckSpec
@@ -38,7 +38,7 @@ class NumericBaselineDriftCheck(BaseCheck):
         validated_columns: list[str] = []
         if columns:
             for col in columns:
-                validate_column_name(col)
+                validate_sql_identifier(col)
                 validated_columns.append(col.strip())
         self.columns: list[str] = validated_columns
         self.schema_baseline = schema_baseline
@@ -126,7 +126,7 @@ class NumericBaselineDriftCheck(BaseCheck):
         quote_char = quote_char_for_dialect(context.dialect)
         existing_columns = context.get_table_columns()
         for column_name in self.columns:
-            validate_column_name(column_name)
+            validate_sql_identifier(column_name)
             quote_column(column_name, quote_char=quote_char)
             if column_name not in existing_columns:
                 raise CheckValidationError(
@@ -211,7 +211,7 @@ class NumericBaselineDriftCheck(BaseCheck):
         drift_events_payload: list[dict[str, Any]] = []
 
         for column_name in self.columns:
-            validate_column_name(column_name)
+            validate_sql_identifier(column_name)
             quoted_col = quote_column(column_name, quote_char=quote_char)
             baseline_mean = baseline_means.get(column_name)
             if baseline_mean is None:
@@ -328,7 +328,7 @@ class NumericBaselineDriftCheck(BaseCheck):
 
         return (
             CheckStatus.FAILED,
-            ReasonCode.DRIFT_EXCEEDED,
+            ReasonCode.DRIFT_DETECTED,
             (
                 f"Detected statistical drift in {len(drifted_columns)} "
                 f"of {len(evaluated_columns)} evaluated column(s)."
