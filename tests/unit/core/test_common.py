@@ -224,13 +224,15 @@ class TestCoreEnumsAndExitConversion:
             "NULL_THRESHOLD_EXCEEDED",
             "DUPLICATES_FOUND",
             "SCHEMA_CHANGED",
-            "DRIFT_EXCEEDED",
+            "DRIFT_DETECTED",
             "ROW_COUNT_OUT_OF_BOUNDS",
             "COLUMN_MISSING",
             "UNAPPROVED_VALUE_FOUND",
             "SPELLING_CLUSTERS_DETECTED",
             "TYPOGRAPHICAL_NEAR_MATCH",
             "PATTERN_ANOMALIES_FOUND",
+            "DATASET_NOT_FOUND",
+            "CONFIGURATION_INVALID",
         }
         actual_names = {m.name for m in ReasonCode}
         assert expected_failed.issubset(actual_names)

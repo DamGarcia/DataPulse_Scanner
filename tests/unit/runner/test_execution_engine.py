@@ -1,0 +1,465 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, cast
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+import pytest
+
+from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_result import CheckResult, Run
+from datapulse.core.common import CheckStatus, ExitCode, ReasonCode, Severity
+from datapulse.core.schema_baseline import (
+    BaselineOrigin,
+    ColumnSchema,
+    DriftEvent,
+    SchemaBaseline,
+)
+from datapulse.execution.sources.duckdb_source import (
+    DatabasePathPolicy,
+    DatabaseProvenancePolicy,
+    SqlAuthorTrustLevel,
+    SqlExecutionPolicy,
+)
+from datapulse.ledger.audit_ledger import (
+    BaselineConflictError as LedgerBaselineConflictError,
+)
+from datapulse.runner import execution_engine as ee_mod
+from datapulse.runner.execution_engine import (
+    _MAX_BASELINE_CONFLICT_RETRIES,
+    ExecutionEngine,
+)
+from datapulse.spec.specifications import (
+    CrossTableComparisonCheckSpec,
+    DuckDBDatasetSpec,
+    NotNullCheckSpec,
+    PluginCheckSpec,
+    SuiteSpec,
+)
+
+# Test method, class, and local helper docstrings are not required by this suite.
+# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
+# ruff: noqa: D101, D102, D103, D107, D105
+
+def _make_baseline(
+    *,
+    dataset_name: str = "orders_ds",
+    version: int = 1,
+    origin: BaselineOrigin = BaselineOrigin.AUTO_FIRST_RUN,
+    created_by: str = "profiler",
+    source_run_id: Any = None,
+) -> SchemaBaseline:
+    return SchemaBaseline(
+        dataset_name=dataset_name,
+        version=version,
+        origin=origin,
+        columns=(ColumnSchema(name="id", dtype="BIGINT", stats={}),),
+        created_at=datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC),
+        created_by=created_by,
+        source_run_id=source_run_id,
+    )
+
+
+def _make_check_cls(
+    recorded: dict[str, Any],
+    behavior: Callable[[Any], CheckResult] | None = None,
+) -> type[BaseCheck]:
+    class _Check(BaseCheck):
+        @classmethod
+        def from_spec(cls, spec: Any, **kwargs: Any):
+            recorded["spec"] = spec
+            recorded["kwargs"] = kwargs
+            return cls(name="chk_ok", severity=Severity.CRITICAL)
+
+        def evaluate(self, context: Any) -> CheckResult:
+            recorded["evaluated"] = True
+            if behavior is not None:
+                return behavior(context)
+            return CheckResult(
+                check_name="chk_ok",
+                check_type="not_null",
+                severity=Severity.CRITICAL,
+                status=CheckStatus.PASSED,
+                reason_code=None,
+                message="ok",
+                metrics={},
+                duration_ms=1,
+            )
+
+    return _Check
+
+
+class _DictRegistry:
+    def __init__(self, handlers: dict[str, Any]) -> None:
+        self._handlers = handlers
+
+    def resolve(self, check_type: str) -> Any:
+        if check_type not in self._handlers:
+            raise KeyError(check_type)
+        return self._handlers[check_type]
+
+
+def _make_suite(
+    *,
+    suite_name: str = "orders_suite",
+    dataset_name: str = "orders_ds",
+    table_name: str | None = "raw_orders",
+    sql_query: str | None = None,
+    checks: tuple[Any, ...] | None = None,
+) -> SuiteSpec:
+    ds = DuckDBDatasetSpec(
+        name=dataset_name,
+        table_name=table_name,
+        sql_query=sql_query,
+    )
+    return SuiteSpec(
+        name=suite_name,
+        dataset=ds,
+        checks=checks
+        or (
+            NotNullCheckSpec(
+                name="chk_not_null",
+                type="not_null",
+                columns=("id",),
+                severity=Severity.CRITICAL,
+            ),
+        ),
+    )
+
+
+def _patch_unit_execution(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        ee_mod.QualityGateExecutionContext,
+        "initialize_context",
+        staticmethod(MagicMock),
+    )
+    monkeypatch.setattr(
+        ee_mod,
+        "execute_with_timeout",
+        lambda con, op, *, max_execution_seconds: op(con),
+    )
+
+
+class TestEngineInitAndDeps:
+    def test_defaults_and_approved_values_normalization(self) -> None:
+        engine = ExecutionEngine(
+            approved_values_by_check={"cmp": ["A", 2]}  # pyright: ignore[reportArgumentType]
+        )
+
+        assert engine.schema_baseline is None
+        assert engine.baseline_store is None
+        assert engine.audit_ledger is None
+        assert engine.baseline_created_by == "orchestrator_engine"
+        assert engine.approved_values_by_check == {"cmp": ("A", "2")}
+        assert engine.author_trust_level == SqlAuthorTrustLevel.UNTRUSTED_USER
+
+    def test_build_runtime_deps_precedence_and_cross_table(self) -> None:
+        engine_base = _make_baseline(version=1)
+        active_base = _make_baseline(version=3)
+        engine = ExecutionEngine(
+            schema_baseline=engine_base,
+            approved_values_by_check={"cmp1": ["v1"]},
+        )
+        cmp_spec = CrossTableComparisonCheckSpec(
+            name="cmp1",
+            type="cross_table_comparison",
+            baseline_table="ref_tbl",
+            join_keys=("id",),
+            compare_columns=("val",),
+        )
+        nn_spec = NotNullCheckSpec(name="cmp1", type="not_null", columns=("val",))
+
+        assert engine._build_runtime_deps(cmp_spec, active_baseline=active_base) == {
+            "schema_baseline": active_base,
+            "approved_values": ("v1",),
+        }
+        assert engine._build_runtime_deps(nn_spec) == {"schema_baseline": engine_base}
+
+
+class TestBaselineSpecHashAndDrift:
+    def test_resolve_baseline_precedence_and_first_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        explicit = _make_baseline(version=10)
+        ledger = MagicMock()
+        store = MagicMock()
+        engine = ExecutionEngine(
+            schema_baseline=explicit, baseline_store=store, audit_ledger=ledger
+        )
+
+        assert engine._resolve_baseline("orders_ds", MagicMock()) == (explicit, False)
+        ledger.latest_baseline.assert_not_called()
+        store.get_latest.assert_not_called()
+
+        ledger_only = ExecutionEngine(audit_ledger=ledger)
+        ledger.latest_baseline.return_value = None
+        created = _make_baseline(version=1, created_by="actor_x")
+        monkeypatch.setattr(
+            ee_mod, "build_first_run_baseline", MagicMock(return_value=created)
+        )
+
+        resolved, is_new = ledger_only._resolve_baseline("orders_ds", MagicMock())
+        assert resolved == created
+        assert is_new is True
+
+    def test_calculate_spec_hash_is_deterministic(self) -> None:
+        s1 = _make_suite(table_name="t_a")
+        s2 = _make_suite(table_name="t_a")
+        s3 = _make_suite(table_name="t_b")
+
+        expected = hashlib.sha256(
+            json.dumps(s1.model_dump(mode="json"), sort_keys=True).encode("utf-8")
+        ).hexdigest()
+
+        assert ExecutionEngine._calculate_spec_hash(s1) == expected
+        assert ExecutionEngine._calculate_spec_hash(s1) == ExecutionEngine._calculate_spec_hash(s2)
+        assert ExecutionEngine._calculate_spec_hash(s1) != ExecutionEngine._calculate_spec_hash(s3)
+
+    def test_extract_drift_events_filters_invalid_and_non_failed(self) -> None:
+        now = datetime.now(UTC)
+        run_id = uuid4()
+        baseline = _make_baseline(version=4)
+        failed = CheckResult(
+            check_name="drift_chk",
+            check_type="drift",
+            severity=Severity.CRITICAL,
+            status=CheckStatus.FAILED,
+            reason_code=ReasonCode.DRIFT_DETECTED,
+            message="drift",
+            metrics={
+                "drift_events": [
+                    {"column_name": "col1", "metric": "psi", "observed": 0.5, "threshold": 0.2},
+                    {"column_name": "col2", "metric": "psi", "observed": True, "threshold": 0.2},
+                    {"column_name": "col3", "metric": "psi", "observed": 0.3, "threshold": 0.2, "baseline_version": 2},
+                ]
+            },
+            duration_ms=3,
+        )
+        passed = CheckResult(
+            check_name="pass_chk",
+            check_type="drift",
+            severity=Severity.CRITICAL,
+            status=CheckStatus.PASSED,
+            reason_code=None,
+            message="ok",
+            metrics={
+                "drift_events": [
+                    {"column_name": "col4", "metric": "psi", "observed": 0.9, "threshold": 0.2}
+                ]
+            },
+            duration_ms=1,
+        )
+        run = Run(
+            run_id=run_id,
+            suite_name="s",
+            dataset_name="orders_ds",
+            spec_sha256="a" * 64,
+            started_at=now,
+            finished_at=now,
+            overall_status=CheckStatus.FAILED,
+            exit_code=ExitCode.CHECKS_FAILED,
+            results=(failed, passed),
+        )
+
+        assert ExecutionEngine._extract_drift_events(run, None) == []
+        events = ExecutionEngine._extract_drift_events(run, baseline)
+        assert len(events) == 2
+        assert isinstance(events[0], DriftEvent)
+        assert events[0].baseline_version == 4
+        assert events[1].baseline_version == 2
+
+
+class TestPoliciesAndEvaluateSpec:
+    @pytest.mark.parametrize(
+        ("trust_level", "policy"),
+        [
+            (
+                SqlAuthorTrustLevel.UNTRUSTED_USER,
+                SqlExecutionPolicy(allow_custom_sql=True),
+            ),
+            (
+                SqlAuthorTrustLevel.DEVELOPER_AUTHORED,
+                SqlExecutionPolicy(allow_custom_sql=False),
+            ),
+        ],
+    )
+    def test_enforce_pre_execution_policies_rejects_unauthorized_sql(
+        self, trust_level: SqlAuthorTrustLevel, policy: SqlExecutionPolicy
+    ) -> None:
+        spec = DuckDBDatasetSpec(name="ds_sql", sql_query="SELECT 1")
+        engine = ExecutionEngine(sql_policy=policy, author_trust_level=trust_level)
+
+        with pytest.raises(PermissionError):
+            engine._enforce_pre_execution_policies(spec, MagicMock())
+
+    def test_enforce_pre_execution_policies_rejects_disallowed_read_write_db(
+        self, tmp_path: Path
+    ) -> None:
+        db_path = tmp_path / "ext.duckdb"
+        db_path.write_bytes(b"data")
+        spec = DuckDBDatasetSpec(
+            name="ds_rw", table_name="tbl", database=db_path, read_only=False
+        )
+        engine = ExecutionEngine(
+            path_policy=DatabasePathPolicy(approved_directories=(tmp_path,)),
+            provenance_policy=DatabaseProvenancePolicy(
+                allow_external_databases=True,
+                allow_read_write_attach=False,
+                require_approved_producer=False,
+                require_sha256_verification=False,
+            ),
+        )
+
+        with pytest.raises(PermissionError):
+            engine._enforce_pre_execution_policies(spec, MagicMock())
+
+    def test_evaluate_spec_handles_unknown_invalid_class_and_plugin_error(self) -> None:
+        class _BadPlugin(BaseCheck):
+            @classmethod
+            def from_spec(cls, spec: Any, **kwargs: Any):
+                raise RuntimeError("boom")
+
+            def evaluate(self, context: Any) -> CheckResult:
+                raise AssertionError("unreachable")
+
+        engine = ExecutionEngine(
+            registry=cast(
+                Any, _DictRegistry({"not_null": object, "bad_plug": _BadPlugin})
+            )
+        )
+
+        r_unknown = engine._evaluate_spec(
+            PluginCheckSpec(name="p1", type="unknown_type"), MagicMock()
+        )
+        assert r_unknown.status is CheckStatus.ERROR
+        assert r_unknown.reason_code == ReasonCode.UNKNOWN_CHECK_TYPE
+
+        r_invalid_cls = engine._evaluate_spec(
+            NotNullCheckSpec(name="n1", type="not_null", columns=("id",)), MagicMock()
+        )
+        assert r_invalid_cls.status is CheckStatus.ERROR
+        assert r_invalid_cls.reason_code == ReasonCode.ENGINE_ERROR
+
+        r_plug_err = engine._evaluate_spec(
+            PluginCheckSpec(name="p2", type="bad_plug"), MagicMock()
+        )
+        assert r_plug_err.status is CheckStatus.ERROR
+        assert r_plug_err.reason_code == ReasonCode.PLUGIN_LOAD_FAILED
+
+
+class TestExecuteSuiteAndLedger:
+    def test_dataset_override_and_ledger_persistence(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_unit_execution(monkeypatch)
+        recorded: dict[str, Any] = {}
+        chk_cls = _make_check_cls(recorded)
+        created = _make_baseline(version=1)
+        monkeypatch.setattr(
+            ee_mod, "build_first_run_baseline", MagicMock(return_value=created)
+        )
+        ledger = MagicMock()
+        ledger.latest_baseline.return_value = None
+
+        engine = ExecutionEngine(
+            registry=cast(Any, _DictRegistry({"not_null": chk_cls})),
+            loader_registry=cast(Any, MagicMock()),
+            audit_ledger=ledger,
+        )
+        suite = _make_suite(dataset_name="base_ds", table_name="base_tbl")
+        override = DuckDBDatasetSpec(name="ovr_ds", table_name="ovr_tbl")
+
+        run = engine.execute_suite(suite, dataset_spec=override)
+
+        assert run.dataset_name == "ovr_ds"
+        _, kw = ledger.record_validation_run.call_args
+        assert kw["new_baseline"].source_run_id == run.run_id
+
+    def test_conflict_retry_success_exhaustion_and_missing_winner(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_unit_execution(monkeypatch)
+        recorded: dict[str, Any] = {}
+        chk_cls = _make_check_cls(recorded)
+        initial = _make_baseline(version=1)
+        winner = _make_baseline(version=2)
+        monkeypatch.setattr(
+            ee_mod, "build_first_run_baseline", MagicMock(return_value=initial)
+        )
+
+        # 1. Retry succeeds with winner baseline
+        ledger_ok = MagicMock()
+        ledger_ok.latest_baseline.side_effect = [None, winner]
+        ledger_ok.record_validation_run.side_effect = [
+            LedgerBaselineConflictError("race"),
+            None,
+        ]
+        eng_ok = ExecutionEngine(
+            registry=cast(Any, _DictRegistry({"not_null": chk_cls})),
+            loader_registry=cast(Any, MagicMock()),
+            audit_ledger=ledger_ok,
+        )
+        eng_ok.execute_suite(_make_suite())
+        assert recorded["kwargs"]["schema_baseline"] == winner
+
+        # 2. Retry fails when winner is None
+        ledger_none = MagicMock()
+        ledger_none.latest_baseline.side_effect = [None, None]
+        ledger_none.record_validation_run.side_effect = LedgerBaselineConflictError("race")
+        eng_none = ExecutionEngine(
+            registry=cast(Any, _DictRegistry({"not_null": chk_cls})),
+            loader_registry=cast(Any, MagicMock()),
+            audit_ledger=ledger_none,
+        )
+        with pytest.raises(LedgerBaselineConflictError):
+            eng_none.execute_suite(_make_suite())
+
+        # 3. Exhausts _MAX_BASELINE_CONFLICT_RETRIES
+        ledger_exp = MagicMock()
+        ledger_exp.latest_baseline.side_effect = [None, winner, winner]
+        ledger_exp.record_validation_run.side_effect = LedgerBaselineConflictError("race")
+        eng_exp = ExecutionEngine(
+            registry=cast(Any, _DictRegistry({"not_null": chk_cls})),
+            loader_registry=cast(Any, MagicMock()),
+            audit_ledger=ledger_exp,
+        )
+        with pytest.raises(LedgerBaselineConflictError):
+            eng_exp.execute_suite(_make_suite())
+        assert ledger_exp.record_validation_run.call_count == _MAX_BASELINE_CONFLICT_RETRIES
+
+    def test_timestamps_and_spec_sha256_on_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _patch_unit_execution(monkeypatch)
+        recorded: dict[str, Any] = {}
+        chk_cls = _make_check_cls(recorded)
+
+        t0 = datetime(2026, 12, 5, 12, 0, 0, tzinfo=UTC)
+        t1 = t0 + timedelta(seconds=1)
+        t2 = t0 + timedelta(seconds=3)
+        seq = iter([t0, t1, t2])
+
+        class _Clock:
+            @staticmethod
+            def now(tz: Any = None) -> datetime:
+                _ = tz
+                return next(seq)
+
+        monkeypatch.setattr(ee_mod, "datetime", _Clock)
+        suite = _make_suite(suite_name="s_meta", dataset_name="d_meta")
+        engine = ExecutionEngine(
+            registry=cast(Any, _DictRegistry({"not_null": chk_cls})),
+            loader_registry=cast(Any, MagicMock()),
+        )
+
+        run = engine.execute_suite(suite)
+        assert run.suite_name == "s_meta"
+        assert run.dataset_name == "d_meta"
+        assert run.spec_sha256 == ExecutionEngine._calculate_spec_hash(suite)
+        assert run.started_at == t1
+        assert run.finished_at == t2
