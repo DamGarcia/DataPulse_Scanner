@@ -320,16 +320,18 @@ class TestConstruction:
 
     def test_column_names_are_stripped_after_validation(self, monkeypatch):
         # Validator is neutralised so this isolates the `.strip()` in __init__
-        # from whatever whitespace policy validate_column_name enforces.
+        # from whatever whitespace policy validate_sql_identifier enforces.
         monkeypatch.setattr(
-            numeric_drift_module, "validate_column_name", lambda _name: None
+            numeric_drift_module, "validate_sql_identifier", lambda _name: None
         )
         check = NumericBaselineDriftCheck(columns=["  score ", "latency"])
         assert check.columns == ["score", "latency"]
 
     def test_each_column_is_validated_at_construction(self, monkeypatch):
         seen: list[str] = []
-        monkeypatch.setattr(numeric_drift_module, "validate_column_name", seen.append)
+        monkeypatch.setattr(
+            numeric_drift_module, "validate_sql_identifier", seen.append
+        )
         NumericBaselineDriftCheck(columns=["a", "b"])
         assert seen == ["a", "b"]
 
@@ -734,7 +736,7 @@ class TestRunCheck:
             threshold=0.15,
         ).run_check(ctx)
 
-        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_EXCEEDED)
+        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_DETECTED)
         assert message == "Detected statistical drift in 1 of 1 evaluated column(s)."
         assert metrics["drifted_column_count"] == 1
         # Per-column dicts are keyed by the quoted identifier, not the raw name.
@@ -761,7 +763,7 @@ class TestRunCheck:
 
         status, reason, _, metrics = make_check(columns=["score"]).run_check(ctx)
 
-        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_EXCEEDED)
+        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_DETECTED)
         assert metrics["drifted_columns"]['"score"']["relative_drift"] == pytest.approx(
             0.5
         )
@@ -785,7 +787,7 @@ class TestRunCheck:
             ctx
         )
 
-        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_EXCEEDED)
+        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_DETECTED)
 
     def test_int_threshold_is_normalised_to_float_in_metrics(self, con, make_check):
         create_view(con, "SELECT 150.0 AS score")
@@ -844,7 +846,7 @@ class TestRunCheck:
             columns=["score"], schema_baseline=base, threshold=1000.0
         ).run_check(ctx)
 
-        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_EXCEEDED)
+        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_DETECTED)
         drifted = metrics["drifted_columns"]['"score"']
         assert drifted["drift_reason"] == "zero_baseline_transition"
         assert drifted["relative_drift"] is None
@@ -892,7 +894,7 @@ class TestRunCheck:
             columns=["stable", "shifted"], schema_baseline=base
         ).run_check(ctx)
 
-        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_EXCEEDED)
+        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_DETECTED)
         assert message == "Detected statistical drift in 1 of 2 evaluated column(s)."
         assert metrics["evaluated_columns"] == ['"stable"', '"shifted"']
         assert metrics["evaluated_column_count"] == 2
@@ -969,7 +971,7 @@ class TestRunCheck:
             columns=["known_col", "unprofiled_col"], schema_baseline=base
         ).run_check(ctx)
 
-        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_EXCEEDED)
+        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_DETECTED)
         # Skipped columns do not count toward the "evaluated" denominator.
         assert message == "Detected statistical drift in 1 of 1 evaluated column(s)."
         assert metrics["columns_without_baseline"] == ["unprofiled_col"]
@@ -1384,7 +1386,7 @@ class TestEvaluateOutcomes:
         assert_check_outcome(
             result,
             status=CheckStatus.FAILED,
-            reason_code=ReasonCode.DRIFT_EXCEEDED,
+            reason_code=ReasonCode.DRIFT_DETECTED,
         )
         assert result.metrics["drifted_column_count"] == 1
         assert result.metrics["drift_events"][0]["column_name"] == "score"
@@ -1548,7 +1550,7 @@ class TestEvaluateOutcomes:
         assert_check_outcome(
             result,
             status=CheckStatus.FAILED,
-            reason_code=ReasonCode.DRIFT_EXCEEDED,
+            reason_code=ReasonCode.DRIFT_DETECTED,
         )
         assert CheckResult.model_validate_json(result.model_dump_json()) == result
 
@@ -1607,7 +1609,7 @@ class TestAgainstRealDuckDB:
         assert_check_outcome(
             bad_res,
             status=CheckStatus.FAILED,
-            reason_code=ReasonCode.DRIFT_EXCEEDED,
+            reason_code=ReasonCode.DRIFT_DETECTED,
         )
         # Quoted-key / raw-name contract holds end to end, not just in unit stubs.
         assert list(bad_res.metrics["drifted_columns"]) == ['"confidence_score"']
@@ -1633,7 +1635,7 @@ class TestAgainstRealDuckDB:
         assert_check_outcome(
             result,
             status=CheckStatus.FAILED,
-            reason_code=ReasonCode.DRIFT_EXCEEDED,
+            reason_code=ReasonCode.DRIFT_DETECTED,
         )
         assert result.metrics["evaluated_column_count"] == 2
         assert list(result.metrics["drifted_columns"]) == ['"shifted"']
