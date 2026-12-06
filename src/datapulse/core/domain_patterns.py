@@ -26,16 +26,20 @@ from datapulse.core.sql_utils import IDENTIFIER_PATTERN
 __all__ = [
     "CRITERIA_SYMBOLS_PATTERN",
     "DATE_FORMAT_PATTERNS",
+    "DECIMAL_TWO_PLACE_PATTERN",
     "EMBEDDED_UOM_PATTERN",
     "MISSING_UOM_SPACE_PATTERN",
     "IDENTIFIER_PATTERN",
     "MDY_DATE_FORMAT",
     "MDY_DATE_PATTERN",
     "MULTI_SPACE_PATTERN",
+    "NUMERIC_VALUE_PATTERN",
     "RE_CRITERIA_SYMBOLS",
+    "RE_DECIMAL_TWO_PLACE",
     "RE_EMBEDDED_UOM",
     "RE_MISSING_UOM_SPACE",
     "RE_MULTI_SPACE",
+    "RE_NUMERIC_VALUE",
     "RE_SLASH_SPACING",
     "RE_SPECIAL_CHAR",
     "RE_SURROUNDING_WHITESPACE",
@@ -45,13 +49,14 @@ __all__ = [
     "SURROUNDING_WHITESPACE_PATTERN",
     "detect_date_format",
     "inspect_special_characters",
+    "is_numeric_sql_type",
     "is_valid_mdy_date",
 ]
 
 logger = logging.getLogger(__name__)
 
 # =====================================================================
-# 1. Canonical Raw Regex Strings (Single Source of Truth: SQL & Python)
+# Canonical Raw Regex Strings (Single Source of Truth: SQL & Python)
 # =====================================================================
 # Keep patterns strictly compatible with both RE2 (DuckDB/Photon) and Java regex (Databricks).
 MULTI_SPACE_PATTERN: str = r"\s{2,}"
@@ -59,6 +64,10 @@ SURROUNDING_WHITESPACE_PATTERN: str = r"^\s+|\s+$"
 SPECIAL_CHAR_PATTERN: str = r"[^a-zA-Z0-9\s\-_.]"
 EMBEDDED_UOM_PATTERN: str = r"(?i)\b\d+(\.\d+)?\s+(mg|ml|kg|g|mcg|l)\b"
 MISSING_UOM_SPACE_PATTERN: str = r"(?i)\b\d+(\.\d+)?\s*(mg|ml|kg|g|mcg|l)\b"
+
+# Numerical domain patterns derived from expected numeric inputs (e.g., 99.92)
+NUMERIC_VALUE_PATTERN: str = r"^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$"
+DECIMAL_TWO_PLACE_PATTERN: str = r"^[+-]?\d+(?:\.\d{1,2})?$"
 
 # Literal UTF-8 symbols (>=, <=, en-dash) are portable across Python, DuckDB RE2, and Java regex.
 CRITERIA_SYMBOLS_PATTERN: str = r"[≥≤–]|\d\s+%"
@@ -70,18 +79,20 @@ MDY_DATE_FORMAT: str = "%d/%m/%Y"
 MDY_DATE_PATTERN: str = r"^\d{1,2}/\d{1,2}/\d{4}$"
 
 # =====================================================================
-# 2. Pre-Compiled Python Patterns (Derived from Canonical Strings)
+# Pre-Compiled Python Patterns (Derived from Canonical Strings)
 # =====================================================================
 RE_MULTI_SPACE: re.Pattern[str] = re.compile(MULTI_SPACE_PATTERN)
 RE_SURROUNDING_WHITESPACE: re.Pattern[str] = re.compile(SURROUNDING_WHITESPACE_PATTERN)
 RE_SPECIAL_CHAR: re.Pattern[str] = re.compile(SPECIAL_CHAR_PATTERN)
 RE_EMBEDDED_UOM: re.Pattern[str] = re.compile(EMBEDDED_UOM_PATTERN)
 RE_MISSING_UOM_SPACE: re.Pattern[str] = re.compile(MISSING_UOM_SPACE_PATTERN)
+RE_NUMERIC_VALUE: re.Pattern[str] = re.compile(NUMERIC_VALUE_PATTERN)
+RE_DECIMAL_TWO_PLACE: re.Pattern[str] = re.compile(DECIMAL_TWO_PLACE_PATTERN)
 RE_CRITERIA_SYMBOLS: re.Pattern[str] = re.compile(CRITERIA_SYMBOLS_PATTERN)
 RE_SLASH_SPACING: re.Pattern[str] = re.compile(SLASH_SPACING_PATTERN)
 
 # =====================================================================
-# 3. Date Format Classification & Typography Lookup Tables
+# Date Format Classification & Typography Lookup Tables
 # =====================================================================
 # Structural format recognition only; does not guarantee valid calendar dates (e.g., Feb 30).
 DATE_FORMAT_PATTERNS: dict[str, re.Pattern[str]] = {
@@ -107,10 +118,43 @@ SPECIAL_CHARACTER_FLAGS: dict[str, str] = {
     "\u00a0": "non-breaking space",
 }
 
+_SQL_NUMERIC_TYPES: frozenset[str] = frozenset(
+    {
+        "TINYINT",
+        "SMALLINT",
+        "INTEGER",
+        "BIGINT",
+        "HUGEINT",
+        "REAL",
+        "DOUBLE",
+        "FLOAT",
+        "DECIMAL",
+        "NUMERIC",
+    }
+)
+
+_NUMERIC_TYPE_ALIASES: dict[str, str] = {
+    "INT": "INTEGER",
+    "LONG": "BIGINT",
+    "NUMERIC": "DECIMAL",
+    "DOUBLE PRECISION": "DOUBLE",
+    "FLOAT8": "DOUBLE",
+}
+
 
 # =====================================================================
-# 4. Pure Python Validation & Classification Helpers
+# Pure Python Validation & Classification Helpers
 # =====================================================================
+def is_numeric_sql_type(dtype: str | None) -> bool:
+    """Return True when a SQL or catalog column data type represents a numeric type."""
+    if not isinstance(dtype, str) or not dtype.strip():
+        return False
+    normalized = " ".join(dtype.upper().strip().split())
+    base = normalized.split("(", 1)[0].strip()
+    canonical = _NUMERIC_TYPE_ALIASES.get(base, base)
+    return canonical in _SQL_NUMERIC_TYPES
+
+
 def is_valid_mdy_date(value: str) -> bool:
     """Validate whether a string represents a real calendar date in DD/MM/YYYY format.
 
