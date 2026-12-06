@@ -247,7 +247,7 @@ class TestCheckResultReasonValidation:
             ),
             (
                 CheckStatus.FAILED,
-                ReasonCode.DRIFT_EXCEEDED,
+                ReasonCode.DRIFT_DETECTED,
             ),
             (
                 CheckStatus.FAILED,
@@ -329,7 +329,7 @@ class TestCheckResultReasonValidation:
             ),
             (
                 CheckStatus.ERROR,
-                ReasonCode.DRIFT_EXCEEDED,
+                ReasonCode.DRIFT_DETECTED,
             ),
         ],
     )
@@ -518,7 +518,7 @@ class TestDeriveExitCode:
                 check_name="critical_check",
                 severity=Severity.CRITICAL,
                 status=CheckStatus.FAILED,
-                reason_code=ReasonCode.DRIFT_EXCEEDED,
+                reason_code=ReasonCode.DRIFT_DETECTED,
             ),
         ]
 
