@@ -7,9 +7,9 @@ from typing import Any
 
 import duckdb
 
+from datapulse.context.sources.csv_source import CsvDatasetSource
+from datapulse.context.sources.duckdb_source import DuckDBDatasetSource
 from datapulse.core.registry import BaseRegistry
-from datapulse.execution.sources.csv_source import CsvDatasetSource
-from datapulse.execution.sources.duckdb_source import DuckDBDatasetSource
 from datapulse.spec.specifications import (
     BaseDatasetSpec,
     CsvDatasetSpec,
