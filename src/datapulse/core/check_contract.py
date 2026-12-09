@@ -13,6 +13,7 @@ from typing import Any, Self
 
 from pydantic import TypeAdapter
 
+from datapulse.context.runtime_execution_context import QualityGateExecutionContext
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckResultError,
@@ -28,7 +29,6 @@ from datapulse.core.check_telemetry import (
     to_json_value,
 )
 from datapulse.core.common import CheckStatus, Identifier, ReasonCode, Severity
-from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, PluginCheckSpec
 
 # Built once at import time: TypeAdapter construction compiles a validator, which is

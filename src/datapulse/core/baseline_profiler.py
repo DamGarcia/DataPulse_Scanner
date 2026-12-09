@@ -15,7 +15,7 @@ from datapulse.core.schema_baseline import BaselineOrigin, ColumnSchema, SchemaB
 from datapulse.core.sql_utils import quote_column
 
 if TYPE_CHECKING:
-    from datapulse.execution.runtime_execution_context import (
+    from datapulse.context.runtime_execution_context import (
         QualityGateExecutionContext,
     )
 
