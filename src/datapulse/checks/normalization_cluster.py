@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from difflib import SequenceMatcher
 from typing import Any, Self
 
+from datapulse.context.runtime_execution_context import QualityGateExecutionContext
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
@@ -25,8 +26,11 @@ from datapulse.core.sql_utils import (
     quote_column,
     validate_sql_identifier,
 )
-from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
-from datapulse.spec.specifications import CheckSpec, ClusterDetectionCheckSpec
+from datapulse.spec.specifications import (
+    DEFAULT_MAX_OFFENDING_VALUES,
+    CheckSpec,
+    ClusterDetectionCheckSpec,
+)
 
 CLUSTER_EXCLUDE_FIELDS: frozenset[str] = frozenset(
     {"uom", "timepoint", "batch_number", "subbatch_number"}
@@ -62,7 +66,8 @@ class NormalizationClusterCheck(BaseCheck):
         columns: ColumnName | Sequence[ColumnName],
         name: str = "cluster_detection",
         severity: Severity = Severity.CRITICAL,
-        include_cluster_values: bool = False,
+        include_cluster_values: bool = True,
+        max_offending_values: int = DEFAULT_MAX_OFFENDING_VALUES,
         min_similarity_ratio: float = DEFAULT_MIN_SIMILARITY_RATIO,
         max_distinct_threshold: int = 2000,
     ) -> None:
@@ -75,6 +80,7 @@ class NormalizationClusterCheck(BaseCheck):
             raise
 
         self.include_cluster_values = include_cluster_values
+        self.max_offending_values = max_offending_values
         self.min_similarity_ratio = min_similarity_ratio
         self.max_distinct_threshold = max_distinct_threshold
 
@@ -87,24 +93,6 @@ class NormalizationClusterCheck(BaseCheck):
         normalized = re.sub(r"\s+", " ", normalized)
 
         return normalized.casefold().strip()
-
-    def _has_low_variant_similarity(self, variants: list[str]) -> bool:
-        """Return whether any pair of variants falls below the similarity threshold."""
-        for index, variant in enumerate(variants):
-            left = variant.casefold()
-
-            for right_variant in variants[index + 1 :]:
-                if (
-                    SequenceMatcher(
-                        None,
-                        left,
-                        right_variant.casefold(),
-                    ).ratio()
-                    < self.min_similarity_ratio
-                ):
-                    return True
-
-        return False
 
     def _validate_configuration(self, quote_char: str = '"') -> None:
         """Validate column identifiers and check-specific configuration."""
@@ -129,15 +117,23 @@ class NormalizationClusterCheck(BaseCheck):
                 self.max_distinct_threshold,
                 field_name="max_distinct_threshold",
             )
-
             if self.max_distinct_threshold < 2:
                 raise ValueError(
                     "max_distinct_threshold must be an integer greater than 1."
                 )
-
         except (TypeError, ValueError) as exc:
             self.logger.error(NormalizationClusterEvent.CONFIGURATION_INVALID.value)
             raise CheckConfigurationError(str(exc)) from exc
+
+        if (
+            isinstance(self.max_offending_values, bool)
+            or not isinstance(self.max_offending_values, int)
+            or not (1 <= self.max_offending_values <= 100)
+        ):
+            self.logger.error(NormalizationClusterEvent.CONFIGURATION_INVALID.value)
+            raise CheckConfigurationError(
+                "max_offending_values must be an integer between 1 and 100."
+            )
 
         if (
             isinstance(self.min_similarity_ratio, bool)
@@ -162,13 +158,14 @@ class NormalizationClusterCheck(BaseCheck):
                 f"got {type(spec).__name__}."
             )
 
-        cls._validate_runtime_deps(runtime_deps)
+        cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
 
         return cls(
             name=spec.name,
             severity=spec.severity,
             columns=spec.columns,
             include_cluster_values=spec.include_cluster_values,
+            max_offending_values=spec.max_offending_values,
             min_similarity_ratio=spec.min_similarity_ratio,
             max_distinct_threshold=spec.max_distinct_threshold,
         )
@@ -199,7 +196,7 @@ class NormalizationClusterCheck(BaseCheck):
         context: QualityGateExecutionContext,
         column: str,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        """Inspect one column and return its detected clusters and metrics."""
+        """Inspect one column and return its detected clusters, offending values, and metrics."""
         relation_sql = context.format_relation()
         quote_char = quote_char_for_dialect(context.dialect)
         column_sql = quote_column(column, strict_naming=False, quote_char=quote_char)
@@ -281,6 +278,7 @@ class NormalizationClusterCheck(BaseCheck):
             )
 
         detected_clusters: list[dict[str, Any]] = []
+        all_offending_values: list[dict[str, Any]] = []
 
         for normalized_key in sorted(normalized_values_by_key):
             group = normalized_values_by_key[normalized_key]
@@ -288,10 +286,38 @@ class NormalizationClusterCheck(BaseCheck):
             if len(group) < 2:
                 continue
 
-            variants = [item["value"] for item in group]
+            # Select canonical variant by highest row count, tie-breaking deterministically.
+            ordered_group = sorted(
+                group,
+                key=lambda item: (-int(item["count"]), str(item["value"])),
+            )
+            canonical_item = ordered_group[0]
+            canonical_value = str(canonical_item["value"])
+            non_canonical_items = ordered_group[1:]
 
-            if self._has_low_variant_similarity(variants):
-                continue
+            variants = [str(item["value"]) for item in ordered_group]
+            safe_canonical = sanitize_text(canonical_value, max_len=256)
+
+            for item in non_canonical_items:
+                raw_member = str(item["value"])
+                similarity = round(
+                    SequenceMatcher(
+                        None,
+                        raw_member.casefold(),
+                        canonical_value.casefold(),
+                    ).ratio(),
+                    3,
+                )
+                all_offending_values.append(
+                    {
+                        "value_a": sanitize_text(raw_member, max_len=256),
+                        "value_b": safe_canonical,
+                        "count": int(item["count"]),
+                        "similarity": similarity,
+                        "is_outlier": similarity < self.min_similarity_ratio,
+                        "normalized_key": sanitize_text(normalized_key, max_len=256),
+                    }
+                )
 
             cluster: dict[str, Any] = {
                 "column": column,
@@ -299,6 +325,7 @@ class NormalizationClusterCheck(BaseCheck):
                     normalized_key,
                     max_len=256,
                 ),
+                "canonical_value": safe_canonical,
                 "variant_count": len(group),
                 "total_rows": sum(item["count"] for item in group),
             }
@@ -311,9 +338,11 @@ class NormalizationClusterCheck(BaseCheck):
             detected_clusters.append(cluster)
 
         total_variants = sum(cluster["variant_count"] for cluster in detected_clusters)
-
         reported = detected_clusters[: self.MAX_REPORTED_CLUSTERS]
         truncated = len(detected_clusters) > self.MAX_REPORTED_CLUSTERS
+
+        bounded_offending = all_offending_values[: self.max_offending_values]
+        total_found = len(all_offending_values)
 
         column_metrics: dict[str, Any] = {
             "unique_values_inspected": len(value_counts),
@@ -323,6 +352,9 @@ class NormalizationClusterCheck(BaseCheck):
             "truncated_cluster_report": truncated,
             "skipped_empty_keys": skipped_empty_keys,
             "skipped_oversized_values": skipped_oversized_values,
+            "offending_values": bounded_offending,
+            "total_found": total_found,
+            "truncated": total_found > len(bounded_offending),
             "clusters": reported,
         }
 
@@ -381,6 +413,7 @@ class NormalizationClusterCheck(BaseCheck):
             "truncated_cluster_report": truncated,
             "skipped_empty_keys": total_skipped_empty,
             "skipped_oversized_values": total_skipped_oversized,
+            "max_offending_values_per_column": self.max_offending_values,
             "per_column": per_column_metrics,
             "clusters": reported_clusters,
         }

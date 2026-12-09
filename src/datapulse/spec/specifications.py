@@ -31,14 +31,61 @@ from datapulse.core.common import ColumnName, Identifier, Severity
 # Operational ceiling for sampled dataset views: 1,000,000 rows keeps profiling
 # queries within sub-second latency and <512MB RAM budgets on standard worker nodes.
 DEFAULT_MAX_SAMPLE_SIZE: int = 1_000_000
+DEFAULT_MAX_OFFENDING_VALUES: int = 25
 
 TargetEnvironment: TypeAlias = Literal["DEV", "TEST", "UAT", "PROD"]
+
+ENVIRONMENT_PROMOTION_CHAIN: dict[TargetEnvironment, tuple[TargetEnvironment, ...]] = {
+    "PROD": ("PROD",),
+    "UAT": ("UAT", "PROD"),
+    "TEST": ("TEST", "UAT", "PROD"),
+    "DEV": ("DEV", "TEST", "UAT", "PROD"),
+}
+
+DEFAULT_DEDUP_KEY_FIELDS: tuple[str, ...] = (
+    "test_item",
+    "test_item_component",
+    "test_item_component_key",
+    "result_class",
+    "result_subclass",
+    "timepoint",
+    "condition",
+    "source_system_name",
+    "batch_number",
+    "subbatch_number",
+    "mkv_number",
+)
+
+DEFAULT_METADATA_FIELDS: tuple[str, ...] = (
+    "manufacturing_site_name",
+    "supply_chain_stage",
+    "manufacturing_stage_node",
+    "manufacturing_process",
+    "batch_utilization",
+    "product_name",
+    "item_code",
+    "formulation",
+    "specification_number",
+    "stability_protocol",
+    "uom",
+    "acceptance_criteria",
+    "template_name",
+    "method_number",
+)
+
+
+def resolve_promotion_environments(
+    target_environment: TargetEnvironment | None,
+) -> tuple[TargetEnvironment, ...]:
+    """Return the target environment and all higher promotion tiers in order."""
+    if target_environment is None:
+        return ()
+    return ENVIRONMENT_PROMOTION_CHAIN[target_environment]
 
 
 class _SpecModel(BaseModel):
     """Base model enforcing immutability and rejecting unknown configuration keys."""
 
-    # extra="forbid" turns a typo like `max_null_ration` into an error instead of a silently ignored rule.
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
@@ -47,15 +94,10 @@ def validate_sample_size(
     *,
     max_sample_size: int = DEFAULT_MAX_SAMPLE_SIZE,
 ) -> int | None:
-    """Validate that `sample_size` is None or a positive integer within operational bounds.
-
-    Shared by `BaseDatasetSpec` (at parse time) and execution adapters (at runtime)
-    so specs constructed via `model_construct()` cannot bypass upper or lower limits.
-    """
+    """Validate that `sample_size` is None or a positive integer within operational bounds."""
     if value is None:
         return None
 
-    # Reject booleans explicitly because `bool` is a subclass of `int` in Python
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(
             f"sample_size must be a positive integer or None, got {type(value).__name__}: {value!r}."
@@ -87,11 +129,9 @@ class BaseDatasetSpec(_SpecModel):
     """Base contract defining source-agnostic ingestion semantics."""
 
     name: Identifier
-    # Enforce strict integer bounds (1 <= sample_size <= DEFAULT_MAX_SAMPLE_SIZE) across all sources
     sample_size: (
         Annotated[StrictInt, Field(ge=1, le=DEFAULT_MAX_SAMPLE_SIZE)] | None
     ) = None
-    # ColumnName allows non-empty external/tabular column names (e.g. "Customer ID")
     columns: tuple[ColumnName, ...] | None = None
 
     @field_validator("sample_size", mode="before")
@@ -122,7 +162,7 @@ class DuckDBDatasetSpec(BaseDatasetSpec):
     kind: Literal["duckdb"] = "duckdb"
     database: Path | None = None
     schema_name: Identifier = Field(default="main", alias="schema")
-    table_name: Identifier | None = None
+    table_name: "stability_results"
     sql_query: str | None = None
     read_only: bool = True
 
@@ -142,8 +182,6 @@ class DuckDBDatasetSpec(BaseDatasetSpec):
 class DatabricksFilter(_SpecModel):
     """Structured, SQL-injection-safe filter predicate."""
 
-    # Strict Identifier for catalog filter columns; switch to ColumnName only if non-identifier
-    # column labels are explicitly supported in filter predicates.
     column: Identifier
     operator: Literal["=", "!=", ">", ">=", "<", "<=", "LIKE", "IN"]
     value: Any
@@ -230,18 +268,45 @@ class DriftCheckSpec(_CheckSpecBase):
 
 
 class CrossTableComparisonCheckSpec(_CheckSpecBase):
-    """Check data parity, null/empty transitions, and row differentials against a baseline table."""
+    """Check data parity, null/empty transitions, and row differentials against an L3 baseline."""
 
     type: Literal["cross_table_comparison"]
     baseline_table: Identifier
-    join_keys: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
-    compare_columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
+    dedup_key_fields: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
+    metadata_fields: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
+    compare_columns: tuple[ColumnName, ...] = ()
     max_mismatch_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.0
     target_environment: TargetEnvironment | None = None
+    environment_catalogs: dict[TargetEnvironment, Identifier] = Field(
+        default_factory=dict
+    )
+    baseline_schema: Identifier | None = None
     fuzzy_tolerance: Annotated[float, Field(ge=0.0, le=1.0)] = 0.85
-    include_value_samples: bool = False
-    max_sample_values: Annotated[int, Field(ge=1, le=100)] = 10
+    include_value_samples: bool = True
+    max_sample_values: Annotated[int, Field(ge=1, le=100)] = (
+        DEFAULT_MAX_OFFENDING_VALUES
+    )
     treat_blank_as_null: bool = True
+
+    @property
+    def effective_compare_columns(self) -> tuple[ColumnName, ...]:
+        """Deduplicated union of metadata_fields and additional compare_columns."""
+        return tuple(dict.fromkeys((*self.metadata_fields, *self.compare_columns)))
+
+    @model_validator(mode="after")
+    def _validate_column_roles(self) -> Self:
+        """Ensure dedup_key_fields are unique and disjoint from compared value columns."""
+        if len(set(self.dedup_key_fields)) != len(self.dedup_key_fields):
+            raise ValueError("Duplicate columns are not permitted in dedup_key_fields.")
+        if len(set(self.metadata_fields)) != len(self.metadata_fields):
+            raise ValueError("Duplicate columns are not permitted in metadata_fields.")
+
+        overlap = set(self.dedup_key_fields) & set(self.effective_compare_columns)
+        if overlap:
+            raise ValueError(
+                f"dedup_key_fields cannot overlap with metadata_fields or compare_columns: {sorted(overlap)}"
+            )
+        return self
 
 
 class ClusterDetectionCheckSpec(_CheckSpecBase):
@@ -249,7 +314,10 @@ class ClusterDetectionCheckSpec(_CheckSpecBase):
 
     type: Literal["cluster_detection"]
     columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
-    include_cluster_values: bool = False
+    include_cluster_values: bool = True
+    max_offending_values: Annotated[int, Field(ge=1, le=100)] = (
+        DEFAULT_MAX_OFFENDING_VALUES
+    )
     min_similarity_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.7
     max_distinct_threshold: Annotated[int, Field(ge=2)] = 2000
 
@@ -268,8 +336,6 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
     """Detect structural regex or format pattern violations in text fields."""
 
     type: Literal["data_pattern_anomaly"]
-    # None audits every column in the dataset; mirrors BaseDatasetSpec.columns semantics.
-    # An empty tuple is rejected (min_length=1) so "no columns" can never silently mean "all".
     columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)] | None = None
     pattern: str | None = None
     check_whitespace: bool = True
