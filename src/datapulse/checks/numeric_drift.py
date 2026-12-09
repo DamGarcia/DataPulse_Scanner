@@ -6,6 +6,7 @@ import math
 from collections.abc import Sequence
 from typing import Any, Self
 
+from datapulse.context.runtime_execution_context import QualityGateExecutionContext
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
@@ -19,7 +20,6 @@ from datapulse.core.sql_utils import (
     quote_column,
     validate_sql_identifier,
 )
-from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, DriftCheckSpec
 
 

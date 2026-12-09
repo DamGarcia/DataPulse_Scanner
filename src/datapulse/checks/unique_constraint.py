@@ -7,6 +7,7 @@ import time
 from collections.abc import Sequence
 from typing import Any, Self
 
+from datapulse.context.runtime_execution_context import QualityGateExecutionContext
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
@@ -18,7 +19,6 @@ from datapulse.core.check_validation import validate_non_negative_int
 from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.events import UniqueConstraintEvent, UniqueConstraintLogField
 from datapulse.core.sql_utils import quote_column, validate_identifier
-from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import CheckSpec, UniqueCheckSpec
 
 logger = logging.getLogger(__name__)
