@@ -1,29 +1,114 @@
 ---
-name: ocr_batch_validation_suite 
+name: sample_csv_all_checks_suite
 
-dataset: 
+dataset:
   kind: "csv"
   name: "stability_data"
-  path: "stability_data.csv" 
-  delimiter: "," 
-  header: 0 
-  encoding: "utf-8" 
-  
-checks:
-  - name: mkv_number_not_null
-    type: not_null 
-    columns: 
-    - mkv_number 
-    max_null_ratio: 0.0 
+  path: "stability_data.csv"
+  delimiter: ","
+  header: 0
+  encoding: "utf-8"
 
-  - name: confidence_score_anomaly
-    type: data_pattern_anomaly 
-    column: 
-    - confidence_score
-    check_whitespace: TRUE 
-    check_special_chars: TRUE
-    check_embedded_uom: TRUE
-    check_missing_uom_space: TRUE
-    audit_date_formats: TRUE
+checks:
+  - name: check_not_null
+    type: not_null
+    severity: CRITICAL
+    columns:
+      - mkv_number
+      - batch_number
+    max_null_ratio: 0.0
+
+  - name: check_unique
+    type: unique
+    severity: CRITICAL
+    columns:
+      - mkv_number
+    max_allowed_duplicates: 0
+
+  - name: check_row_count
+    type: row_count
+    severity: CRITICAL
+    min_rows: 1
+    max_rows: 1000000
+
+  - name: check_schema_regression
+    type: schema_regression
+    severity: CRITICAL
+    allow_added_columns: true
+
+  - name: check_drift
+    type: drift
+    severity: WARNING
+    columns:
+      - acceptance_criteria
+    threshold: 0.2
+
+  - name: check_cross_table_comparison
+    type: cross_table_comparison
+    severity: WARNING
+    baseline_table: stability_results
+    dedup_key_fields: &prod_dedup_key_fields
+      - test_item
+      - test_item_component
+      - test_item_component_key
+      - result_class
+      - result_subclass
+      - timepoint
+      - condition
+      - source_system_name
+      - batch_number
+      - subbatch_number
+      - mkv_number
+    metadata_fields: &prod_metadata_fields
+      - manufacturing_site_name
+      - supply_chain_stage
+      - manufacturing_stage_node
+      - manufacturing_process
+      - batch_utilization
+      - product_name
+      - item_code
+      - formulation
+      - specification_number
+      - stability_protocol
+      - uom
+      - acceptance_criteria
+      - template_name
+      - method_number
+    compare_columns:
+      - timepoint_name
+      - value_numeric
+    max_mismatch_ratio: 0.0
+
+  - name: check_cluster_detection
+    type: cluster_detection
+    severity: WARNING
+    columns:
+      - unit_of_measure_for_recorded_value
+    include_cluster_values: false
+    min_similarity_ratio: 0.7
+    max_distinct_threshold: 2000
+
+  - name: check_levenshtein_match
+    type: levenshtein_match
+    severity: WARNING
+    column: unit_of_measure_for_recorded_value
+    reference_values:
+      - mg
+      - mL
+      - g
+    max_distance: 2
+    max_violation_ratio: 0.0
+
+  - name: check_data_pattern_anomaly
+    type: data_pattern_anomaly
+    severity: CRITICAL
+    columns:
+      - timepoint_name
+      - unit_of_measure_for_recorded_value
+      - value_numeric
+    check_whitespace: true
+    check_special_chars: true
+    check_embedded_uom: true
+    check_missing_uom_space: true
+    audit_date_formats: true
     max_anomaly_ratio: 0.0
-...
