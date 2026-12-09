@@ -146,40 +146,33 @@ def _patch_unit_execution(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestEngineInitAndDeps:
-    def test_defaults_and_approved_values_normalization(self) -> None:
-        engine = ExecutionEngine(
-            approved_values_by_check={"cmp": ["A", 2]}  # pyright: ignore[reportArgumentType]
-        )
+    def test_defaults_normalization(self) -> None:
+        engine = ExecutionEngine()
 
         assert engine.schema_baseline is None
         assert engine.baseline_store is None
         assert engine.audit_ledger is None
         assert engine.baseline_created_by == "orchestrator_engine"
-        assert engine.approved_values_by_check == {"cmp": ("A", "2")}
         assert engine.author_trust_level == SqlAuthorTrustLevel.UNTRUSTED_USER
 
     def test_build_runtime_deps_precedence_and_cross_table(self) -> None:
         engine_base = _make_baseline(version=1)
         active_base = _make_baseline(version=3)
-        engine = ExecutionEngine(
-            schema_baseline=engine_base,
-            approved_values_by_check={"cmp1": ["v1"]},
-        )
+        engine = ExecutionEngine(schema_baseline=engine_base)
         cmp_spec = CrossTableComparisonCheckSpec(
             name="cmp1",
             type="cross_table_comparison",
             baseline_table="ref_tbl",
-            join_keys=("id",),
+            dedup_key_fields=("mkv_number",),
+            metadata_fields=("supply_chain_stage",),
             compare_columns=("val",),
         )
-        nn_spec = NotNullCheckSpec(name="cmp1", type="not_null", columns=("val",))
+        nn_spec = NotNullCheckSpec(name="nn1", type="not_null", columns=("val",))
 
         assert engine._build_runtime_deps(cmp_spec, active_baseline=active_base) == {
             "schema_baseline": active_base,
-            "approved_values": ("v1",),
         }
-        assert engine._build_runtime_deps(nn_spec) == {"schema_baseline": engine_base}
-
+        assert engine._build_runtime_deps(nn_spec, active_baseline=active_base) == {}
 
 class TestBaselineSpecHashAndDrift:
     def test_resolve_baseline_precedence_and_first_run(
@@ -400,11 +393,23 @@ class TestExecuteSuiteAndLedger:
             None,
         ]
         eng_ok = ExecutionEngine(
-            registry=cast(Any, _DictRegistry({"not_null": chk_cls})),
+            registry=cast(Any, _DictRegistry({"cross_table_comparison": chk_cls})),
             loader_registry=cast(Any, MagicMock()),
             audit_ledger=ledger_ok,
         )
-        eng_ok.execute_suite(_make_suite())
+        cmp_suite = _make_suite(
+            checks=(
+                CrossTableComparisonCheckSpec(
+                    name="cmp",
+                    type="cross_table_comparison",
+                    baseline_table="ref_tbl",
+                    dedup_key_fields=("mkv_number",),
+                    metadata_fields=("supply_chain_stage",),
+                    compare_columns=("val",),
+                ),
+            )
+        )
+        eng_ok.execute_suite(cmp_suite)
         assert recorded["kwargs"]["schema_baseline"] == winner
 
         # 2. Retry fails when winner is None
@@ -412,7 +417,7 @@ class TestExecuteSuiteAndLedger:
         ledger_none.latest_baseline.side_effect = [None, None]
         ledger_none.record_validation_run.side_effect = LedgerBaselineConflictError("race")
         eng_none = ExecutionEngine(
-            registry=cast(Any, _DictRegistry({"not_null": chk_cls})),
+            registry=cast(Any, _DictRegistry({"cross_table_comparison": chk_cls})),
             loader_registry=cast(Any, MagicMock()),
             audit_ledger=ledger_none,
         )
@@ -424,7 +429,7 @@ class TestExecuteSuiteAndLedger:
         ledger_exp.latest_baseline.side_effect = [None, winner, winner]
         ledger_exp.record_validation_run.side_effect = LedgerBaselineConflictError("race")
         eng_exp = ExecutionEngine(
-            registry=cast(Any, _DictRegistry({"not_null": chk_cls})),
+            registry=cast(Any, _DictRegistry({"cross_table_comparison": chk_cls})),
             loader_registry=cast(Any, MagicMock()),
             audit_ledger=ledger_exp,
         )
