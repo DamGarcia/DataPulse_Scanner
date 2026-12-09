@@ -4,12 +4,11 @@
 <head>
     <meta charset="UTF-8">
     <title>DataPulse Health Report - {{ suite_name }}</title>
-    <!-- Tailwind CSS CDN for rapid styling without build pipeline dependencies -->
     <script src="https://cdn.tailwindcss.com"></script>
 </head>
 
 <body class="bg-slate-950 text-slate-100 min-h-screen p-8 font-sans">
-    <div class="max-w-6xl mx-auto space-y-6">
+    <div class="max-w-7xl mx-auto space-y-6">
         <!-- Header Section -->
         <header class="flex justify-between items-center border-b border-slate-800 pb-6">
             <div>
@@ -63,8 +62,10 @@
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-800 font-mono">
-                    {% for r in results %}
-                    <tr class="hover:bg-slate-800/30">
+                    {% for item in enriched_results %}
+                    {% set r = item.result %}
+                    {% set flagged_cols = item.flagged_columns %}
+                    <tr class="hover:bg-slate-800/30 align-top">
                         <td class="p-4 font-semibold text-slate-200">{{ r.check_name }}</td>
                         <td class="p-4 text-slate-400">{{ r.check_type }}</td>
                         <td class="p-4">
@@ -78,10 +79,94 @@
                                 r.status }}</span>
                         </td>
                         <td class="p-4 text-slate-300">{{ r.reason_code or 'N/A' }}</td>
-                        <td class="p-4 text-slate-300 text-xs">
+                        <td class="p-4 text-slate-300 text-xs space-y-2">
                             <div>{{ r.message }}</div>
+
+                            {% if flagged_cols %}
+                            <div class="space-y-2 pt-1">
+                                {% for col in flagged_cols %}
+                                <details class="bg-slate-950/80 border border-slate-800 rounded-lg p-2.5">
+                                    <summary
+                                        class="cursor-pointer select-none flex items-center justify-between text-slate-200 font-semibold">
+                                        <span>
+                                            Column: <span class="text-indigo-300">{{ col.column }}</span>
+                                            {% if col.role %}
+                                            <span
+                                                class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300">{{
+                                                col.role }}</span>
+                                            {% endif %}
+                                        </span>
+                                        <span class="text-[11px] text-rose-300">
+                                            Showing {{ col.displayed_count }} of {{ col.total_found }} offending
+                                            value(s)
+                                            {% if col.truncated %}
+                                            <span
+                                                class="ml-1 px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800/70">Truncated
+                                                (cap 25)</span>
+                                            {% endif %}
+                                        </span>
+                                    </summary>
+
+                                    <div class="mt-3 space-y-3">
+                                        {% for entry in col.entries %}
+                                        <div
+                                            class="border border-slate-800/90 rounded-md p-2.5 bg-slate-900/60 space-y-2">
+                                            <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+                                                {% if entry.environment %}
+                                                <span
+                                                    class="px-1.5 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800/60">Env:
+                                                    {{ entry.environment }}</span>
+                                                {% endif %}
+                                                {% if entry.similarity is not none %}
+                                                <span>Similarity: {{ "%.1f"|format(entry.similarity * 100) }}%</span>
+                                                {% endif %}
+                                                {% if entry.count is not none %}
+                                                <span>Row Count: {{ entry.count }}</span>
+                                                {% endif %}
+                                                {% if entry.is_outlier %}
+                                                <span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-300">Outlier
+                                                    Variant</span>
+                                                {% endif %}
+                                            </div>
+
+                                            <!-- Side-by-Side Character-Level and Word-Level Diff Views -->
+                                            <div class="grid grid-cols-1 lg:grid-cols-2 gap-2.5 text-[11px]">
+                                                <div class="bg-slate-950 border border-slate-800 rounded p-2 space-y-1">
+                                                    <div
+                                                        class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                                                        Character-Level Diff</div>
+                                                    <div><span class="text-rose-400 font-semibold">Value A
+                                                            (Scanned):</span> <span class="break-all text-slate-100">{{
+                                                            entry.char_a }}</span></div>
+                                                    <div><span class="text-emerald-400 font-semibold">Value B
+                                                            (Baseline):</span> <span class="break-all text-slate-100">{{
+                                                            entry.char_b }}</span></div>
+                                                </div>
+                                                <div class="bg-slate-950 border border-slate-800 rounded p-2 space-y-1">
+                                                    <div
+                                                        class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                                                        Word-Level Diff</div>
+                                                    <div><span class="text-rose-400 font-semibold">Value A
+                                                            (Scanned):</span> <span class="break-all text-slate-100">{{
+                                                            entry.word_a }}</span></div>
+                                                    <div><span class="text-emerald-400 font-semibold">Value B
+                                                            (Baseline):</span> <span class="break-all text-slate-100">{{
+                                                            entry.word_b }}</span></div>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        {% endfor %}
+                                    </div>
+                                </details>
+                                {% endfor %}
+                            </div>
+                            {% endif %}
+
                             {% if r.metrics %}
-                            <div class="text-slate-500 text-[10px] mt-1 font-mono">Metrics: {{ r.metrics }}</div>
+                            <details class="pt-1">
+                                <summary class="cursor-pointer text-slate-500 text-[10px]">Raw Metrics</summary>
+                                <div class="text-slate-500 text-[10px] mt-1 font-mono break-all">{{ r.metrics }}</div>
+                            </details>
                             {% endif %}
                         </td>
                         <td class="p-4 text-slate-400">{{ "%.2f"|format(r.duration_ms) }} ms</td>
