@@ -16,6 +16,7 @@ Verifies:
     - Runtime-context integration with source-registered views and DuckDB relations.
     - Missing relation handling during runtime schema inspection.
     - Detection of normalization clusters and successful evaluation without clusters.
+    - Per-column offending value extraction, outlier retention, caps, and truncation flags.
     - Handling of null, blank, empty-normalized, and oversized values.
     - Distinct-value cardinality threshold enforcement.
     - Multi-column evaluation and optional cluster-value reporting.
@@ -59,6 +60,7 @@ from datapulse.execution.sources.duckdb_source import (
     SqlExecutionPolicy,
 )
 from datapulse.spec.specifications import (
+    DEFAULT_MAX_OFFENDING_VALUES,
     DEFAULT_MAX_SAMPLE_SIZE,
     ClusterDetectionCheckSpec,
     DuckDBDatasetSpec,
@@ -110,6 +112,7 @@ def make_check_spec(
     columns: tuple[str, ...] = ("company_name",),
     name: str = "normalization_test",
     include_cluster_values: bool = False,
+    max_offending_values: int = DEFAULT_MAX_OFFENDING_VALUES,
     min_similarity_ratio: float = 0.7,
     max_distinct_threshold: int = 2_000,
 ) -> ClusterDetectionCheckSpec:
@@ -118,6 +121,7 @@ def make_check_spec(
         name=name,
         columns=columns,
         include_cluster_values=include_cluster_values,
+        max_offending_values=max_offending_values,
         min_similarity_ratio=min_similarity_ratio,
         max_distinct_threshold=max_distinct_threshold,
     )
@@ -263,6 +267,7 @@ class TestConstruction:
         check = NormalizationClusterCheck(columns=("company_name",))
 
         assert check.columns == ("company_name",)
+        assert check.max_offending_values == 25
 
     def test_normalizes_and_deduplicates_columns(self):
         check = NormalizationClusterCheck(
@@ -300,6 +305,24 @@ class TestConstruction:
             NormalizationClusterCheck(
                 columns=("company_name",),
                 max_distinct_threshold=threshold,
+            )
+
+    @pytest.mark.parametrize(
+        "max_offending",
+        [
+            -1,
+            0,
+            101,
+            True,
+            1.5,
+            "25",
+        ],
+    )
+    def test_rejects_invalid_max_offending_values(self, max_offending):
+        with pytest.raises(CheckConfigurationError):
+            NormalizationClusterCheck(
+                columns=("company_name",),
+                max_offending_values=max_offending,
             )
 
     @pytest.mark.parametrize(
@@ -347,6 +370,7 @@ class TestCheckSpecification:
         spec = make_check_spec(
             columns=("company_name", "vendor_name"),
             include_cluster_values=True,
+            max_offending_values=15,
             min_similarity_ratio=0.85,
             max_distinct_threshold=750,
         )
@@ -354,6 +378,7 @@ class TestCheckSpecification:
         assert spec.type == "cluster_detection"
         assert spec.columns == ("company_name", "vendor_name")
         assert spec.include_cluster_values is True
+        assert spec.max_offending_values == 15
         assert spec.min_similarity_ratio == 0.85
         assert spec.max_distinct_threshold == 750
 
@@ -371,11 +396,17 @@ class TestCheckSpecification:
         with pytest.raises(ValidationError):
             make_check_spec(max_distinct_threshold=threshold)
 
+    @pytest.mark.parametrize("max_offending", [0, 101, -5])
+    def test_rejects_invalid_spec_max_offending_values(self, max_offending):
+        with pytest.raises(ValidationError):
+            make_check_spec(max_offending_values=max_offending)
+
     def test_from_spec_maps_all_check_configuration(self):
         spec = make_check_spec(
             columns=("company_name", "vendor_name"),
             name="cluster_spec_check",
             include_cluster_values=True,
+            max_offending_values=10,
             min_similarity_ratio=0.85,
             max_distinct_threshold=750,
         )
@@ -385,6 +416,7 @@ class TestCheckSpecification:
         assert check.columns == ("company_name", "vendor_name")
         assert check.name == "cluster_spec_check"
         assert check.include_cluster_values is True
+        assert check.max_offending_values == 10
         assert check.min_similarity_ratio == 0.85
         assert check.max_distinct_threshold == 750
 
@@ -675,8 +707,6 @@ class TestDuckDBDatasetRegistration:
             )
 
     def test_runtime_rejects_construct_bypassed_sample_size(self, con):
-        # model_construct intentionally bypasses Pydantic validation. The
-        # source must still enforce the operational limit at registration.
         spec = DuckDBDatasetSpec.model_construct(
             kind="duckdb",
             name=DATASET_NAME,
@@ -725,7 +755,7 @@ class TestRuntimeContext:
 
 
 # ============================================================================
-# 7. Evaluation behavior and metrics
+# 7. Evaluation behavior, metrics, and offending values
 # ============================================================================
 
 
@@ -737,6 +767,66 @@ class TestEvaluation:
         assert reason is not None
         assert isinstance(message, str)
         assert isinstance(metrics, dict)
+
+        col_metrics = metrics["per_column"]["company_name"]
+        assert col_metrics["total_found"] == 1
+        assert col_metrics["truncated"] is False
+        assert len(col_metrics["offending_values"]) == 1
+        offending = col_metrics["offending_values"][0]
+        assert offending["value_a"] == "Acme, Inc."
+        assert offending["value_b"] == "ACME Inc"
+
+    def test_retains_low_similarity_outlier_variants_in_offending_values(
+        self, con, dataset_spec
+    ):
+        # Canonical value ("Alpha Corp") has 2 rows; "alpha-corp" has 1 row and low similarity.
+        create_source_table(
+            con,
+            rows=[
+                ("Alpha Corp",),
+                ("Alpha Corp",),
+                ("alpha-corp",),
+            ],
+        )
+        context = build_context(con, dataset=dataset_spec)
+        check = NormalizationClusterCheck(
+            columns=("company_name",),
+            min_similarity_ratio=0.95,
+        )
+
+        status, _, _, metrics = check.run_check(context)
+
+        assert status is CheckStatus.FAILED
+        col_metrics = metrics["per_column"]["company_name"]
+        assert col_metrics["cluster_count"] == 1
+        assert col_metrics["total_found"] == 1
+        assert len(col_metrics["offending_values"]) == 1
+        entry = col_metrics["offending_values"][0]
+        assert entry["value_a"] == "alpha-corp"
+        assert entry["value_b"] == "Alpha Corp"
+        assert entry["is_outlier"] is True
+
+    def test_caps_offending_values_per_column_and_sets_truncated_flag(
+        self, con, dataset_spec
+    ):
+        rows: list[tuple[Any, ...]] = []
+        for idx in range(30):
+            canonical = f"Vendor_{idx:02d}"
+            variant = f"VENDOR {idx:02d}"
+            rows.append((canonical,))
+            rows.append((canonical,))
+            rows.append((variant,))
+
+        create_source_table(con, rows=rows)
+        context = build_context(con, dataset=dataset_spec)
+        check = NormalizationClusterCheck(columns=("company_name",))
+
+        _, _, _, metrics = check.run_check(context)
+
+        col_metrics = metrics["per_column"]["company_name"]
+        assert col_metrics["total_found"] == 30
+        assert len(col_metrics["offending_values"]) == 25
+        assert col_metrics["truncated"] is True
 
     def test_passes_when_no_clusters_exist(self, con, dataset_spec):
         create_source_table(
@@ -756,6 +846,9 @@ class TestEvaluation:
         assert reason is None
         assert isinstance(message, str)
         assert isinstance(metrics, dict)
+        assert metrics["per_column"]["company_name"]["offending_values"] == []
+        assert metrics["per_column"]["company_name"]["total_found"] == 0
+        assert metrics["per_column"]["company_name"]["truncated"] is False
 
     def test_ignores_null_values(self, con, dataset_spec):
         create_source_table(
@@ -835,7 +928,6 @@ class TestEvaluation:
 
         status, reason, message, metrics = check.run_check(context)
 
-        # The oversized value is skipped; the remaining cluster is still found.
         assert status == CheckStatus.FAILED
         assert reason is not None
         assert isinstance(message, str)
@@ -881,6 +973,7 @@ class TestEvaluation:
         assert reason is not None
         assert isinstance(message, str)
         assert isinstance(metrics, dict)
+        assert "uom" not in metrics["per_column"]
 
     def test_can_include_cluster_values(self, con, dataset_spec):
         create_source_table(
@@ -958,7 +1051,6 @@ class TestStandardEventLogging:
 
         assert len(records) == 1
 
-        # populated_context has 3 distinct values, two of which form one cluster.
         record = records[0]
         assert record.levelno == logging.INFO
         assert structured_field(record, ClusterLogField.COLUMN) == "company_name"
@@ -996,8 +1088,6 @@ class TestStandardEventLogging:
             == []
         )
 
-        # Completion is independent of detection: a successful zero-cluster
-        # evaluation still emits its completion event.
         completed = event_records(
             caplog,
             NormalizationClusterEvent.EVALUATION_COMPLETED,
@@ -1239,6 +1329,4 @@ class TestCheckLifecycle:
     ):
         result = check.evaluate(populated_context)
 
-        # The exact CheckResult property contract is defined by BaseCheck.
-        # This test deliberately avoids guessing its attribute names.
         assert result is not None
