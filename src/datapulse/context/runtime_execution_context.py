@@ -79,7 +79,6 @@ class QualityGateExecutionContext:
     suite_specification: SuiteSpec
     dataset_identifier: str
     dialect: EngineDialect = "duckdb"
-    tabular_dataframe: pd.DataFrame | None = None
 
     @property
     def view_name(self) -> str:
@@ -96,15 +95,6 @@ class QualityGateExecutionContext:
         """Legacy alias preserved for callers still referencing `context.duckdb_connection`."""
         return self.engine
 
-    def get_in_memory_dataframe(self) -> pd.DataFrame:
-        """Return an attached in-memory DataFrame or raise RuntimeError in SQL-pushdown mode."""
-        if self.tabular_dataframe is None:
-            raise RuntimeError(
-                f"No in-memory DataFrame is attached for '{self.virtual_table_identifier}'. "
-                "Refactor the check to use SQL pushdown via `context.con` for DuckDB/Databricks compatibility."
-            )
-        return self.tabular_dataframe
-
     def format_relation(self, relation_name: str | None = None) -> str:
         """Validate and quote a 1-part view or 3-part `catalog.schema.table` for the active dialect."""
         target = (
@@ -114,14 +104,25 @@ class QualityGateExecutionContext:
         return quote_relation(target, quote_char=quote_char)
 
     def execute_sql_query(self, sql_query: str) -> pd.DataFrame:
-        """Run a read-only SQL query against the active engine and return aggregated results as a DataFrame."""
-        cursor = cast(Any, self.engine).execute(sql_query)
+        """Execute SQL against the active engine and return the result as a DataFrame."""
+        try:
+            cursor = cast(Any, self.engine).execute(sql_query)
+        except CheckExecutionError:
+            raise
+        except Exception as exc:
+            raise CheckExecutionError(
+                f"SQL query failed on relation '{self.virtual_table_identifier}': {exc}"
+            ) from exc
+
+        if cursor is None:
+            raise CheckExecutionError(
+                f"Engine returned None for query on relation '{self.virtual_table_identifier}'."
+            )
         if hasattr(cursor, "df"):
             return cursor.df()
         if not hasattr(cursor, "fetchall"):
             raise CheckExecutionError(
-                f"Engine returned {type(cursor).__name__}; expected a result with "
-                ".df() or .fetchall(). Wrap Spark sessions in DatabricksSparkAdapter."
+                f"Engine returned {type(cursor).__name__}; expected .df() or .fetchall()."
             )
         rows = cursor.fetchall()
         columns = (
@@ -247,5 +248,4 @@ class QualityGateExecutionContext:
             suite_specification=spec,
             dataset_identifier=target_path,
             dialect=dialect,
-            tabular_dataframe=dataframe,
         )
