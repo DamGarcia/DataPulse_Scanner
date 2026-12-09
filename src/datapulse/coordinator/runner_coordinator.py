@@ -6,11 +6,11 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from datapulse.coordinator.execution_engine import ExecutionEngine
 from datapulse.core.check_result import Run
 from datapulse.ledger.audit_ledger import QualityGateAuditLedgerRepository
 from datapulse.presentation.execution_results_writer import ReportWriter
 from datapulse.presentation.html_report_generator import HtmlReportGenerator
-from datapulse.runner.execution_engine import ExecutionEngine
 from datapulse.spec.specifications import SuiteSpec
 
 logger = logging.getLogger(__name__)

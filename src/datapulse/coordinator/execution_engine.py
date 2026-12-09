@@ -1,4 +1,4 @@
-"""DataPulse Execution Engine: Orchestrates BaseCheck lifecycles across DuckDB."""
+"""DataPulse Execution Engine: Orchestrates BaseCheck lifecycles across DuckDB and Databricks."""
 
 from __future__ import annotations
 
@@ -7,22 +7,22 @@ import json
 import logging
 import os
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import duckdb
 
-from datapulse.core.baseline_profiler import build_first_run_baseline
-from datapulse.core.baseline_store import BaselineStore
-from datapulse.core.check_contract import BaseCheck
-from datapulse.core.check_result import CheckResult, Run
-from datapulse.core.common import CheckStatus, ReasonCode
-from datapulse.core.events import AuditLedgerEvent
-from datapulse.core.events import AuditLedgerLogField as LogField
-from datapulse.core.schema_baseline import DriftEvent, SchemaBaseline
-from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
-from datapulse.execution.sources.duckdb_source import (
+from datapulse.context.runtime_execution_context import (
+    QualityGateExecutionContext,
+    SqlExecutionEngine,
+)
+from datapulse.context.sources.databricks_source import (
+    DatabricksSqlWarehouseAdapter,
+    DatabricksSqlWarehouseConfig,
+    build_databricks_relation_query,
+)
+from datapulse.context.sources.duckdb_source import (
     DatabaseAuditRecord,
     DatabasePathPolicy,
     DatabaseProvenancePolicy,
@@ -33,6 +33,15 @@ from datapulse.execution.sources.duckdb_source import (
     _verify_database_provenance,
     execute_with_timeout,
 )
+from datapulse.core.baseline_profiler import build_first_run_baseline
+from datapulse.core.baseline_store import BaselineStore
+from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_exceptions import CheckConfigurationError
+from datapulse.core.check_result import CheckResult, Run
+from datapulse.core.common import CheckStatus, ReasonCode
+from datapulse.core.events import AuditLedgerEvent
+from datapulse.core.events import AuditLedgerLogField as LogField
+from datapulse.core.schema_baseline import DriftEvent, SchemaBaseline
 from datapulse.ledger.audit_ledger import (
     BaselineConflictError as LedgerBaselineConflictError,
 )
@@ -45,13 +54,13 @@ from datapulse.spec.specifications import (
     BaseDatasetSpec,
     CheckSpec,
     CrossTableComparisonCheckSpec,
+    DatabricksDatasetSpec,
+    DriftCheckSpec,
     DuckDBDatasetSpec,
     PluginCheckSpec,
+    SchemaRegressionCheckSpec,
     SuiteSpec,
 )
-
-if TYPE_CHECKING:
-    pass
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +75,6 @@ class ExecutionEngine:
         registry: CheckRegistry | None = None,
         loader_registry: DatasetLoaderRegistry | None = None,
         schema_baseline: SchemaBaseline | None = None,
-        approved_values_by_check: Mapping[str, Iterable[str]] | None = None,
         *,
         baseline_store: BaselineStore | None = None,
         audit_ledger: QualityGateAuditLedgerRepository | None = None,
@@ -78,6 +86,8 @@ class ExecutionEngine:
         source_producer: str | None = None,
         expected_sha256: str | None = None,
         audit_sink: Callable[[DatabaseAuditRecord], None] | None = None,
+        databricks_config: DatabricksSqlWarehouseConfig | None = None,
+        databricks_engine_factory: Callable[[], SqlExecutionEngine] | None = None,
     ) -> None:
         self.registry: CheckRegistry = registry or CheckRegistry()
         self.loader_registry: DatasetLoaderRegistry = (
@@ -87,14 +97,6 @@ class ExecutionEngine:
         self.baseline_store: BaselineStore | None = baseline_store
         self.audit_ledger: QualityGateAuditLedgerRepository | None = audit_ledger
         self.baseline_created_by: str = baseline_created_by
-        self.approved_values_by_check: dict[str, tuple[str, ...]] = (
-            {
-                str(check_name): tuple(str(v) for v in values)
-                for check_name, values in approved_values_by_check.items()
-            }
-            if approved_values_by_check is not None
-            else {}
-        )
         self.sql_policy: SqlExecutionPolicy = sql_policy or SqlExecutionPolicy()
         self.author_trust_level: SqlAuthorTrustLevel = author_trust_level
         self.path_policy: DatabasePathPolicy = path_policy or DatabasePathPolicy()
@@ -104,6 +106,10 @@ class ExecutionEngine:
         self.source_producer: str | None = source_producer
         self.expected_sha256: str | None = expected_sha256
         self.audit_sink: Callable[[DatabaseAuditRecord], None] | None = audit_sink
+        self.databricks_config: DatabricksSqlWarehouseConfig | None = databricks_config
+        self.databricks_engine_factory: Callable[[], SqlExecutionEngine] | None = (
+            databricks_engine_factory
+        )
 
     def _resolve_baseline(
         self,
@@ -150,22 +156,25 @@ class ExecutionEngine:
         return created, True
 
     def _build_runtime_deps(
-        self,
-        check_spec: CheckSpec,
-        active_baseline: SchemaBaseline | None = None,
-    ) -> dict[str, Any]:
-        """Assemble runtime dependencies required by the target check specification."""
-        deps: dict[str, Any] = {}
-        effective_baseline = (
-            active_baseline if active_baseline is not None else self.schema_baseline
-        )
-        if effective_baseline is not None:
-            deps["schema_baseline"] = effective_baseline
-        if isinstance(check_spec, CrossTableComparisonCheckSpec):
-            approved = self.approved_values_by_check.get(check_spec.name)
-            if approved is not None:
-                deps["approved_values"] = approved
-        return deps
+            self,
+            check_spec: CheckSpec,
+            active_baseline: SchemaBaseline | None = None,
+        ) -> dict[str, Any]:
+            """Route runtime dependencies selectively only to check types that accept them."""
+            deps: dict[str, Any] = {}
+            effective_baseline = (
+                active_baseline if active_baseline is not None else self.schema_baseline
+            )
+            if effective_baseline is not None and isinstance(
+                check_spec,
+                (
+                    SchemaRegressionCheckSpec,
+                    DriftCheckSpec,
+                    CrossTableComparisonCheckSpec,
+                ),
+            ):
+                deps["schema_baseline"] = effective_baseline
+            return deps
 
     @staticmethod
     def _calculate_spec_hash(suite: SuiteSpec) -> str:
@@ -264,13 +273,55 @@ class ExecutionEngine:
             finally:
                 os.close(pinned_fd)
 
+    @staticmethod
+    def _close_engine(engine: Any) -> None:
+        if hasattr(engine, "close"):
+            engine.close()
+
     def _open_initialized_connection(
         self,
         suite: SuiteSpec,
         target_spec: BaseDatasetSpec,
         view_name: str,
-    ) -> tuple[duckdb.DuckDBPyConnection, QualityGateExecutionContext]:
-        """Open a fresh in-memory DuckDB connection, apply policies, and register the view."""
+    ) -> tuple[Any, QualityGateExecutionContext]:
+        """Open either a Databricks SQL Warehouse session or a local in-memory DuckDB connection."""
+        if isinstance(target_spec, DatabricksDatasetSpec):
+            if self.databricks_engine_factory is not None:
+                engine = self.databricks_engine_factory()
+            elif self.databricks_config is not None:
+                engine = DatabricksSqlWarehouseAdapter.from_sso(self.databricks_config)
+            else:
+                raise CheckConfigurationError(
+                    "DatabricksDatasetSpec requires either 'databricks_config' or "
+                    "'databricks_engine_factory' on ExecutionEngine."
+                )
+
+            try:
+                relation_identifier = f"{target_spec.catalog}.{target_spec.schema_name}.{target_spec.table_name}"
+                if (
+                    target_spec.filters
+                    or target_spec.columns
+                    or target_spec.sample_size
+                ):
+                    temp_view = f"view_{target_spec.name}"
+                    select_sql = build_databricks_relation_query(target_spec)
+                    engine.execute(
+                        f"CREATE OR REPLACE TEMPORARY VIEW `{temp_view}` AS {select_sql}"
+                    )
+                    relation_identifier = temp_view
+
+                context = QualityGateExecutionContext.initialize_context(
+                    connection=engine,
+                    view_name=relation_identifier,
+                    spec=suite,
+                    target_path=f"{target_spec.catalog}.{target_spec.schema_name}.{target_spec.table_name}",
+                    dialect="databricks",
+                )
+                return engine, context
+            except Exception:
+                self._close_engine(engine)
+                raise
+
         connection = duckdb.connect(database=":memory:")
         try:
             self._enforce_pre_execution_policies(target_spec, connection)
@@ -281,6 +332,7 @@ class ExecutionEngine:
                 view_name=view_name,
                 spec=suite,
                 target_path=target_spec.name,
+                dialect="duckdb",
             )
             return connection, context
         except Exception:
@@ -359,13 +411,18 @@ class ExecutionEngine:
             for idx, spec in enumerate(suite.checks):
                 check_start = time.monotonic()
                 try:
-                    result = execute_with_timeout(
-                        connection,
-                        lambda _con, s=spec, ctx=context: self._evaluate_spec(
-                            s, ctx, active_baseline=active_baseline
-                        ),
-                        max_execution_seconds=self.sql_policy.max_execution_seconds,
-                    )
+                    if isinstance(connection, duckdb.DuckDBPyConnection):
+                        result = execute_with_timeout(
+                            connection,
+                            lambda _con, s=spec, ctx=context: self._evaluate_spec(
+                                s, ctx, active_baseline=active_baseline
+                            ),
+                            max_execution_seconds=self.sql_policy.max_execution_seconds,
+                        )
+                    else:
+                        result = self._evaluate_spec(
+                            spec, context, active_baseline=active_baseline
+                        )
                 except duckdb.InterruptException as exc:
                     elapsed_ms = int((time.monotonic() - check_start) * 1000)
                     result = CheckResult(
@@ -387,9 +444,8 @@ class ExecutionEngine:
                     results.append(result)
                     if fail_fast:
                         break
-                    # Recycle the interrupted connection so subsequent checks start clean.
                     if idx + 1 < total_checks:
-                        connection.close()
+                        self._close_engine(connection)
                         connection, context = self._open_initialized_connection(
                             suite, target_spec, view_name
                         )
@@ -399,7 +455,7 @@ class ExecutionEngine:
                 if fail_fast and result.status is CheckStatus.ERROR:
                     break
         finally:
-            connection.close()
+            self._close_engine(connection)
 
         return started_at, datetime.now(UTC), results
 
@@ -416,20 +472,24 @@ class ExecutionEngine:
         )
         spec_hash = self._calculate_spec_hash(suite)
 
-        # Resolve initial baseline using a short-lived context before check execution.
         init_started_at: datetime = datetime.now(UTC)
         view_name: str = f"view_{target_spec.name}"
         init_con, init_ctx = self._open_initialized_connection(
             suite, target_spec, view_name
         )
         try:
-            active_baseline, is_new_baseline = execute_with_timeout(
-                init_con,
-                lambda _con: self._resolve_baseline(target_spec.name, init_ctx),
-                max_execution_seconds=self.sql_policy.max_execution_seconds,
-            )
+            if isinstance(init_con, duckdb.DuckDBPyConnection):
+                active_baseline, is_new_baseline = execute_with_timeout(
+                    init_con,
+                    lambda _con: self._resolve_baseline(target_spec.name, init_ctx),
+                    max_execution_seconds=self.sql_policy.max_execution_seconds,
+                )
+            else:
+                active_baseline, is_new_baseline = self._resolve_baseline(
+                    target_spec.name, init_ctx
+                )
         finally:
-            init_con.close()
+            self._close_engine(init_con)
 
         for attempt in range(_MAX_BASELINE_CONFLICT_RETRIES):
             started_at, finished_at, results = self._run_checks_once(
