@@ -37,12 +37,12 @@ from typing import Any, Self, TypeVar
 
 import duckdb
 
+from datapulse.context.sources.dataset_source import DatasetSource
 from datapulse.core.sql_utils import (
     format_qualified_table,
     quote_identifier,
     validate_identifier,
 )
-from datapulse.execution.sources.dataset_source import DatasetSource
 from datapulse.spec.specifications import (
     DEFAULT_MAX_SAMPLE_SIZE,
     BaseDatasetSpec,

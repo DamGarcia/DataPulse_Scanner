@@ -8,9 +8,9 @@ from typing import Any, Self
 
 import duckdb
 
+from datapulse.context.sources.dataset_source import DatasetSource
 from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.core.sql_utils import quote_identifier, validate_identifier
-from datapulse.execution.sources.dataset_source import DatasetSource
 from datapulse.spec.specifications import (
     DEFAULT_MAX_SAMPLE_SIZE,
     BaseDatasetSpec,
@@ -76,6 +76,13 @@ class CsvDatasetSource(DatasetSource):
         if not self.path.exists():
             raise FileNotFoundError(f"Dataset CSV file not found: {self.path}")
 
+        resolved_path = self.path.resolve()
+        resolved_str = str(resolved_path)
+        if "\x00" in resolved_str:
+            raise CheckConfigurationError(
+                f"Invalid CSV path containing null byte: {resolved_path!r}."
+            )
+
         quoted_view_name = quote_identifier(view_name, kind="view")
 
         for param_name, val in [
@@ -134,9 +141,10 @@ class CsvDatasetSource(DatasetSource):
         else:
             projection = "*"
 
+        escaped_path = resolved_str.replace("'", "''")
         args_string = ", ".join(kwargs)
         query = (
             f"CREATE OR REPLACE TEMP VIEW {quoted_view_name} AS "
-            f"SELECT {projection} FROM read_csv(?, {args_string})"
+            f"SELECT {projection} FROM read_csv('{escaped_path}', {args_string})"
         )
-        con.execute(query, [str(self.path.absolute())])
+        con.execute(query)
