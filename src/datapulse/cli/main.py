@@ -14,12 +14,12 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from datapulse.core.check_result import Run
-from datapulse.core.common import CheckStatus, ExitCode
-from datapulse.runner.runner_coordinator import (
+from datapulse.coordinator.runner_coordinator import (
     CoordinatedRunResult,
     SuiteRunCoordinator,
 )
+from datapulse.core.check_result import Run
+from datapulse.core.common import CheckStatus, ExitCode
 from datapulse.spec.yaml_loader import load_suite
 
 app = typer.Typer(
