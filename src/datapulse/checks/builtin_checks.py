@@ -31,8 +31,8 @@ class UniqueCountCheck(BaseCheck):
     def __init__(
         self,
         name: str,
-        severity: Severity,
         columns: tuple[ColumnName, ...],
+        severity: Severity = Severity.WARNING,
         max_allowed_duplicates: int = 0,
     ) -> None:
         super().__init__(name, severity)
@@ -218,7 +218,7 @@ class RowCountCheck(BaseCheck):
     def __init__(
         self,
         name: str,
-        severity: Severity,
+        severity: Severity = Severity.CRITICAL,
         min_rows: int | None = None,
         max_rows: int | None = None,
     ) -> None:

@@ -77,7 +77,8 @@ def _normalize_columns(columns: ColumnName | Sequence[ColumnName]) -> tuple[str,
 def _coerce_strict_int(value: Any, *, field_name: str) -> int:
     if value is None or not _is_strict_int(value):
         raise CheckExecutionError(
-            f"Invalid aggregate value for '{field_name}': expected integer, got {type(value).__name__}."
+            f"Invalid aggregate value for '{field_name}': "
+            f"expected integer, got {type(value).__name__}."
         )
     return int(value)
 
@@ -180,6 +181,8 @@ class NotNullCheck(BaseCheck):
         self._validate_configuration(quote_char=quote_char)
         context.format_relation()
         existing_columns = context.get_table_columns()
+        # print(f"Existing columns in dataset view '{context.view_name}': {existing_columns}")
+        # print(f"Columns to check for not-null constraint: {self.columns}")
         for col in self.columns:
             if col not in existing_columns:
                 raise CheckValidationError(

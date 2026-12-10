@@ -165,7 +165,7 @@ class PatternAnomalyCheck(BaseCheck):
     def __init__(
         self,
         name: str = "pattern_compliance_check",
-        severity: Severity = Severity.CRITICAL,
+        severity: Severity = Severity.WARNING,
         *,
         columns: Sequence[ColumnName] | None = None,
         pattern: str | None = None,
