@@ -233,7 +233,6 @@ class QualityGateExecutionContext:
         view_name: str,
         spec: SuiteSpec,
         target_path: str,
-        dataframe: pd.DataFrame | None = None,
         dialect: EngineDialect = "duckdb",
     ) -> QualityGateExecutionContext:
         """Initialize the execution context for either local DuckDB or distributed Databricks runs."""

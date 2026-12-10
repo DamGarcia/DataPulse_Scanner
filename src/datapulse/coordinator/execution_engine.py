@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -29,8 +28,6 @@ from datapulse.context.sources.duckdb_source import (
     SqlAuthorTrustLevel,
     SqlExecutionPolicy,
     _enforce_sql_policy,
-    _resolve_approved_database_path,
-    _verify_database_provenance,
     execute_with_timeout,
 )
 from datapulse.core.baseline_profiler import build_first_run_baseline
@@ -86,6 +83,7 @@ class ExecutionEngine:
         source_producer: str | None = None,
         expected_sha256: str | None = None,
         audit_sink: Callable[[DatabaseAuditRecord], None] | None = None,
+        baseline_duckdb_spec: DuckDBDatasetSpec | None = None,
         databricks_config: DatabricksSqlWarehouseConfig | None = None,
         databricks_engine_factory: Callable[[], SqlExecutionEngine] | None = None,
     ) -> None:
@@ -106,6 +104,7 @@ class ExecutionEngine:
         self.source_producer: str | None = source_producer
         self.expected_sha256: str | None = expected_sha256
         self.audit_sink: Callable[[DatabaseAuditRecord], None] | None = audit_sink
+        self.baseline_duckdb_spec = baseline_duckdb_spec
         self.databricks_config: DatabricksSqlWarehouseConfig | None = databricks_config
         self.databricks_engine_factory: Callable[[], SqlExecutionEngine] | None = (
             databricks_engine_factory
@@ -253,25 +252,38 @@ class ExecutionEngine:
                 dataset_name=dataset_spec.name,
             )
 
-        if dataset_spec.database is not None:
-            resolved_db_path, pinned_fd = _resolve_approved_database_path(
-                dataset_spec.database,
-                path_policy=self.path_policy,
-                read_only=dataset_spec.read_only,
-            )
-            try:
-                _verify_database_provenance(
-                    dataset_name=dataset_spec.name,
-                    resolved_db_path=resolved_db_path,
-                    pinned_fd=pinned_fd,
-                    read_only=dataset_spec.read_only,
-                    provenance_policy=self.provenance_policy,
-                    source_producer=self.source_producer,
-                    expected_sha256=self.expected_sha256,
-                    audit_sink=self.audit_sink,
-                )
-            finally:
-                os.close(pinned_fd)
+
+    def _duckdb_loader_kwargs(self) -> dict[str, Any]:
+        """Build policy and provenance kwargs for DuckDBDatasetLoader."""
+        return {
+            "sql_policy": self.sql_policy,
+            "author_trust_level": self.author_trust_level,
+            "path_policy": self.path_policy,
+            "provenance_policy": self.provenance_policy,
+            "source_producer": self.source_producer,
+            "expected_sha256": self.expected_sha256,
+            "audit_sink": self.audit_sink,
+        }
+
+        # if dataset_spec.database is not None:
+        #     resolved_db_path, pinned_fd = _resolve_approved_database_path(
+        #         dataset_spec.database,
+        #         path_policy=self.path_policy,
+        #         read_only=dataset_spec.read_only,
+        #     )
+        #     try:
+        #         _verify_database_provenance(
+        #             dataset_name=dataset_spec.name,
+        #             resolved_db_path=resolved_db_path,
+        #             pinned_fd=pinned_fd,
+        #             read_only=dataset_spec.read_only,
+        #             provenance_policy=self.provenance_policy,
+        #             source_producer=self.source_producer,
+        #             expected_sha256=self.expected_sha256,
+        #             audit_sink=self.audit_sink,
+        #         )
+        #     finally:
+        #         os.close(pinned_fd)
 
     @staticmethod
     def _close_engine(engine: Any) -> None:
@@ -325,8 +337,30 @@ class ExecutionEngine:
         connection = duckdb.connect(database=":memory:")
         try:
             self._enforce_pre_execution_policies(target_spec, connection)
-            loader = self.loader_registry.get_loader(target_spec)
+            target_kwargs = (
+                self._duckdb_loader_kwargs()
+                if isinstance(target_spec, DuckDBDatasetSpec)
+                else {}
+            )
+            loader = self.loader_registry.get_loader(target_spec, **target_kwargs)
             loader.register_view(target_spec, connection, view_name)
+
+            # If a secondary DuckDB baseline source is configured (e.g., for cross_table_comparison
+            # when the primary dataset is CSV), attach and register its baseline table view in main.
+            if (
+                self.baseline_duckdb_spec is not None
+                and self.baseline_duckdb_spec.table_name is not None
+            ):
+                baseline_loader = self.loader_registry.get_loader(
+                    self.baseline_duckdb_spec,
+                    **self._duckdb_loader_kwargs(),
+                )
+                baseline_loader.register_view(
+                    self.baseline_duckdb_spec,
+                    connection,
+                    self.baseline_duckdb_spec.table_name,
+                )
+
             context = QualityGateExecutionContext.initialize_context(
                 connection=connection,
                 view_name=view_name,

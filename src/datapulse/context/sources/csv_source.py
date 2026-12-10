@@ -48,7 +48,11 @@ class CsvDatasetSource(DatasetSource):
         if spec.header is None:
             header_value = False
         elif isinstance(spec.header, int) and not isinstance(spec.header, bool):
-            header_value = spec.header > 0
+            if spec.header < 0:
+                raise CheckConfigurationError(
+                    f"CSV header row index cannot be negative, got {spec.header}."
+                )
+            header_value = True
         else:
             header_value = bool(spec.header)
 

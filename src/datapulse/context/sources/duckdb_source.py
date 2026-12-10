@@ -128,7 +128,7 @@ class DatabasePathPolicy:
 
     approved_directories: tuple[Path, ...] = ()
     allow_symlinks: bool = False
-    allowed_extensions: frozenset[str] = field(
+    allowed_extensions: frozenset[str] | None = field(
         default_factory=lambda: frozenset({".duckdb", ".db"})
     )
 
@@ -251,7 +251,7 @@ def _resolve_approved_database_path(
     resolved_target = candidate.resolve(strict=True)
 
     if (
-        path_policy.allowed_extensions
+        path_policy.allowed_extensions is not None
         and resolved_target.suffix.lower() not in path_policy.allowed_extensions
     ):
         raise PermissionError(
