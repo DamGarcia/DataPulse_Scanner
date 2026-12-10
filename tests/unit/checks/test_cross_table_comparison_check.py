@@ -50,6 +50,7 @@ from datapulse.checks.cross_table_comparison import (
     find_best_match,
     normalize_domain_value,
 )
+from datapulse.context.runtime_execution_context import QualityGateExecutionContext
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
@@ -59,7 +60,6 @@ from datapulse.core.check_result import CheckResult, derive_exit_code
 from datapulse.core.check_telemetry import DIAGNOSTIC_KEYS, RESERVED_METRIC_KEYS
 from datapulse.core.common import CheckStatus, ExitCode, ReasonCode, Severity
 from datapulse.core.schema_baseline import BaselineOrigin, ColumnSchema, SchemaBaseline
-from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import (
     CheckSpec,
     CrossTableComparisonCheckSpec,

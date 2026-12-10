@@ -15,11 +15,11 @@ from typing import Any
 
 import pytest
 
+from datapulse.context.runtime_execution_context import EngineDialect
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
 )
-from datapulse.execution.runtime_execution_context import EngineDialect
 from tests.unit.unit_test_utils import (
     DIALECT_VIEW_NAMES,
     MockConnection,

@@ -29,12 +29,12 @@ import pytest
 from pydantic import ValidationError
 
 from datapulse.checks.builtin_checks import RowCountCheck
+from datapulse.context.runtime_execution_context import EngineDialect
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
 )
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.execution.runtime_execution_context import EngineDialect
 from datapulse.spec.specifications import PluginCheckSpec, RowCountCheckSpec
 from tests.unit.unit_test_utils import (
     DIALECT_VIEW_NAMES,

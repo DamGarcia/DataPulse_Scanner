@@ -24,8 +24,8 @@ from datapulse.core.sql_utils import (
     quote_column,
     quote_identifier,
     quote_relation,
-    validate_sql_identifier,
     validate_identifier,
+    validate_sql_identifier,
 )
 
 # Test method, class, and local helper docstrings are not required by this suite.

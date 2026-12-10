@@ -28,7 +28,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -36,6 +35,7 @@ from pydantic import TypeAdapter
 
 from datapulse.checks import numeric_drift as numeric_drift_module
 from datapulse.checks.numeric_drift import NumericBaselineDriftCheck
+from datapulse.context.runtime_execution_context import QualityGateExecutionContext
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
@@ -131,14 +131,15 @@ class _ScriptedConnection:
         return _Cursor(item)
 
 
-def _scripted_ctx(*script: Any) -> tuple[SimpleNamespace, _ScriptedConnection]:
-    """Minimal stand-in for the surface run_check touches: con, dialect, format_relation."""
+def _scripted_ctx(
+    *script: Any,
+) -> tuple[QualityGateExecutionContext, _ScriptedConnection]:
+    """Build a production execution context around a scripted connection."""
     con = _ScriptedConnection(*script)
-    ctx = SimpleNamespace(
-        con=con,
-        dialect="duckdb",
+    ctx = build_runtime_context(
+        con,
         view_name="target_view",
-        format_relation=lambda: '"target_view"',
+        dialect="duckdb",
     )
     return ctx, con
 

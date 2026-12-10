@@ -39,13 +39,13 @@ from typing import Any
 import pytest
 
 from datapulse.checks.builtin_checks import UniqueCountCheck
+from datapulse.context.runtime_execution_context import EngineDialect
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
     CheckValidationError,
 )
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.execution.runtime_execution_context import EngineDialect
 from datapulse.spec.specifications import RowCountCheckSpec, UniqueCheckSpec
 from tests.unit.unit_test_utils import (
     DIALECT_VIEW_NAMES,

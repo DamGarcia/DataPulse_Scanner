@@ -43,6 +43,12 @@ import pytest
 from pydantic import ValidationError
 
 from datapulse.checks.normalization_cluster import NormalizationClusterCheck
+from datapulse.context.runtime_execution_context import QualityGateExecutionContext
+from datapulse.context.sources.duckdb_source import (
+    DuckDBDatasetSource,
+    SqlAuthorTrustLevel,
+    SqlExecutionPolicy,
+)
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
@@ -52,12 +58,6 @@ from datapulse.core.common import CheckStatus
 from datapulse.core.events import (
     ClusterLogField,
     NormalizationClusterEvent,
-)
-from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
-from datapulse.execution.sources.duckdb_source import (
-    DuckDBDatasetSource,
-    SqlAuthorTrustLevel,
-    SqlExecutionPolicy,
 )
 from datapulse.spec.specifications import (
     DEFAULT_MAX_OFFENDING_VALUES,

@@ -53,6 +53,10 @@ from datapulse.checks.not_null import (
     _normalize_columns,
     _validate_threshold,
 )
+from datapulse.context.runtime_execution_context import (
+    DatabricksSparkAdapter,
+    EngineDialect,
+)
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
@@ -61,10 +65,6 @@ from datapulse.core.check_exceptions import (
 from datapulse.core.check_result import CheckResult, derive_exit_code
 from datapulse.core.check_telemetry import DIAGNOSTIC_KEYS, RESERVED_METRIC_KEYS
 from datapulse.core.common import CheckStatus, ExitCode, ReasonCode, Severity
-from datapulse.execution.runtime_execution_context import (
-    DatabricksSparkAdapter,
-    EngineDialect,
-)
 from datapulse.spec.specifications import CheckSpec, NotNullCheckSpec, PluginCheckSpec
 from tests.unit.unit_test_utils import (
     DIALECT_VIEW_NAMES,

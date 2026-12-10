@@ -17,13 +17,13 @@ from typing import Any, cast
 
 import pandas as pd
 
-from datapulse.core.check_result import CheckResult
-from datapulse.core.common import CheckStatus, ReasonCode
-from datapulse.execution.runtime_execution_context import (
+from datapulse.context.runtime_execution_context import (
     DatabricksSparkAdapter,
     EngineDialect,
     QualityGateExecutionContext,
 )
+from datapulse.core.check_result import CheckResult
+from datapulse.core.common import CheckStatus, ReasonCode
 from datapulse.spec.specifications import SuiteSpec
 
 # One view name per dialect: Databricks requires a catalog.schema.view path,
@@ -203,7 +203,6 @@ def build_runtime_context(
     spec: SuiteSpec | None = None,
     target_path: str = "test_dataset",
     dialect: EngineDialect = "duckdb",
-    dataframe: pd.DataFrame | None = None,
 ) -> QualityGateExecutionContext:
     """Build a runtime context using the production context initializer.
 
@@ -219,7 +218,6 @@ def build_runtime_context(
         view_name=view_name,
         spec=cast(SuiteSpec, spec),
         target_path=target_path,
-        dataframe=dataframe,
         dialect=dialect,
     )
 

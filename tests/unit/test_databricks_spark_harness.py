@@ -9,17 +9,17 @@ from typing import Any, cast
 import pandas as pd
 import pytest
 
+from datapulse.context.runtime_execution_context import (
+    DatabricksSparkAdapter,
+    QualityGateExecutionContext,
+    SqlExecutionEngine,
+    _SparkCursorProxy,
+)
 from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
 from datapulse.core.domain_patterns import (
     CRITERIA_SYMBOLS_PATTERN,
     EMBEDDED_UOM_PATTERN,
     SPECIAL_CHAR_PATTERN,
-)
-from datapulse.execution.runtime_execution_context import (
-    DatabricksSparkAdapter,
-    QualityGateExecutionContext,
-    SqlExecutionEngine,
-    _SparkCursorProxy,
 )
 from datapulse.spec.specifications import SuiteSpec
 
@@ -103,7 +103,6 @@ class SparkSqlHarness:
         *,
         view_name: str = "analytics_cat.clinical_gold.encounters",
         dataset_identifier: str = "encounters_v1",
-        dataframe: pd.DataFrame | None = None,
     ) -> QualityGateExecutionContext:
         """Initialize a Databricks ``QualityGateExecutionContext`` backed by this harness."""
         return QualityGateExecutionContext.initialize_context(
@@ -111,7 +110,6 @@ class SparkSqlHarness:
             view_name=view_name,
             spec=cast(SuiteSpec, object()),
             target_path=dataset_identifier,
-            dataframe=dataframe,
             dialect="databricks",
         )
 
@@ -262,19 +260,3 @@ def test_databricks_describe_invalid_metadata_raises_check_execution_error(
 
     with pytest.raises(CheckExecutionError, match=expected_match):
         ctx.get_column_types()
-
-
-def test_databricks_execute_sql_query_and_missing_dataframe_error(
-    spark_harness: SparkSqlHarness,
-) -> None:
-    """``execute_sql_query`` returns a DataFrame; ``get_in_memory_dataframe`` raises when absent."""
-    harness = SparkSqlHarness(
-        query_handler=lambda _q: FakeSparkDataFrame([(3,)], columns=["violation_count"])
-    )
-    ctx = harness.build_context()
-
-    result_df = ctx.execute_sql_query("SELECT COUNT(*) AS violation_count FROM `cat`.`sch`.`tbl`")
-    assert result_df.to_dict(orient="records") == [{"violation_count": 3}]
-
-    with pytest.raises(RuntimeError, match="No in-memory DataFrame is attached"):
-        ctx.get_in_memory_dataframe()

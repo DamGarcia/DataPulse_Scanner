@@ -19,12 +19,12 @@ from typing import Any
 import duckdb
 import pytest
 
+from datapulse.context.runtime_execution_context import QualityGateExecutionContext
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import CheckValidationError
 from datapulse.core.check_result import CheckResult
 from datapulse.core.check_telemetry import DIAGNOSTIC_KEYS
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import (
     CheckSpec,
     CsvDatasetSpec,
@@ -267,6 +267,7 @@ def test_from_spec_rejects_non_plugin_spec() -> None:
     non_plugin_spec: CheckSpec = CsvDatasetSpec(
         name="not_a_check_spec",
         path=Path("x.csv"),
+        header=True,
     )  # type: ignore[assignment]
 
     with pytest.raises(TypeError, match="PluginCheckSpec"):

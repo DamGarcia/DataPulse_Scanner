@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 import duckdb
 import pytest
 
-from datapulse.execution.sources.duckdb_source import (
+from datapulse.context.sources.duckdb_source import (
     DatabaseAuditRecord,
     DatabasePathPolicy,
     DatabaseProvenancePolicy,
@@ -685,7 +685,7 @@ class TestDuckDBDatasetSourceConstruction:
         assert isinstance(src, DuckDBDatasetSource)
         assert src.spec == spec
 
-        csv_spec = CsvDatasetSpec(name="users_csv", path=tmp_path / "users.csv")
+        csv_spec = CsvDatasetSpec(name="users_csv", path=tmp_path / "users.csv", header=True)
         with pytest.raises(TypeError, match="expects DuckDBDatasetSpec"):
             DuckDBDatasetSource.from_spec(csv_spec)
 

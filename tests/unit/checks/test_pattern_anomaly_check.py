@@ -43,6 +43,7 @@ from datapulse.checks.pattern_anomaly import (
     _normalize_columns,
     _summarize_names,
 )
+from datapulse.context.runtime_execution_context import QualityGateExecutionContext
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
@@ -51,7 +52,6 @@ from datapulse.core.check_exceptions import (
 from datapulse.core.check_result import CheckResult, derive_exit_code
 from datapulse.core.check_telemetry import DIAGNOSTIC_KEYS, RESERVED_METRIC_KEYS
 from datapulse.core.common import CheckStatus, ExitCode, ReasonCode, Severity
-from datapulse.execution.runtime_execution_context import QualityGateExecutionContext
 from datapulse.spec.specifications import (
     CheckSpec,
     DataPatternAnomalyCheckSpec,
@@ -247,7 +247,7 @@ class TestConstruction:
     def test_defaults(self):
         check = PatternAnomalyCheck(columns=["code"])
         assert check.name == "pattern_compliance_check"
-        assert check.severity == Severity.CRITICAL
+        assert check.severity == Severity.WARNING
         assert check.columns == ("code",)
         assert check.pattern is None
         assert check.check_whitespace is True
