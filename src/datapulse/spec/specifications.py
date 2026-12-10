@@ -147,7 +147,7 @@ class CsvDatasetSpec(BaseDatasetSpec):
     kind: Literal["csv"] = "csv"
     path: Path
     delimiter: str = ","
-    header: int | None = 0
+    header: int
     encoding: str = "utf-8"
     datatype_map: dict[str, str] | None = None
     skip_blank_lines: bool = True
@@ -162,7 +162,7 @@ class DuckDBDatasetSpec(BaseDatasetSpec):
     kind: Literal["duckdb"] = "duckdb"
     database: Path | None = None
     schema_name: Identifier = Field(default="main", alias="schema")
-    table_name: "stability_results"
+    table_name: Identifier | None = None
     sql_query: str | None = None
     read_only: bool = True
 
