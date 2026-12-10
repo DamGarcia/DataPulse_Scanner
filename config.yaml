@@ -40,7 +40,7 @@ checks:
     type: drift
     severity: WARNING
     columns:
-      - acceptance_criteria
+      - value_numeric
     threshold: 0.2
 
   - name: check_cross_table_comparison

@@ -14,12 +14,19 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from datapulse.context.sources.duckdb_source import (
+    DatabasePathPolicy,
+    DatabaseProvenancePolicy,
+)
+from datapulse.coordinator.execution_engine import ExecutionEngine
 from datapulse.coordinator.runner_coordinator import (
     CoordinatedRunResult,
     SuiteRunCoordinator,
 )
 from datapulse.core.check_result import Run
 from datapulse.core.common import CheckStatus, ExitCode
+from datapulse.ledger.audit_ledger import QualityGateAuditLedgerRepository
+from datapulse.spec.specifications import DuckDBDatasetSpec
 from datapulse.spec.yaml_loader import load_suite
 
 app = typer.Typer(
@@ -142,6 +149,23 @@ def run(
         help="Optional directory to write per-check JSON status artifacts.",
         resolve_path=True,
     ),
+    # New optional CLI options on `run(...)` in main.py:
+    baseline_db: Path | None = typer.Option(
+        None,
+        "--baseline-db",
+        help="Optional read-only local DuckDB database containing baseline tables (e.g., stability_results).",
+        resolve_path=True,
+    ),
+    baseline_table: str = typer.Option(
+        "stability_results",
+        "--baseline-table",
+        help="Baseline table name inside --baseline-db.",
+    ),
+    baseline_sha256: str | None = typer.Option(
+        None,
+        "--baseline-sha256",
+        help="Expected SHA-256 hex digest of --baseline-db for provenance verification.",
+    ),
 ) -> None:
     """Run a data-quality suite from a YAML configuration and record it in the audit ledger."""
     # Stage 1: configuration boundary.
@@ -162,7 +186,40 @@ def run(
 
     # Stage 2: execution + mandatory GxP audit ledger persistence.
     try:
-        coordinator = SuiteRunCoordinator(ledger_path=ledger_path)
+        ledger = QualityGateAuditLedgerRepository(ledger_path)
+        engine: ExecutionEngine | None = None
+        if baseline_db is not None:
+            path_policy = DatabasePathPolicy(
+                approved_directories=(baseline_db.parent,),
+                allow_symlinks=False,
+                allowed_extensions=frozenset({".duckdb", ".db", ""}),
+            )
+            provenance_policy = DatabaseProvenancePolicy(
+                allow_external_databases=True,
+                approved_producers=frozenset({"local_dev_dbeaver"}),
+                require_approved_producer=True,
+                require_sha256_verification=True,
+                reject_world_writable=False,
+                reject_group_writable=False,
+                allowed_owner_uids=frozenset({0}),
+                allow_read_write_attach=False,
+            )
+            baseline_spec = DuckDBDatasetSpec(
+                name="baseline_duckdb",
+                database=baseline_db,
+                schema="main",
+                table_name=baseline_table,
+                read_only=True,
+            )
+            engine = ExecutionEngine(
+                audit_ledger=ledger,
+                path_policy=path_policy,
+                provenance_policy=provenance_policy,
+                source_producer="local_dev_dbeaver",
+                expected_sha256=baseline_sha256,
+                baseline_duckdb_spec=baseline_spec,
+            )
+        coordinator = SuiteRunCoordinator(ledger_path=ledger_path, engine=engine)
         outcome = coordinator.execute_and_persist(
             suite,
             fail_fast=fail_fast,
