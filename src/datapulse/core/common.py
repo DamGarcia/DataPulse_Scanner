@@ -15,6 +15,12 @@ from pydantic import AfterValidator, AwareDatetime, StringConstraints
 # Standard domain type aliases used across specifications and audit ledgers
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$")]
 ColumnName = Annotated[str, StringConstraints(min_length=1)]
+QualifiedTableName = Annotated[
+    str,
+    StringConstraints(
+        pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*){0,2}$"
+    ),
+]
 
 
 def _to_utc(value: datetime) -> datetime:
