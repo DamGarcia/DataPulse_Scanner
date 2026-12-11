@@ -7,7 +7,7 @@ the POSIX integer derived from the domain ExitCode.
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final
+from typing import Any, Final
 
 import typer
 from rich.console import Console
@@ -166,6 +166,11 @@ def run(
         "--baseline-sha256",
         help="Expected SHA-256 hex digest of --baseline-db for provenance verification.",
     ),
+    dataset_sha256: str | None = typer.Option(
+        None,
+        "--dataset-sha256",
+        help="Expected SHA-256 hex digest of the primary DuckDB database.",
+    ),
 ) -> None:
     """Run a data-quality suite from a YAML configuration and record it in the audit ledger."""
     # Stage 1: configuration boundary.
@@ -187,13 +192,70 @@ def run(
     # Stage 2: execution + mandatory GxP audit ledger persistence.
     try:
         ledger = QualityGateAuditLedgerRepository(ledger_path)
-        engine: ExecutionEngine | None = None
-        if baseline_db is not None:
+
+        primary_database = (
+            suite.dataset.database
+            if isinstance(suite.dataset, DuckDBDatasetSpec)
+            else None
+        )
+        primary_is_external_duckdb = primary_database is not None
+
+        # The current ExecutionEngine uses one provenance configuration for all
+        # DuckDB sources. Do not silently apply one database's hash to another.
+        if primary_is_external_duckdb and baseline_db is not None:
+            raise ValueError(
+                "A primary DuckDB database and a separate --baseline-db cannot "
+                "currently use independent provenance settings. Run without "
+                "--baseline-db or configure separate source policies first."
+            )
+
+        engine_kwargs: dict[str, Any] = {
+            "audit_ledger": ledger,
+        }
+
+        baseline_spec = None
+
+        if primary_is_external_duckdb:
+            if not dataset_sha256:
+                raise ValueError(
+                    "A primary DuckDB dataset requires --dataset-sha256 "
+                    "because SHA-256 provenance verification is enabled."
+                )
+
+            assert primary_database is not None
+            primary_db = Path(primary_database).expanduser()
+
+            path_policy = DatabasePathPolicy(
+                approved_directories=(primary_db.parent,),
+                allow_symlinks=False,
+                allowed_extensions=frozenset({".duckdb", ".db"}),
+            )
+
+            provenance_policy = DatabaseProvenancePolicy(
+                allow_external_databases=True,
+                approved_producers=frozenset({"dbeaver_sql_csv_import"}),
+                require_approved_producer=True,
+                require_sha256_verification=True,
+                reject_world_writable=False,
+                reject_group_writable=False,
+                allowed_owner_uids=None,
+                allow_read_write_attach=False,
+            )
+
+            engine_kwargs.update(
+                path_policy=path_policy,
+                provenance_policy=provenance_policy,
+                source_producer="dbeaver_sql_csv_import",
+                expected_sha256=dataset_sha256,
+            )
+
+        elif baseline_db is not None:
             path_policy = DatabasePathPolicy(
                 approved_directories=(baseline_db.parent,),
                 allow_symlinks=False,
-                allowed_extensions=frozenset({".duckdb", ".db", ""}),
+                allowed_extensions=frozenset({".duckdb", ".db"}),
             )
+
             provenance_policy = DatabaseProvenancePolicy(
                 allow_external_databases=True,
                 approved_producers=frozenset({"local_dev_dbeaver"}),
@@ -201,9 +263,10 @@ def run(
                 require_sha256_verification=True,
                 reject_world_writable=False,
                 reject_group_writable=False,
-                allowed_owner_uids=frozenset({0}),
+                allowed_owner_uids=None,
                 allow_read_write_attach=False,
             )
+
             baseline_spec = DuckDBDatasetSpec(
                 name="baseline_duckdb",
                 database=baseline_db,
@@ -211,15 +274,22 @@ def run(
                 table_name=baseline_table,
                 read_only=True,
             )
-            engine = ExecutionEngine(
-                audit_ledger=ledger,
+
+            engine_kwargs.update(
                 path_policy=path_policy,
                 provenance_policy=provenance_policy,
                 source_producer="local_dev_dbeaver",
                 expected_sha256=baseline_sha256,
                 baseline_duckdb_spec=baseline_spec,
             )
-        coordinator = SuiteRunCoordinator(ledger_path=ledger_path, engine=engine)
+
+        engine = ExecutionEngine(**engine_kwargs)
+
+        coordinator = SuiteRunCoordinator(
+            ledger_path=ledger_path,
+            engine=engine,
+        )
+
         outcome = coordinator.execute_and_persist(
             suite,
             fail_fast=fail_fast,
