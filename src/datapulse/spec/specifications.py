@@ -26,7 +26,7 @@ from datapulse.core.check_validation import (
     validate_non_negative_int,
     validate_row_bounds,
 )
-from datapulse.core.common import ColumnName, Identifier, Severity
+from datapulse.core.common import ColumnName, Identifier, QualifiedTableName, Severity
 
 # Operational ceiling for sampled dataset views: 1,000,000 rows keeps profiling
 # queries within sub-second latency and <512MB RAM budgets on standard worker nodes.
@@ -271,7 +271,7 @@ class CrossTableComparisonCheckSpec(_CheckSpecBase):
     """Check data parity, null/empty transitions, and row differentials against an L3 baseline."""
 
     type: Literal["cross_table_comparison"]
-    baseline_table: Identifier
+    baseline_table: QualifiedTableName
     dedup_key_fields: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
     metadata_fields: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
     compare_columns: tuple[ColumnName, ...] = ()
