@@ -170,28 +170,33 @@ class CrossTableComparisonCheck(BaseCheck):
         )
 
     def _resolve_baseline_targets(
-        self, context: QualityGateExecutionContext
-    ) -> list[tuple[str, str]]:
-        """Resolve ordered `(environment_label, relation_identifier)` targets."""
-        target_environment = cast(TargetEnvironment | None, self.target_environment)
-        envs = resolve_promotion_environments(target_environment)
-        if context.dialect != "databricks" or not envs:
-            label = self.target_environment or "LOCAL"
-            return [(label, self.baseline_table)]
-
-        if "." in self.baseline_table:
-            return [(self.target_environment or "DATABRICKS", self.baseline_table)]
-
-        resolved: list[tuple[str, str]] = []
-        for env in envs:
-            catalog = self.environment_catalogs.get(env)
-            if not catalog:
-                raise CheckConfigurationError(
-                    f"Missing Unity Catalog mapping in 'environment_catalogs' for environment '{env}'."
+            self, context: QualityGateExecutionContext
+        ) -> list[tuple[str, str]]:
+            """Resolve ordered `(environment_label, relation_identifier)` targets."""
+            target_environment = cast(TargetEnvironment | None, self.target_environment)
+            envs = resolve_promotion_environments(target_environment)
+            if context.dialect != "databricks" or not envs:
+                label = self.target_environment or "LOCAL"
+                relation = (
+                    f"{self.baseline_schema}.{self.baseline_table}"
+                    if self.baseline_schema and "." not in self.baseline_table
+                    else self.baseline_table
                 )
-            schema_name = self.baseline_schema or "l3"
-            resolved.append((env, f"{catalog}.{schema_name}.{self.baseline_table}"))
-        return resolved
+                return [(label, relation)]
+
+            if "." in self.baseline_table:
+                return [(self.target_environment or "DATABRICKS", self.baseline_table)]
+
+            resolved: list[tuple[str, str]] = []
+            for env in envs:
+                catalog = self.environment_catalogs.get(env)
+                if not catalog:
+                    raise CheckConfigurationError(
+                        f"Missing Unity Catalog mapping in 'environment_catalogs' for environment '{env}'."
+                    )
+                schema_name = self.baseline_schema or "l3"
+                resolved.append((env, f"{catalog}.{schema_name}.{self.baseline_table}"))
+            return resolved
 
     def _validate_config(self) -> None:
         if not self.baseline_table:

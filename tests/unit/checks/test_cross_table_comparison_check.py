@@ -41,6 +41,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, cast
 
+import duckdb
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
@@ -276,7 +277,7 @@ class TestPromotionChainResolution:
 # ============================================================================
 class TestConstruction:
     def test_defaults(self):
-        check = CrossTableComparisonCheck(
+        check = cast(Any, CrossTableComparisonCheck)(
             baseline_table="b",
             dedup_key_fields=["id"],
             metadata_fields=["val"],
@@ -314,6 +315,49 @@ class TestConstruction:
         check = make_check(name="custom_parity", severity=severity)
         assert (check.name, check.severity) == ("custom_parity", severity)
 
+class TestQualifiedBaselineTableSpec:
+    @pytest.mark.parametrize(
+        "table_name",
+        [
+            "stability_summary_results",
+            "main.stability_results",
+            "DuckDB_TestDB.main.stability_results",
+            "src_stability_results_a186e898f309.main.stability_results",
+        ],
+    )
+    def test_accepts_one_to_three_part_baseline_table(self, table_name):
+        spec = CrossTableComparisonCheckSpec(
+            type="cross_table_comparison",
+            name="parity_check",
+            baseline_table=table_name,
+            dedup_key_fields=("id",),
+            metadata_fields=("val",),
+        )
+        assert spec.baseline_table == table_name
+        check = CrossTableComparisonCheck.from_spec(spec)
+        assert check.baseline_table == table_name
+
+    @pytest.mark.parametrize(
+        "invalid_table",
+        [
+            "",
+            "   ",
+            ".main.stability_results",
+            "main.stability_results.",
+            "main..stability_results",
+            "cat.schema.table.extra",
+            "1bad.main.stability_results",
+        ],
+    )
+    def test_rejects_malformed_baseline_table(self, invalid_table):
+        with pytest.raises(ValidationError):
+            CrossTableComparisonCheckSpec(
+                type="cross_table_comparison",
+                name="parity_check",
+                baseline_table=invalid_table,
+                dedup_key_fields=("id",),
+                metadata_fields=("val",),
+            )
 
 class TestFromSpec:
     @staticmethod
@@ -336,6 +380,7 @@ class TestFromSpec:
                 type="cross_table_comparison",
                 name="parity_check",
                 baseline_table="b",
+                dedup_key_fields=(),
                 metadata_fields=("val",),
             )
         with pytest.raises(ValidationError):
@@ -344,6 +389,7 @@ class TestFromSpec:
                 name="parity_check",
                 baseline_table="b",
                 dedup_key_fields=("id",),
+                metadata_fields=(),
             )
 
     def test_rejects_overlap_between_dedup_keys_and_compared_columns(self):
@@ -422,6 +468,61 @@ class TestFromSpec:
 #   pre_check
 # ============================================================================
 class TestPreCheck:
+    def test_three_part_baseline_table_passes_pre_check_and_run_check_in_duckdb(
+            self, con, tmp_path, make_check
+        ):
+            db_path = tmp_path / "baseline_src.duckdb"
+            base_con = duckdb.connect(str(db_path))
+            try:
+                base_con.execute(
+                    "CREATE SCHEMA IF NOT EXISTS main; "
+                    "CREATE OR REPLACE TABLE main.stability_results AS "
+                    "SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS t(id, val)"
+                )
+            finally:
+                base_con.close()
+
+            create_view(con, _ROWS_AB)
+            con.execute(f"ATTACH '{db_path.as_posix()}' AS baseline_db (READ_ONLY)")
+
+            check = make_check(baseline_table="baseline_db.main.stability_results")
+            result = check.evaluate(duckdb_ctx(con))
+
+            assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
+            assert result.metrics["total_joined_rows"] == 2
+            assert result.metrics["mismatched_rows"] == 0
+
+    @pytest.mark.parametrize(
+            ("dialect", "quote"),
+            [
+                ("duckdb", '"'),
+                ("databricks", "`"),
+            ],
+        )
+    def test_three_part_baseline_describe_uses_dialect_quoting_in_pre_check(
+        self, make_check, dialect, quote
+    ):
+        baseline = "catalog.schema.baseline"
+        quoted_baseline = f"{quote}catalog{quote}.{quote}schema{quote}.{quote}baseline{quote}"
+        session_or_conn: Any = (
+            FakeSparkSession(describe_rows=[("id",), ("val",)], aggregate={})
+            if dialect == "databricks"
+            else MockConnection(describe_rows=[("id",), ("val",)])
+        )
+
+        ctx = build_runtime_context(
+            session_or_conn, DIALECT_VIEW_NAMES[dialect], dialect=dialect
+        )
+        check = make_check(baseline_table=baseline)
+
+        assert check.pre_check(ctx) is None
+
+        describe_queries = [
+            q for q in session_or_conn.executed_queries if "DESCRIBE" in q.upper()
+        ]
+        assert describe_queries, f"No DESCRIBE query recorded: {session_or_conn.executed_queries}"
+        assert any(quoted_baseline in q for q in describe_queries)
+
     def test_passes_when_valid_and_columns_exist(self, con, make_check):
         _two_views(con, _ROWS_AB, _ROWS_AB)
         assert make_check().pre_check(duckdb_ctx(con)) is None
@@ -823,6 +924,34 @@ class TestRunCheck:
         _two_views(con, _ROWS_AB, _ROWS_AB)
         make_check(include_value_samples=True).run_check(duckdb_ctx(con))
         assert len(sql_log) == 1
+
+    def test_multipart_baseline_uses_backticks_in_databricks(self, make_check):
+        session = FakeSparkSession(
+            describe_rows=[("id",), ("val",)],
+            aggregate={
+                "total_joined_rows": 2,
+                "mismatched_rows": 0,
+                "col_mismatch_0": 0,
+                "col_null_trans_0": 0,
+                "col_approved_empty_0": 0,
+            },
+        )
+        ctx = build_runtime_context(
+            session, DIALECT_VIEW_NAMES["databricks"], dialect="databricks"
+        )
+
+        status, _, _, _ = make_check(
+            baseline_table="catalog.schema.baseline"
+        ).run_check(ctx)
+
+        assert status is CheckStatus.PASSED
+        assert session.executed_queries
+        query = session.executed_queries[-1]
+        assert "`catalog`.`schema`.`baseline`" in query
+        assert "`id`" in query
+        assert "`val`" in query
+        assert "AS STRING" in query
+        assert "AS VARCHAR" not in query
 
     def test_run_check_revalidates_config(self, con, make_check):
         _two_views(con, _ROWS_AB, _ROWS_AB)
