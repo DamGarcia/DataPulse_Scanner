@@ -2,12 +2,15 @@
 name: sample_csv_all_checks_suite
 
 dataset:
-  kind: "csv"
-  name: "stability_data"
-  path: "stability_data.csv"
-  delimiter: ","
-  header: 0
-  encoding: "utf-8"
+  kind: "duckdb"
+  name: "stability_results"
+  database: "D:/Downloads/YUPro/OpenClassrooms/Python Projects/DataPulse_Scanner/DuckDB_TestDB.db"
+  schema: "main"
+  table_name: "stability_results"
+  read_only: true
+  # delimiter: ","
+  # header: 0
+  # encoding: "utf-8"
 
 checks:
   - name: check_not_null
@@ -46,7 +49,7 @@ checks:
   - name: check_cross_table_comparison
     type: cross_table_comparison
     severity: WARNING
-    baseline_table: stability_results
+    baseline_table: DuckDB_TestDB.main.stability_results
     dedup_key_fields: &prod_dedup_key_fields
       - test_item
       - test_item_component
