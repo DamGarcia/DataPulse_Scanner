@@ -1,4 +1,4 @@
-"""DataPulse Execution Engine: Orchestrates BaseCheck lifecycles across DuckDB and Databricks."""
+"""DataPulse Execution Engine: Orchestrates the lifecycle of check evaluation, baseline management, and audit ledger recording."""
 
 from __future__ import annotations
 
@@ -265,25 +265,6 @@ class ExecutionEngine:
             "audit_sink": self.audit_sink,
         }
 
-        # if dataset_spec.database is not None:
-        #     resolved_db_path, pinned_fd = _resolve_approved_database_path(
-        #         dataset_spec.database,
-        #         path_policy=self.path_policy,
-        #         read_only=dataset_spec.read_only,
-        #     )
-        #     try:
-        #         _verify_database_provenance(
-        #             dataset_name=dataset_spec.name,
-        #             resolved_db_path=resolved_db_path,
-        #             pinned_fd=pinned_fd,
-        #             read_only=dataset_spec.read_only,
-        #             provenance_policy=self.provenance_policy,
-        #             source_producer=self.source_producer,
-        #             expected_sha256=self.expected_sha256,
-        #             audit_sink=self.audit_sink,
-        #         )
-        #     finally:
-        #         os.close(pinned_fd)
 
     @staticmethod
     def _close_engine(engine: Any) -> None:

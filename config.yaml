@@ -99,6 +99,7 @@ checks:
       - mg
       - mL
       - g
+      - '%'
     max_distance: 2
     max_violation_ratio: 0.0
 

@@ -149,7 +149,6 @@ def run(
         help="Optional directory to write per-check JSON status artifacts.",
         resolve_path=True,
     ),
-    # New optional CLI options on `run(...)` in main.py:
     baseline_db: Path | None = typer.Option(
         None,
         "--baseline-db",
