@@ -1,5 +1,3 @@
-"""Dataset loader contract, source delegation adapters, and MRO registry."""
-
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -8,14 +6,19 @@ from typing import Any
 import duckdb
 
 from datapulse.context.sources.csv_source import CsvDatasetSource
+from datapulse.context.sources.databricks_source import build_databricks_relation_query
 from datapulse.context.sources.duckdb_source import DuckDBDatasetSource
+from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
 from datapulse.core.registry import BaseRegistry
+from datapulse.core.sql_utils import quote_relation, validate_sql_identifier
 from datapulse.spec.specifications import (
     BaseDatasetSpec,
     CsvDatasetSpec,
     DatabricksDatasetSpec,
     DuckDBDatasetSpec,
 )
+
+SqlConnectionEngine = Any
 
 
 class BaseDatasetLoader(ABC):
@@ -28,10 +31,10 @@ class BaseDatasetLoader(ABC):
     def register_view(
         self,
         spec: BaseDatasetSpec,
-        con: duckdb.DuckDBPyConnection,
+        con: duckdb.DuckDBPyConnection | SqlConnectionEngine,
         view_name: str,
     ) -> None:
-        """Materialize or register the dataset specified by `spec` into DuckDB."""
+        """Materialize or register the dataset specified by `spec` on the target engine."""
         raise NotImplementedError
 
 
@@ -41,12 +44,16 @@ class CsvDatasetLoader(BaseDatasetLoader):
     def register_view(
         self,
         spec: BaseDatasetSpec,
-        con: duckdb.DuckDBPyConnection,
+        con: duckdb.DuckDBPyConnection | SqlConnectionEngine,
         view_name: str,
     ) -> None:
         if not isinstance(spec, CsvDatasetSpec):
             raise TypeError(
                 f"{type(self).__name__} expects CsvDatasetSpec, got {type(spec).__name__}."
+            )
+        if not isinstance(con, duckdb.DuckDBPyConnection):
+            raise TypeError(
+                f"{type(self).__name__} expects duckdb.DuckDBPyConnection, got {type(con).__name__}."
             )
         source = CsvDatasetSource.from_spec(spec, **self.loader_kwargs)
         source.register_view(con, view_name)
@@ -58,33 +65,59 @@ class DuckDBDatasetLoader(BaseDatasetLoader):
     def register_view(
         self,
         spec: BaseDatasetSpec,
-        con: duckdb.DuckDBPyConnection,
+        con: duckdb.DuckDBPyConnection | SqlConnectionEngine,
         view_name: str,
     ) -> None:
         if not isinstance(spec, DuckDBDatasetSpec):
             raise TypeError(
                 f"{type(self).__name__} expects DuckDBDatasetSpec, got {type(spec).__name__}."
             )
+        if not isinstance(con, duckdb.DuckDBPyConnection):
+            raise TypeError(
+                f"{type(self).__name__} expects duckdb.DuckDBPyConnection, got {type(con).__name__}."
+            )
         source = DuckDBDatasetSource.from_spec(spec, **self.loader_kwargs)
         source.register_view(con, view_name)
 
 
 class DatabricksDatasetLoader(BaseDatasetLoader):
-    """Placeholder loader for `DatabricksDatasetSpec` until a concrete loader is implemented."""
+    """Registers or materializes a `DatabricksDatasetSpec` against a SQL connection engine."""
 
     def register_view(
         self,
         spec: BaseDatasetSpec,
-        con: duckdb.DuckDBPyConnection,
+        con: duckdb.DuckDBPyConnection | SqlConnectionEngine,
         view_name: str,
     ) -> None:
         if not isinstance(spec, DatabricksDatasetSpec):
             raise TypeError(
                 f"{type(self).__name__} expects DatabricksDatasetSpec, got {type(spec).__name__}."
             )
-        raise NotImplementedError(
-            f"DatabricksDatasetLoader execution for '{type(spec).__name__}' is not yet implemented."
-        )
+        if (
+            isinstance(con, duckdb.DuckDBPyConnection)
+            or con is None
+            or not hasattr(con, "execute")
+        ):
+            raise CheckConfigurationError(
+                f"{type(self).__name__} requires a SQL connection engine supporting .execute(query)."
+            )
+        validate_sql_identifier(view_name)
+        quoted_view = quote_relation(view_name, quote_char="`")
+
+        if spec.filters or spec.columns or spec.sample_size is not None:
+            select_sql = build_databricks_relation_query(spec)
+            sql = f"CREATE OR REPLACE TEMPORARY VIEW {quoted_view} AS {select_sql}"
+        else:
+            qualified_table = f"{spec.catalog}.{spec.schema_name}.{spec.table_name}"
+            quoted_table = quote_relation(qualified_table, quote_char="`")
+            sql = f"CREATE OR REPLACE TEMPORARY VIEW {quoted_view} AS SELECT * FROM {quoted_table}"
+
+        try:
+            con.execute(sql)
+        except Exception as exc:
+            raise CheckExecutionError(
+                f"Failed to register Databricks view '{view_name}' for '{spec.name}': {exc}"
+            ) from exc
 
 
 class DatasetLoaderRegistry(

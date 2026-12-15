@@ -194,7 +194,7 @@ class CrossTableComparisonCheck(BaseCheck):
                     raise CheckConfigurationError(
                         f"Missing Unity Catalog mapping in 'environment_catalogs' for environment '{env}'."
                     )
-                schema_name = self.baseline_schema or "l3"
+                schema_name = self.baseline_schema or "data_product"
                 resolved.append((env, f"{catalog}.{schema_name}.{self.baseline_table}"))
             return resolved
 
