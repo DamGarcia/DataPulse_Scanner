@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID, uuid4
 
 from pydantic import (
@@ -147,6 +147,8 @@ class Run(BaseModel):
     run_id: UUID = Field(default_factory=uuid4)
     suite_name: Identifier
     dataset_name: Identifier
+    environment: Literal["DEV", "TEST", "UAT", "PROD"]
+    catalog: Identifier
     spec_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
     started_at: UtcDatetime
     finished_at: UtcDatetime
@@ -165,6 +167,8 @@ class Run(BaseModel):
         *,
         suite_name: str,
         dataset_name: str,
+        environment: Literal["DEV", "TEST", "UAT", "PROD"] | None = None,
+        catalog: str | None = None,
         spec_sha256: str,
         started_at: datetime,
         finished_at: datetime,
@@ -176,6 +180,8 @@ class Run(BaseModel):
         return cls(
             suite_name=suite_name,
             dataset_name=dataset_name,
+            environment=environment,
+            catalog=catalog,
             spec_sha256=spec_sha256,
             started_at=started_at,
             finished_at=finished_at,

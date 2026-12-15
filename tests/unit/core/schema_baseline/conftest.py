@@ -31,6 +31,8 @@ def baseline_factory() -> Callable[[str, int], SchemaBaseline]:
     def factory(dataset_name: str, version: int) -> SchemaBaseline:
         return SchemaBaseline(
             dataset_name=dataset_name,
+            environment="DEV",
+            catalog="LOCAL",
             version=version,
             origin=BaselineOrigin.AUTO_FIRST_RUN,
             columns=(

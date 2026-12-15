@@ -82,6 +82,8 @@ def _build_baseline(
     )
     return SchemaBaseline(
         dataset_name=dataset_name,
+        environment="DEV",
+        catalog="LOCAL",
         version=version,
         origin=origin,
         columns=cols,

@@ -104,6 +104,8 @@ def _baseline(
     source = BASELINE_COLUMNS if columns is None else columns
     return SchemaBaseline(
         dataset_name="orders",
+        environment="DEV",
+        catalog="LOCAL",
         version=version,
         origin=BaselineOrigin.EXPLICIT_UPDATE,
         columns=tuple(ColumnSchema(name=n, dtype=d) for n, d in source.items()),

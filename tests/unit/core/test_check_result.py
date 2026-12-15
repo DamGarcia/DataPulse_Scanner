@@ -75,6 +75,8 @@ def make_run(
     *,
     suite_name: str = "test_suite",
     dataset_name: str = "test_dataset",
+    environment: str = "DEV",
+    catalog: str = "LOCAL",
     spec_sha256: str = SPEC_SHA256,
     started_at: datetime = STARTED_AT,
     finished_at: datetime = FINISHED_AT,
@@ -86,6 +88,8 @@ def make_run(
     return Run(
         suite_name=suite_name,
         dataset_name=dataset_name,
+        environment=environment,
+        catalog=catalog,
         spec_sha256=spec_sha256,
         started_at=started_at,
         finished_at=finished_at,
@@ -573,6 +577,8 @@ class TestRun:
             run_id=run_id,
             suite_name="test_suite",
             dataset_name="test_dataset",
+            environment="DEV",
+            catalog="LOCAL",
             spec_sha256=SPEC_SHA256,
             started_at=STARTED_AT,
             finished_at=FINISHED_AT,
@@ -616,6 +622,8 @@ class TestRun:
             Run(
                 suite_name="test_suite",
                 dataset_name="test_dataset",
+                environment="DEV",
+                catalog="LOCAL",
                 spec_sha256=SPEC_SHA256,
                 started_at=STARTED_AT,
                 finished_at=FINISHED_AT,
@@ -649,6 +657,8 @@ class TestRunFromResults:
         run = Run.from_results(
             suite_name="test_suite",
             dataset_name="test_dataset",
+            environment="DEV",
+            catalog="LOCAL",
             spec_sha256=SPEC_SHA256,
             started_at=STARTED_AT,
             finished_at=FINISHED_AT,
@@ -672,6 +682,8 @@ class TestRunFromResults:
         run = Run.from_results(
             suite_name="test_suite",
             dataset_name="test_dataset",
+            environment="DEV",
+            catalog="LOCAL",
             spec_sha256=SPEC_SHA256,
             started_at=STARTED_AT,
             finished_at=FINISHED_AT,
@@ -692,6 +704,8 @@ class TestRunFromResults:
         run = Run.from_results(
             suite_name="test_suite",
             dataset_name="test_dataset",
+            environment="DEV",
+            catalog="LOCAL",
             spec_sha256=SPEC_SHA256,
             started_at=STARTED_AT,
             finished_at=FINISHED_AT,
@@ -707,6 +721,8 @@ class TestRunFromResults:
         run = Run.from_results(
             suite_name="test_suite",
             dataset_name="test_dataset",
+            environment="DEV",
+            catalog="LOCAL",
             spec_sha256=SPEC_SHA256,
             started_at=STARTED_AT,
             finished_at=FINISHED_AT,
@@ -720,6 +736,8 @@ class TestRunFromResults:
             Run.from_results(
                 suite_name="test_suite",
                 dataset_name="test_dataset",
+                environment="DEV",
+                catalog="LOCAL",
                 spec_sha256=SPEC_SHA256,
                 started_at=STARTED_AT,
                 finished_at=FINISHED_AT,
@@ -730,6 +748,8 @@ class TestRunFromResults:
         run = Run.from_results(
             suite_name="test_suite",
             dataset_name="test_dataset",
+            environment="DEV",
+            catalog="LOCAL",
             spec_sha256=SPEC_SHA256,
             started_at=STARTED_AT,
             finished_at=FINISHED_AT,
@@ -822,6 +842,8 @@ class TestRunInvariants:
             Run.from_results(
                 suite_name="test_suite",
                 dataset_name="test_dataset",
+                environment="DEV",
+                catalog="LOCAL",
                 spec_sha256=SPEC_SHA256,
                 started_at=STARTED_AT,
                 finished_at=FINISHED_AT,

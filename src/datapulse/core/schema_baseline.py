@@ -2,7 +2,7 @@
 
 from collections import Counter
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -36,6 +36,8 @@ class SchemaBaseline(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     dataset_name: Identifier
+    environment: Literal["DEV", "TEST", "UAT", "PROD"]
+    catalog: Identifier
     # Append-only history: an update inserts version N+1;
     # the current baseline is the highest version.
     version: Annotated[int, Field(ge=1)]

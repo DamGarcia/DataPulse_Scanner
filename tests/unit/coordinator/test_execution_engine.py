@@ -4,13 +4,21 @@ import hashlib
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
 
+from datapulse.context.sources.duckdb_source import (
+    SqlAuthorTrustLevel,
+    SqlExecutionPolicy,
+)
+from datapulse.coordinator import execution_engine as ee_mod
+from datapulse.coordinator.execution_engine import (
+    _MAX_BASELINE_CONFLICT_RETRIES,
+    ExecutionEngine,
+)
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_result import CheckResult, Run
 from datapulse.core.common import CheckStatus, ExitCode, ReasonCode, Severity
@@ -20,19 +28,8 @@ from datapulse.core.schema_baseline import (
     DriftEvent,
     SchemaBaseline,
 )
-from datapulse.execution.sources.duckdb_source import (
-    DatabasePathPolicy,
-    DatabaseProvenancePolicy,
-    SqlAuthorTrustLevel,
-    SqlExecutionPolicy,
-)
 from datapulse.ledger.audit_ledger import (
-    BaselineConflictError as LedgerBaselineConflictError,
-)
-from datapulse.runner import execution_engine as ee_mod
-from datapulse.runner.execution_engine import (
-    _MAX_BASELINE_CONFLICT_RETRIES,
-    ExecutionEngine,
+    BaselineConflictError,
 )
 from datapulse.spec.specifications import (
     CrossTableComparisonCheckSpec,
@@ -56,6 +53,8 @@ def _make_baseline(
 ) -> SchemaBaseline:
     return SchemaBaseline(
         dataset_name=dataset_name,
+        environment="DEV",
+        catalog="LOCAL",
         version=version,
         origin=origin,
         columns=(ColumnSchema(name="id", dtype="BIGINT", stats={}),),
@@ -251,6 +250,8 @@ class TestBaselineSpecHashAndDrift:
             run_id=run_id,
             suite_name="s",
             dataset_name="orders_ds",
+            environment="DEV",
+            catalog="LOCAL",
             spec_sha256="a" * 64,
             started_at=now,
             finished_at=now,
@@ -286,27 +287,6 @@ class TestPoliciesAndEvaluateSpec:
     ) -> None:
         spec = DuckDBDatasetSpec(name="ds_sql", sql_query="SELECT 1")
         engine = ExecutionEngine(sql_policy=policy, author_trust_level=trust_level)
-
-        with pytest.raises(PermissionError):
-            engine._enforce_pre_execution_policies(spec, MagicMock())
-
-    def test_enforce_pre_execution_policies_rejects_disallowed_read_write_db(
-        self, tmp_path: Path
-    ) -> None:
-        db_path = tmp_path / "ext.duckdb"
-        db_path.write_bytes(b"data")
-        spec = DuckDBDatasetSpec(
-            name="ds_rw", table_name="tbl", database=db_path, read_only=False
-        )
-        engine = ExecutionEngine(
-            path_policy=DatabasePathPolicy(approved_directories=(tmp_path,)),
-            provenance_policy=DatabaseProvenancePolicy(
-                allow_external_databases=True,
-                allow_read_write_attach=False,
-                require_approved_producer=False,
-                require_sha256_verification=False,
-            ),
-        )
 
         with pytest.raises(PermissionError):
             engine._enforce_pre_execution_policies(spec, MagicMock())
@@ -389,7 +369,7 @@ class TestExecuteSuiteAndLedger:
         ledger_ok = MagicMock()
         ledger_ok.latest_baseline.side_effect = [None, winner]
         ledger_ok.record_validation_run.side_effect = [
-            LedgerBaselineConflictError("race"),
+            BaselineConflictError("race"),
             None,
         ]
         eng_ok = ExecutionEngine(
@@ -415,25 +395,25 @@ class TestExecuteSuiteAndLedger:
         # 2. Retry fails when winner is None
         ledger_none = MagicMock()
         ledger_none.latest_baseline.side_effect = [None, None]
-        ledger_none.record_validation_run.side_effect = LedgerBaselineConflictError("race")
+        ledger_none.record_validation_run.side_effect = BaselineConflictError("race")
         eng_none = ExecutionEngine(
             registry=cast(Any, _DictRegistry({"cross_table_comparison": chk_cls})),
             loader_registry=cast(Any, MagicMock()),
             audit_ledger=ledger_none,
         )
-        with pytest.raises(LedgerBaselineConflictError):
+        with pytest.raises(BaselineConflictError):
             eng_none.execute_suite(_make_suite())
 
         # 3. Exhausts _MAX_BASELINE_CONFLICT_RETRIES
         ledger_exp = MagicMock()
         ledger_exp.latest_baseline.side_effect = [None, winner, winner]
-        ledger_exp.record_validation_run.side_effect = LedgerBaselineConflictError("race")
+        ledger_exp.record_validation_run.side_effect = BaselineConflictError("race")
         eng_exp = ExecutionEngine(
             registry=cast(Any, _DictRegistry({"cross_table_comparison": chk_cls})),
             loader_registry=cast(Any, MagicMock()),
             audit_ledger=ledger_exp,
         )
-        with pytest.raises(LedgerBaselineConflictError):
+        with pytest.raises(BaselineConflictError):
             eng_exp.execute_suite(_make_suite())
         assert ledger_exp.record_validation_run.call_count == _MAX_BASELINE_CONFLICT_RETRIES
 

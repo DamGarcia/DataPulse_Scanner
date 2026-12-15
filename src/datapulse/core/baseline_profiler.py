@@ -80,7 +80,13 @@ def _finite(value: Any) -> float | None:
 
 
 def build_first_run_baseline(
-    context: QualityGateExecutionContext, *, created_by: str
+    context: QualityGateExecutionContext,
+    *,
+    created_by: str,
+    environment: str = "DEV",
+    catalog: str = "LOCAL",
+    version: int = 1,
+    origin: BaselineOrigin = BaselineOrigin.AUTO_FIRST_RUN,
 ) -> SchemaBaseline:
     """Profile the target view and return an unreviewed AUTO_FIRST_RUN baseline (v1).
 
@@ -130,8 +136,10 @@ def build_first_run_baseline(
 
     return SchemaBaseline(
         dataset_name=context.suite_specification.dataset.name,
-        version=1,
-        origin=BaselineOrigin.AUTO_FIRST_RUN,
+        environment=environment,  # type: ignore[arg-type]
+        catalog=catalog,
+        version=version,
+        origin=origin,
         columns=tuple(columns),
         created_at=datetime.now(UTC),
         created_by=created_by,

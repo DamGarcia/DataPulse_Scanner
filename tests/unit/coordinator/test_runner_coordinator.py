@@ -8,20 +8,34 @@ from typing import Any
 
 import pytest
 
-from datapulse.core.check_result import CheckResult, Run
-from datapulse.core.common import CheckStatus, Severity
-from datapulse.ledger.audit_ledger import QualityGateAuditLedgerRepository
-from datapulse.runner import runner_coordinator as coordinator_module
-from datapulse.runner.runner_coordinator import (
+from datapulse.coordinator import runner_coordinator as coordinator_module
+from datapulse.coordinator.runner_coordinator import (
     ArtifactWriteSummary,
     CoordinatedRunResult,
     SuiteRunCoordinator,
 )
+from datapulse.core.check_result import CheckResult, Run
+from datapulse.core.common import CheckStatus, Severity
 from datapulse.spec.specifications import CsvDatasetSpec, RowCountCheckSpec, SuiteSpec
 
 # Test method, class, and local helper docstrings are not required by this suite.
 # pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
+
+class _StubLedger:
+    def latest_baseline(
+        self,
+        dataset_name: str,
+        *,
+        environment: str,
+        catalog: str,
+    ) -> Any:
+        del dataset_name
+        return None
+
+    def record_validation_run(self, validation_run: Run, **kwargs: Any) -> None:
+        del validation_run, kwargs
+
 
 class _StubExecutionEngine:
     """Lightweight stand-in for ExecutionEngine to isolate coordinator orchestration."""
@@ -29,7 +43,7 @@ class _StubExecutionEngine:
     def __init__(
         self,
         *,
-        audit_ledger: QualityGateAuditLedgerRepository | None = None,
+        audit_ledger: Any | None = None,
         run_to_return: Run | None = None,
     ) -> None:
         self.audit_ledger = audit_ledger
@@ -76,6 +90,8 @@ def _make_run(
     return Run.from_results(
         suite_name=suite_name,
         dataset_name=dataset_name,
+        environment="DEV",
+        catalog="LOCAL",
         spec_sha256="a" * 64,
         started_at=start,
         finished_at=finish,
@@ -89,25 +105,25 @@ def _make_suite(tmp_path: Path, *, csv_path: Path | None = None) -> SuiteSpec:
         target.write_text("id,val\n1,10\n", encoding="utf-8")
     return SuiteSpec(
         name="clinical_suite",
-        dataset=CsvDatasetSpec(name="encounters", path=target),
+        dataset=CsvDatasetSpec(name="encounters", path=target, header=True),
         checks=(RowCountCheckSpec(type="row_count", name="row_count_check", min_rows=1),),
     )
 
 
 class TestSuiteRunCoordinatorInit:
-    def test_accepts_str_and_path_and_initializes_ledger(self, tmp_path: Path) -> None:
-        ledger_file = tmp_path / "nested" / "ledger.sqlite3"
-        coord = SuiteRunCoordinator(ledger_path=str(ledger_file))
+    def test_accepts_injected_postgres_repository(self) -> None:
+        ledger = _StubLedger()
+        coord = SuiteRunCoordinator(audit_ledger=ledger)
+        assert coord.ledger is ledger
+        assert coord.engine.audit_ledger is ledger
 
-        assert isinstance(coord.ledger_path, Path)
-        assert coord.ledger_path == ledger_file
-        assert ledger_file.exists()
-        assert isinstance(coord.ledger, QualityGateAuditLedgerRepository)
-        assert coord.engine.audit_ledger is coord.ledger
+    def test_requires_postgres_configuration_or_injected_ledger(self) -> None:
+        with pytest.raises(ValueError, match="postgres_dsn"):
+            SuiteRunCoordinator()
 
-    def test_binds_ledger_when_engine_not_provided(self, tmp_path: Path) -> None:
-        coord = SuiteRunCoordinator(ledger_path=tmp_path / "ledger.sqlite3")
-
+    def test_binds_injected_ledger_when_engine_not_provided(self) -> None:
+        ledger = _StubLedger()
+        coord = SuiteRunCoordinator(audit_ledger=ledger)
         assert coord.engine.audit_ledger is coord.ledger
 
     def test_does_not_mutate_injected_engine_when_audit_ledger_is_none(
@@ -116,7 +132,7 @@ class TestSuiteRunCoordinatorInit:
         engine = _StubExecutionEngine(audit_ledger=None)
         with caplog.at_level("WARNING", logger=coordinator_module.__name__):
             coord = SuiteRunCoordinator(
-                ledger_path=tmp_path / "ledger.sqlite3",
+                audit_ledger=_StubLedger(),
                 engine=engine,  # type: ignore[arg-type]
             )
 
@@ -125,17 +141,14 @@ class TestSuiteRunCoordinatorInit:
         assert "will not mutate engine.audit_ledger" in caplog.text
 
     def test_preserves_existing_ledger_on_injected_engine(self, tmp_path: Path) -> None:
-        existing_ledger = QualityGateAuditLedgerRepository(
-            tmp_path / "existing.sqlite3"
-        )
+        existing_ledger = _StubLedger()
         engine = _StubExecutionEngine(audit_ledger=existing_ledger)
-        coord = SuiteRunCoordinator(
-            ledger_path=tmp_path / "coordinator.sqlite3",
+        SuiteRunCoordinator(
             engine=engine,  # type: ignore[arg-type]
+            audit_ledger=existing_ledger,
         )
 
         assert engine.audit_ledger is existing_ledger
-        assert coord.ledger_path == tmp_path / "coordinator.sqlite3"
 
 
 class TestExecuteAndPersist:
@@ -144,7 +157,7 @@ class TestExecuteAndPersist:
         expected_run = _make_run()
         engine = _StubExecutionEngine(run_to_return=expected_run)
         coord = SuiteRunCoordinator(
-            ledger_path=tmp_path / "ledger.sqlite3",
+            audit_ledger=_StubLedger(),
             engine=engine,  # type: ignore[arg-type]
         )
 
@@ -152,7 +165,6 @@ class TestExecuteAndPersist:
 
         assert isinstance(outcome, CoordinatedRunResult)
         assert outcome.run is expected_run
-        assert outcome.ledger_path == tmp_path / "ledger.sqlite3"
         assert outcome.artifacts == ArtifactWriteSummary(
             html_path=None,
             json_paths=(),
@@ -169,7 +181,7 @@ class TestExecuteAndPersist:
         expected_run = _make_run()
         engine = _StubExecutionEngine(run_to_return=expected_run)
         coord = SuiteRunCoordinator(
-            ledger_path=tmp_path / "ledger.sqlite3",
+            audit_ledger=_StubLedger(),
             engine=engine,  # type: ignore[arg-type]
         )
 
@@ -218,7 +230,7 @@ class TestExecuteAndPersist:
         expected_run = _make_run()
         engine = _StubExecutionEngine(run_to_return=expected_run)
         coord = SuiteRunCoordinator(
-            ledger_path=tmp_path / "ledger.sqlite3",
+            audit_ledger=_StubLedger(),
             engine=engine,  # type: ignore[arg-type]
         )
 
