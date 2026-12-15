@@ -19,32 +19,40 @@ classifiers = [
 ]
 dependencies = [
     "pydantic>=2.5.0",
-    "duckdb>=1.1.0",
     "typer>=0.9.0",
     "rich>=13.0.0",
     "jinja2>=3.1.0",
     "pyyaml>=6.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "pandas>=2.2.0",
+    "psycopg[binary]>=3.1.0",
 ]
 
 [project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.1.0"]
 dev = [
+    "duckdb>=1.1.0",
     "pytest>=7.4.0",
     "ruff>=0.2.0",
     "mypy>=1.8.0",
     "pytest",
     "pytest-cov",
     "types-PyYAML",
+    "psycopg[binary]>=3.1.0",
+    "httpx2>=2.18.1",
 ]
 
 [project.scripts]
 datapulse = "datapulse.cli.main:app"
+datapulse-ui = "datapulse.ui.ui_launcher:app"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["datapulse*"]
 
 [tool.setuptools.package-data]
-datapulse = ["storage/schema.sql", "reporting/templates/*.j2", "py.typed"]
+datapulse = ["ledger/*.sql", "reporting/templates/*.j2", "py.typed"]
 
 [tool.ruff]
 target-version = "py311"

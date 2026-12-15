@@ -25,7 +25,7 @@ from datapulse.coordinator.runner_coordinator import (
 )
 from datapulse.core.check_result import Run
 from datapulse.core.common import CheckStatus, ExitCode
-from datapulse.ledger.audit_ledger import QualityGateAuditLedgerRepository
+from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
 from datapulse.spec.specifications import DuckDBDatasetSpec
 from datapulse.spec.yaml_loader import load_suite
 
@@ -34,6 +34,11 @@ app = typer.Typer(
     help="Developer-first out-of-core data quality and observability platform.",
     add_completion=False,
 )
+ledger_app = typer.Typer(
+    name="ledger",
+    help="PostgreSQL audit ledger operations.",
+)
+app.add_typer(ledger_app)
 # Reports -> stdout, diagnostics -> stderr, so CI can capture them separately.
 console = Console()
 err_console = Console(stderr=True)
@@ -86,7 +91,7 @@ def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
             f"(fail-fast stopped the run).[/yellow]"
         )
 
-    console.print(f"[dim]Audit ledger persisted:[/dim] {outcome.ledger_path}")
+    console.print("[dim]Audit ledger persisted:[/dim] PostgreSQL")
     if outcome.artifacts.html_path is not None:
         console.print(f"[dim]HTML report written:[/dim] {outcome.artifacts.html_path}")
     if outcome.artifacts.json_paths:
@@ -107,6 +112,32 @@ def version() -> None:
         )
     )
     raise typer.Exit(code=_to_posix(ExitCode.OK))
+
+
+@ledger_app.command("migrate")
+def migrate_ledger(
+    postgres_dsn: str | None = typer.Option(
+        None,
+        "--postgres-dsn",
+        envvar="DATAPULSE_POSTGRES_DSN",
+        help="PostgreSQL DSN for the shared audit ledger.",
+    ),
+) -> None:
+    """Apply the packaged PostgreSQL ledger DDL explicitly."""
+    if not postgres_dsn or not postgres_dsn.strip():
+        err_console.print(
+            "[bold red]PostgreSQL audit ledger configuration is required[/bold red]"
+        )
+        raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR))
+    try:
+        ledger = PostgresAuditLedgerRepository(postgres_dsn)
+        ledger.migrate_schema()
+        console.print("[green]✓[/green] PostgreSQL audit ledger migrated.")
+    except Exception as exc:
+        err_console.print(
+            f"[bold red]Ledger migration error ({type(exc).__name__}):[/bold red] {exc}"
+        )
+        raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
 
 @app.command()
@@ -131,11 +162,26 @@ def run(
         "--dry-run",
         help="Validate the suite configuration without executing any checks.",
     ),
-    ledger_path: Path = typer.Option(
-        Path("datapulse_audit_ledger.sqlite3"),
-        "--ledger-path",
-        help="SQLite audit ledger path where runs, baselines, check results, and drift events are persisted.",
-        resolve_path=True,
+    baseline_update: bool = typer.Option(
+        False,
+        "--baseline-update",
+        help="Create the next explicit baseline version atomically with this run.",
+    ),
+    environment: str = typer.Option(
+        "DEV",
+        "--environment",
+        help="Target environment: DEV, TEST, UAT, or PROD.",
+    ),
+    catalog: str = typer.Option(
+        "LOCAL",
+        "--catalog",
+        help="Unity Catalog name or LOCAL for local fixtures.",
+    ),
+    postgres_dsn: str | None = typer.Option(
+        None,
+        "--postgres-dsn",
+        envvar="DATAPULSE_POSTGRES_DSN",
+        help="PostgreSQL DSN for the shared audit ledger.",
     ),
     html_report: Path | None = typer.Option(
         None,
@@ -190,7 +236,12 @@ def run(
 
     # Stage 2: execution + mandatory GxP audit ledger persistence.
     try:
-        ledger = QualityGateAuditLedgerRepository(ledger_path)
+        if not postgres_dsn or not postgres_dsn.strip():
+            raise ValueError(
+                "PostgreSQL audit ledger configuration is required: "
+                "provide --postgres-dsn or DATAPULSE_POSTGRES_DSN."
+            )
+        ledger = PostgresAuditLedgerRepository(postgres_dsn)
 
         primary_database = (
             suite.dataset.database
@@ -210,6 +261,9 @@ def run(
 
         engine_kwargs: dict[str, Any] = {
             "audit_ledger": ledger,
+            "baseline_update": baseline_update,
+            "environment": environment,
+            "catalog": catalog,
         }
 
         baseline_spec = None
@@ -285,8 +339,8 @@ def run(
         engine = ExecutionEngine(**engine_kwargs)
 
         coordinator = SuiteRunCoordinator(
-            ledger_path=ledger_path,
             engine=engine,
+            audit_ledger=ledger,
         )
 
         outcome = coordinator.execute_and_persist(
