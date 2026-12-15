@@ -8,7 +8,8 @@ from pathlib import Path
 
 from datapulse.coordinator.execution_engine import ExecutionEngine
 from datapulse.core.check_result import Run
-from datapulse.ledger.audit_ledger import QualityGateAuditLedgerRepository
+from datapulse.ledger.audit_ledger import AuditLedgerRepository
+from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
 from datapulse.presentation.execution_results_writer import ReportWriter
 from datapulse.presentation.html_report_generator import HtmlReportGenerator
 from datapulse.spec.specifications import SuiteSpec
@@ -30,20 +31,30 @@ class CoordinatedRunResult:
     """Outcome of a suite run persisted to the audit ledger with optional artifacts."""
 
     run: Run
-    ledger_path: Path
     artifacts: ArtifactWriteSummary
 
 
 class SuiteRunCoordinator:
-    """Coordinates ExecutionEngine, QualityGateAuditLedgerRepository, and report writers."""
+    """Coordinates ExecutionEngine, an audit-ledger repository, and report writers."""
 
     def __init__(
         self,
-        ledger_path: Path | str = "datapulse_audit_ledger.sqlite3",
         engine: ExecutionEngine | None = None,
+        audit_ledger: AuditLedgerRepository | None = None,
+        *,
+        postgres_dsn: str | None = None,
+        postgres_schema_name: str = "datapulse_audit",
     ) -> None:
-        self.ledger_path = Path(ledger_path)
-        self.ledger = QualityGateAuditLedgerRepository(self.ledger_path)
+        if audit_ledger is None:
+            if not postgres_dsn:
+                raise ValueError(
+                    "SuiteRunCoordinator requires postgres_dsn or an injected audit_ledger."
+                )
+            audit_ledger = PostgresAuditLedgerRepository(
+                postgres_dsn,
+                schema_name=postgres_schema_name,
+            )
+        self.ledger = audit_ledger
         if engine is None:
             self.engine = ExecutionEngine(audit_ledger=self.ledger)
         else:
@@ -72,7 +83,6 @@ class SuiteRunCoordinator:
         )
         return CoordinatedRunResult(
             run=run,
-            ledger_path=self.ledger_path,
             artifacts=artifacts,
         )
 

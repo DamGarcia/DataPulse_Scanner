@@ -19,7 +19,6 @@ from datapulse.context.runtime_execution_context import (
 from datapulse.context.sources.databricks_source import (
     DatabricksSqlWarehouseAdapter,
     DatabricksSqlWarehouseConfig,
-    build_databricks_relation_query,
 )
 from datapulse.context.sources.duckdb_source import (
     DatabaseAuditRecord,
@@ -38,19 +37,19 @@ from datapulse.core.check_result import CheckResult, Run
 from datapulse.core.common import CheckStatus, ReasonCode
 from datapulse.core.events import AuditLedgerEvent
 from datapulse.core.events import AuditLedgerLogField as LogField
-from datapulse.core.schema_baseline import DriftEvent, SchemaBaseline
-from datapulse.ledger.audit_ledger import (
-    BaselineConflictError as LedgerBaselineConflictError,
+from datapulse.core.schema_baseline import (
+    BaselineOrigin,
+    DriftEvent,
+    SchemaBaseline,
 )
-from datapulse.ledger.audit_ledger import (
-    QualityGateAuditLedgerRepository,
-)
+from datapulse.ledger.audit_ledger import AuditLedgerRepository, BaselineConflictError
 from datapulse.plugins.check_registry import CheckRegistry
 from datapulse.spec.dataset_loader import DatasetLoaderRegistry
 from datapulse.spec.specifications import (
     BaseDatasetSpec,
     CheckSpec,
     CrossTableComparisonCheckSpec,
+    CsvDatasetSpec,
     DatabricksDatasetSpec,
     DriftCheckSpec,
     DuckDBDatasetSpec,
@@ -74,7 +73,7 @@ class ExecutionEngine:
         schema_baseline: SchemaBaseline | None = None,
         *,
         baseline_store: BaselineStore | None = None,
-        audit_ledger: QualityGateAuditLedgerRepository | None = None,
+        audit_ledger: AuditLedgerRepository | None = None,
         baseline_created_by: str = "orchestrator_engine",
         sql_policy: SqlExecutionPolicy | None = None,
         author_trust_level: SqlAuthorTrustLevel = SqlAuthorTrustLevel.UNTRUSTED_USER,
@@ -84,8 +83,12 @@ class ExecutionEngine:
         expected_sha256: str | None = None,
         audit_sink: Callable[[DatabaseAuditRecord], None] | None = None,
         baseline_duckdb_spec: DuckDBDatasetSpec | None = None,
+        baseline_csv_spec: CsvDatasetSpec | None = None,
         databricks_config: DatabricksSqlWarehouseConfig | None = None,
         databricks_engine_factory: Callable[[], SqlExecutionEngine] | None = None,
+        environment: str = "DEV",
+        catalog: str = "LOCAL",
+        baseline_update: bool = False,
     ) -> None:
         self.registry: CheckRegistry = registry or CheckRegistry()
         self.loader_registry: DatasetLoaderRegistry = (
@@ -93,7 +96,7 @@ class ExecutionEngine:
         )
         self.schema_baseline: SchemaBaseline | None = schema_baseline
         self.baseline_store: BaselineStore | None = baseline_store
-        self.audit_ledger: QualityGateAuditLedgerRepository | None = audit_ledger
+        self.audit_ledger: AuditLedgerRepository | None = audit_ledger
         self.baseline_created_by: str = baseline_created_by
         self.sql_policy: SqlExecutionPolicy = sql_policy or SqlExecutionPolicy()
         self.author_trust_level: SqlAuthorTrustLevel = author_trust_level
@@ -105,10 +108,24 @@ class ExecutionEngine:
         self.expected_sha256: str | None = expected_sha256
         self.audit_sink: Callable[[DatabaseAuditRecord], None] | None = audit_sink
         self.baseline_duckdb_spec = baseline_duckdb_spec
+        self.baseline_csv_spec = baseline_csv_spec
         self.databricks_config: DatabricksSqlWarehouseConfig | None = databricks_config
         self.databricks_engine_factory: Callable[[], SqlExecutionEngine] | None = (
             databricks_engine_factory
         )
+        env_upper = environment.strip().upper()
+        if env_upper not in ("DEV", "TEST", "UAT", "PROD"):
+            raise CheckConfigurationError(
+                "ExecutionEngine environment must be DEV, TEST, UAT, or PROD."
+            )
+        catalog_clean = catalog.strip()
+        if not catalog_clean:
+            raise CheckConfigurationError(
+                "ExecutionEngine catalog must be non-empty."
+            )
+        self.environment = env_upper
+        self.catalog = catalog_clean
+        self.baseline_update = baseline_update
 
     def _resolve_baseline(
         self,
@@ -121,7 +138,11 @@ class ExecutionEngine:
 
         existing: SchemaBaseline | None = None
         if self.audit_ledger is not None:
-            existing = self.audit_ledger.latest_baseline(dataset_name)
+            existing = self.audit_ledger.latest_baseline(
+                dataset_name,
+                environment=self.environment,
+                catalog=self.catalog,
+            )
         elif self.baseline_store is not None:
             existing = self.baseline_store.get_latest(dataset_name)
             logger.debug(
@@ -138,10 +159,24 @@ class ExecutionEngine:
         else:
             return None, False
 
-        if existing is not None:
+        if existing is not None and not self.baseline_update:
             return existing, False
-
-        created = build_first_run_baseline(context, created_by=self.baseline_created_by)
+        created = build_first_run_baseline(
+            context,
+            created_by=self.baseline_created_by,
+            environment=self.environment,
+            catalog=self.catalog,
+            version=(
+                existing.version + 1
+                if existing is not None
+                else 1
+            ),
+            origin=(
+                BaselineOrigin.EXPLICIT_UPDATE
+                if self.baseline_update
+                else BaselineOrigin.AUTO_FIRST_RUN
+            ),
+        )
         logger.info(
             "First-run baseline profiled.",
             extra={
@@ -252,7 +287,6 @@ class ExecutionEngine:
                 dataset_name=dataset_spec.name,
             )
 
-
     def _duckdb_loader_kwargs(self) -> dict[str, Any]:
         """Build policy and provenance kwargs for DuckDBDatasetLoader."""
         return {
@@ -290,24 +324,16 @@ class ExecutionEngine:
                 )
 
             try:
-                relation_identifier = f"{target_spec.catalog}.{target_spec.schema_name}.{target_spec.table_name}"
-                if (
-                    target_spec.filters
-                    or target_spec.columns
-                    or target_spec.sample_size
-                ):
-                    temp_view = f"view_{target_spec.name}"
-                    select_sql = build_databricks_relation_query(target_spec)
-                    engine.execute(
-                        f"CREATE OR REPLACE TEMPORARY VIEW `{temp_view}` AS {select_sql}"
-                    )
-                    relation_identifier = temp_view
+                loader = self.loader_registry.get_loader(target_spec)
+                loader.register_view(target_spec, engine, view_name)
 
                 context = QualityGateExecutionContext.initialize_context(
                     connection=engine,
-                    view_name=relation_identifier,
+                    view_name=view_name,
                     spec=suite,
-                    target_path=f"{target_spec.catalog}.{target_spec.schema_name}.{target_spec.table_name}",
+                    target_path=(
+                        f"{target_spec.catalog}.{target_spec.schema_name}.{target_spec.table_name}"
+                    ),
                     dialect="databricks",
                 )
                 return engine, context
@@ -326,8 +352,6 @@ class ExecutionEngine:
             loader = self.loader_registry.get_loader(target_spec, **target_kwargs)
             loader.register_view(target_spec, connection, view_name)
 
-            # If a secondary DuckDB baseline source is configured (e.g., for cross_table_comparison
-            # when the primary dataset is CSV), attach and register its baseline table view in main.
             if (
                 self.baseline_duckdb_spec is not None
                 and self.baseline_duckdb_spec.table_name is not None
@@ -342,6 +366,16 @@ class ExecutionEngine:
                     self.baseline_duckdb_spec.table_name,
                 )
 
+            if self.baseline_csv_spec is not None:
+                baseline_loader = self.loader_registry.get_loader(
+                    self.baseline_csv_spec
+                )
+                baseline_loader.register_view(
+                    self.baseline_csv_spec,
+                    connection,
+                    self.baseline_csv_spec.name,
+                )
+
             context = QualityGateExecutionContext.initialize_context(
                 connection=connection,
                 view_name=view_name,
@@ -353,6 +387,7 @@ class ExecutionEngine:
         except Exception:
             connection.close()
             raise
+
 
     def _evaluate_spec(
         self,
@@ -426,7 +461,7 @@ class ExecutionEngine:
             for idx, spec in enumerate(suite.checks):
                 check_start = time.monotonic()
                 try:
-                    if isinstance(connection, duckdb.DuckDBPyConnection):
+                    if context.dialect == "duckdb":
                         result = execute_with_timeout(
                             connection,
                             lambda _con, s=spec, ctx=context: self._evaluate_spec(
@@ -516,6 +551,8 @@ class ExecutionEngine:
             run_record = Run.from_results(
                 suite_name=suite.name,
                 dataset_name=target_spec.name,
+                environment=self.environment,  # type: ignore[arg-type]
+                catalog=self.catalog,
                 spec_sha256=spec_hash,
                 started_at=started_at if attempt == 0 else init_started_at,
                 finished_at=finished_at,
@@ -539,10 +576,14 @@ class ExecutionEngine:
                     drift_events=drift_events,
                 )
                 return run_record
-            except LedgerBaselineConflictError:
+            except BaselineConflictError:
                 if attempt + 1 >= _MAX_BASELINE_CONFLICT_RETRIES:
                     raise
-                winner = self.audit_ledger.latest_baseline(target_spec.name)
+                winner = self.audit_ledger.latest_baseline(
+                    target_spec.name,
+                    environment=self.environment,
+                    catalog=self.catalog,
+                )
                 if winner is None:
                     raise
                 active_baseline = winner
