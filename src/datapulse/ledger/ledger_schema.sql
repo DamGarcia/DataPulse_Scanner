@@ -1,57 +1,62 @@
--- DataPulse audit ledger schema, version 1 (SQLite 3.37+, STRICT tables).
+-- DataPulse audit ledger schema, version 1 (PostgreSQL 12+).
 --
--- ATOMIC: every table, index, trigger and the user_version stamp sit inside one
--- BEGIN IMMEDIATE ... COMMIT. DDL and `PRAGMA user_version` are transactional in
--- SQLite, so a failure mid-script leaves an empty database, never a half-built one.
+-- ATOMIC: schema, tables, indexes, triggers and the migration stamp sit inside one
+-- BEGIN ... COMMIT. PostgreSQL DDL is fully transactional, so a failure mid-script
+-- leaves nothing behind. (Unlike SQLite's CLI, PostgreSQL turns COMMIT into ROLLBACK
+-- when the transaction has already errored, so a half-built schema cannot persist.)
 --
 -- HOW TO APPLY
---   Repository: QualityGateAuditLedgerRepository applies this file via executescript()
---               and calls ROLLBACK on any error.
---   Manual:     sqlite3 -bail datapulse.db < schema.sql
---               -bail is REQUIRED. Without it the CLI continues past an error and the
---               final COMMIT persists a half-built schema.
---   GUI:        use "Execute Script" (triggers contain inner semicolons).
+--   CLI:        psql -v ON_ERROR_STOP=1 -f ledger_schema_postgres.sql "$DATABASE_URL"
+--               ON_ERROR_STOP stops at the first error with a clear message instead
+--               of echoing a cascade of "transaction is aborted" errors.
+--   Repository: if your driver already opens a transaction per connection, delete the
+--               BEGIN/COMMIT below and let the driver own commit/rollback.
+--   GUI:        run as a single script, not statement by statement.
 --
--- PER-CONNECTION SETTINGS (not stored in the file; the repository sets them on EVERY
--- connection):
---   PRAGMA foreign_keys = ON;        FK clauses are ignored without it.
---   PRAGMA recursive_triggers = ON;  makes INSERT OR REPLACE fire the delete triggers
---                                    below. Without it, REPLACE silently overwrites
---                                    ledger rows and bypasses append-only.
+-- PER-CONNECTION SETTINGS: none required. SQLite needed PRAGMA foreign_keys and
+-- PRAGMA recursive_triggers on every connection; in PostgreSQL, foreign keys are
+-- always enforced and there is no REPLACE statement to bypass the append-only triggers.
 --
 -- VOCABULARY: status, severity and exit_code mirror datapulse.core.common
 -- (CheckStatus, Severity, ExitCode.to_int()). test_audit_ledger.py fails if they drift.
 --
--- Timestamps: TEXT, fixed-width UTC ISO-8601 with microseconds (exactly 32 chars),
---             so lexicographic order equals chronological order.
--- UUIDs: TEXT (36 chars).   JSON: TEXT validated with json_valid().
+-- Timestamps: TIMESTAMPTZ (stored as UTC, microsecond precision). Pass timezone-AWARE
+--             values from the repository; a naive value is silently interpreted in the
+--             session TimeZone and would shift the audit trail.
+-- UUIDs:      UUID type. Input is canonicalized (lowercase, hyphenated) on read-back.
+-- JSON:       JSONB. Validity is guaranteed by the type, so json_valid() checks are gone.
+--             Column names keep the *_json suffix so repository SQL stays unchanged.
 
--- These two must sit OUTSIDE the transaction: SQLite ignores PRAGMA foreign_keys
--- inside an open transaction.
-PRAGMA foreign_keys = ON;
-PRAGMA recursive_triggers = ON;
+BEGIN;
 
--- IMMEDIATE takes the write lock up front, so a second process cannot start a
--- competing migration midway through this one.
-BEGIN IMMEDIATE;
+-- Fail fast instead of hanging if another session holds a conflicting lock.
+SET LOCAL lock_timeout = '10s';
+
+-- Serializes concurrent migrators (the equivalent of SQLite's BEGIN IMMEDIATE).
+-- The lock auto-releases at COMMIT/ROLLBACK. A second runner waits, then fails on
+-- CREATE SCHEMA below, which is the desired "already applied" outcome.
+SELECT pg_advisory_xact_lock(hashtext('datapulse.ledger.migration'));
+
+-- Dedicated schema: the instance is shared, so keep ledger objects off `public`.
+CREATE SCHEMA IF NOT EXISTS datapulse_audit;
+SET LOCAL search_path = datapulse_audit;
 
 -- ============================================================
 -- RUN
 -- ============================================================
 
-CREATE TABLE run (
-    run_id         TEXT PRIMARY KEY CHECK (length(run_id) = 36),
+CREATE TABLE IF NOT EXISTS validation_run (
+    run_id         UUID PRIMARY KEY,
     suite_name     TEXT NOT NULL CHECK (length(suite_name) > 0),
     dataset_name   TEXT NOT NULL CHECK (length(dataset_name) > 0),
-    spec_sha256    TEXT NOT NULL
-                   CHECK (length(spec_sha256) = 64
-                          AND spec_sha256 NOT GLOB '*[^0-9a-fA-F]*'),
-    started_at     TEXT NOT NULL CHECK (length(started_at) = 32),
-    finished_at    TEXT NOT NULL
-                   CHECK (length(finished_at) = 32 AND finished_at >= started_at),
+    environment    TEXT NOT NULL CHECK (environment IN ('DEV','TEST','UAT','PROD')),
+    catalog        TEXT NOT NULL CHECK (length(catalog) > 0),
+    spec_sha256    TEXT NOT NULL CHECK (spec_sha256 ~ '^[0-9a-fA-F]{64}$'),
+    started_at     TIMESTAMPTZ NOT NULL,
+    finished_at    TIMESTAMPTZ NOT NULL CHECK (finished_at >= started_at),
     overall_status TEXT NOT NULL CHECK (overall_status IN ('PASSED', 'FAILED', 'ERROR')),
     -- ExitCode.to_int(): OK=0, CHECKS_FAILED=1, RUN_ERROR=2
-    exit_code      INTEGER NOT NULL CHECK (exit_code IN (0, 1, 2)),
+    exit_code      SMALLINT NOT NULL CHECK (exit_code IN (0, 1, 2)),
 
     -- Only valid status/exit-code combinations are accepted.
     CHECK (
@@ -60,19 +65,24 @@ CREATE TABLE run (
         OR (exit_code = 2 AND overall_status = 'ERROR')
     ),
     -- Supports composite foreign keys that enforce dataset identity.
-    UNIQUE (run_id, dataset_name)
-) STRICT;
+    UNIQUE (run_id, environment, catalog, dataset_name)
+);
 
 -- Trend queries: last N runs of a suite / of a dataset.
-CREATE INDEX idx_run_suite_started   ON run (suite_name,   started_at DESC);
-CREATE INDEX idx_run_dataset_started ON run (dataset_name, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_validation_run_suite_started
+    ON validation_run (suite_name, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_validation_run_dataset_started
+    ON validation_run (dataset_name, started_at DESC);
 
 -- ============================================================
 -- CHECK RESULTS
 -- ============================================================
 
-CREATE TABLE check_result (
-    run_id       TEXT NOT NULL REFERENCES run (run_id),
+CREATE TABLE IF NOT EXISTS check_result (
+    run_id       UUID NOT NULL REFERENCES validation_run (run_id),
+    dataset_name TEXT NOT NULL CHECK (length(dataset_name) > 0),
+    environment  TEXT NOT NULL,
+    catalog      TEXT NOT NULL,
     check_name   TEXT NOT NULL CHECK (length(check_name) > 0),
     check_type   TEXT NOT NULL CHECK (length(check_type) > 0),
     -- INFO is persisted on purpose: it is the observability tier. It never blocks
@@ -81,95 +91,162 @@ CREATE TABLE check_result (
     status       TEXT NOT NULL CHECK (status IN ('PASSED', 'FAILED', 'ERROR')),
     reason_code  TEXT CHECK (reason_code IS NULL OR length(reason_code) > 0),
     message      TEXT NOT NULL,
-    metrics_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(metrics_json)),
+    metrics_json JSONB NOT NULL DEFAULT '{}'::jsonb,
     duration_ms  INTEGER NOT NULL CHECK (duration_ms >= 0),
 
     -- One result per check name per run.
     PRIMARY KEY (run_id, check_name),
+    FOREIGN KEY (run_id, environment, catalog, dataset_name)
+        REFERENCES validation_run (run_id, environment, catalog, dataset_name),
     -- Failed and errored checks must explain their outcome.
     CHECK (status = 'PASSED' OR reason_code IS NOT NULL)
-) STRICT, WITHOUT ROWID;
+);
 
 -- History of a check across runs.
-CREATE INDEX idx_check_result_name ON check_result (check_name, run_id);
+CREATE INDEX IF NOT EXISTS idx_check_result_name ON check_result (check_name, run_id);
 
 -- ============================================================
 -- SCHEMA BASELINES
 -- ============================================================
 
-CREATE TABLE schema_baseline (
+CREATE TABLE IF NOT EXISTS schema_baseline (
     dataset_name  TEXT NOT NULL CHECK (length(dataset_name) > 0),
+    environment   TEXT NOT NULL CHECK (environment IN ('DEV','TEST','UAT','PROD')),
+    catalog       TEXT NOT NULL CHECK (length(catalog) > 0),
     version       INTEGER NOT NULL CHECK (version >= 1),
     origin        TEXT NOT NULL CHECK (origin IN ('AUTO_FIRST_RUN', 'EXPLICIT_UPDATE')),
-    -- JSON array of {name, dtype, stats{...}} objects (see ColumnSchema).
-    columns_json  TEXT NOT NULL CHECK (json_valid(columns_json)),
-    created_at    TEXT NOT NULL CHECK (length(created_at) = 32),
+    created_at    TIMESTAMPTZ NOT NULL,
     created_by    TEXT NOT NULL CHECK (length(created_by) > 0),
-    source_run_id TEXT,
+    source_run_id UUID,
+    payload_json  JSONB NOT NULL,
 
+    PRIMARY KEY (environment, catalog, dataset_name, version),
     -- A baseline's originating run must belong to the same dataset.
-    FOREIGN KEY (source_run_id, dataset_name) REFERENCES run (run_id, dataset_name),
-    PRIMARY KEY (dataset_name, version)
-) STRICT, WITHOUT ROWID;
+    -- Default MATCH SIMPLE: the check is skipped when source_run_id is NULL.
+    FOREIGN KEY (source_run_id, environment, catalog, dataset_name)
+        REFERENCES validation_run (run_id, environment, catalog, dataset_name)
+);
 
 -- Current baseline:
---   SELECT * FROM schema_baseline WHERE dataset_name = ? ORDER BY version DESC LIMIT 1;
+--   SELECT * FROM datapulse_audit.schema_baseline WHERE dataset_name = $1 ORDER BY version DESC LIMIT 1;
 
 -- ============================================================
 -- DRIFT EVENTS
 -- ============================================================
 
-CREATE TABLE drift_event (
-    event_id         INTEGER PRIMARY KEY AUTOINCREMENT,
-    run_id           TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS drift_event (
+    -- IDENTITY sequences never reuse values, matching SQLite AUTOINCREMENT semantics.
+    event_id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    run_id           UUID NOT NULL,
     dataset_name     TEXT NOT NULL CHECK (length(dataset_name) > 0),
+    environment      TEXT NOT NULL,
+    catalog          TEXT NOT NULL,
     check_name       TEXT NOT NULL,
     column_name      TEXT NOT NULL CHECK (length(column_name) > 0),
     metric           TEXT NOT NULL CHECK (length(metric) > 0),
-    observed         REAL NOT NULL,
-    threshold        REAL NOT NULL,
+    -- DOUBLE PRECISION, not REAL: PostgreSQL REAL is 4-byte, SQLite REAL is 8-byte.
+    -- Using REAL would silently round observed values and could flip threshold comparisons.
+    -- NaN is rejected explicitly: SQLite stored NaN as NULL (so NOT NULL caught it),
+    -- but PostgreSQL accepts NaN as a normal value.
+    observed         DOUBLE PRECISION NOT NULL CHECK (observed  <> 'NaN'::float8),
+    threshold        DOUBLE PRECISION NOT NULL CHECK (threshold <> 'NaN'::float8),
     baseline_version INTEGER NOT NULL CHECK (baseline_version >= 1),
 
     -- The drift event must reference an existing check result.
     FOREIGN KEY (run_id, check_name) REFERENCES check_result (run_id, check_name),
     -- The run must belong to the declared dataset.
-    FOREIGN KEY (run_id, dataset_name) REFERENCES run (run_id, dataset_name),
+    FOREIGN KEY (run_id, environment, catalog, dataset_name)
+        REFERENCES validation_run (run_id, environment, catalog, dataset_name),
     -- The referenced baseline must exist for that dataset.
-    FOREIGN KEY (dataset_name, baseline_version)
-        REFERENCES schema_baseline (dataset_name, version)
-) STRICT;
+    FOREIGN KEY (environment, catalog, dataset_name, baseline_version)
+        REFERENCES schema_baseline (environment, catalog, dataset_name, version)
+);
 
-CREATE INDEX idx_drift_event_run ON drift_event (run_id, check_name);
+CREATE INDEX IF NOT EXISTS idx_drift_event_run ON drift_event (run_id, check_name);
+
+-- Note: FK child columns are deliberately not indexed beyond the above. PostgreSQL
+-- only scans child tables on parent UPDATE/DELETE, and the triggers below make
+-- those impossible, so the usual "index every FK" advice does not apply here.
+
+-- ============================================================
+-- MIGRATION MARKER
+-- ============================================================
+-- Replaces PRAGMA user_version. Current version: SELECT max(version) FROM ledger.schema_migration;
+-- Becomes visible only if everything above also committed.
+
+CREATE TABLE IF NOT EXISTS schema_migration (
+    version     INTEGER PRIMARY KEY CHECK (version >= 1),
+    applied_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    description TEXT NOT NULL CHECK (length(description) > 0)
+);
+
+INSERT INTO schema_migration (version, description)
+VALUES (1, 'initial audit ledger schema')
+ON CONFLICT (version) DO NOTHING;
 
 -- ============================================================
 -- APPEND-ONLY ENFORCEMENT
 -- ============================================================
 
-CREATE TRIGGER run_no_update BEFORE UPDATE ON run
-BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
-CREATE TRIGGER run_no_delete BEFORE DELETE ON run
-BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+CREATE OR REPLACE FUNCTION ledger_reject_mutation() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    -- restrict_violation (SQLSTATE 23001) lets the repository catch this specific
+    -- failure instead of string-matching the message.
+    RAISE EXCEPTION 'ledger is append-only' USING ERRCODE = 'restrict_violation';
+END;
+$$;
 
-CREATE TRIGGER check_result_no_update BEFORE UPDATE ON check_result
-BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
-CREATE TRIGGER check_result_no_delete BEFORE DELETE ON check_result
-BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+-- Row-level for UPDATE/DELETE: INSERT ... ON CONFLICT DO UPDATE is rejected only when
+-- it would actually modify an existing row, matching the original SQLite behavior.
+-- Statement-level for TRUNCATE: it is a separate command that skips row triggers, and
+-- would otherwise wipe a table without firing anything.
+DROP TRIGGER IF EXISTS validation_run_no_change ON validation_run;
+CREATE TRIGGER validation_run_no_change BEFORE UPDATE OR DELETE ON validation_run
+    FOR EACH ROW EXECUTE FUNCTION ledger_reject_mutation();
+DROP TRIGGER IF EXISTS validation_run_no_truncate ON validation_run;
+CREATE TRIGGER validation_run_no_truncate BEFORE TRUNCATE ON validation_run
+    FOR EACH STATEMENT EXECUTE FUNCTION ledger_reject_mutation();
 
-CREATE TRIGGER schema_baseline_no_update BEFORE UPDATE ON schema_baseline
-BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
-CREATE TRIGGER schema_baseline_no_delete BEFORE DELETE ON schema_baseline
-BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+DROP TRIGGER IF EXISTS check_result_no_change ON check_result;
+CREATE TRIGGER check_result_no_change BEFORE UPDATE OR DELETE ON check_result
+    FOR EACH ROW EXECUTE FUNCTION ledger_reject_mutation();
+DROP TRIGGER IF EXISTS check_result_no_truncate ON check_result;
+CREATE TRIGGER check_result_no_truncate BEFORE TRUNCATE ON check_result
+    FOR EACH STATEMENT EXECUTE FUNCTION ledger_reject_mutation();
 
-CREATE TRIGGER drift_event_no_update BEFORE UPDATE ON drift_event
-BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
-CREATE TRIGGER drift_event_no_delete BEFORE DELETE ON drift_event
-BEGIN SELECT RAISE(ABORT, 'ledger is append-only'); END;
+DROP TRIGGER IF EXISTS schema_baseline_no_change ON schema_baseline;
+CREATE TRIGGER schema_baseline_no_change BEFORE UPDATE OR DELETE ON schema_baseline
+    FOR EACH ROW EXECUTE FUNCTION ledger_reject_mutation();
+DROP TRIGGER IF EXISTS schema_baseline_no_truncate ON schema_baseline;
+CREATE TRIGGER schema_baseline_no_truncate BEFORE TRUNCATE ON schema_baseline
+    FOR EACH STATEMENT EXECUTE FUNCTION ledger_reject_mutation();
+
+DROP TRIGGER IF EXISTS drift_event_no_change ON drift_event;
+CREATE TRIGGER drift_event_no_change BEFORE UPDATE OR DELETE ON drift_event
+    FOR EACH ROW EXECUTE FUNCTION ledger_reject_mutation();
+DROP TRIGGER IF EXISTS drift_event_no_truncate ON drift_event;
+CREATE TRIGGER drift_event_no_truncate BEFORE TRUNCATE ON drift_event
+    FOR EACH STATEMENT EXECUTE FUNCTION ledger_reject_mutation();
+
+DROP TRIGGER IF EXISTS schema_migration_no_change ON schema_migration;
+CREATE TRIGGER schema_migration_no_change BEFORE UPDATE OR DELETE ON schema_migration
+    FOR EACH ROW EXECUTE FUNCTION ledger_reject_mutation();
+DROP TRIGGER IF EXISTS schema_migration_no_truncate ON schema_migration;
+CREATE TRIGGER schema_migration_no_truncate BEFORE TRUNCATE ON schema_migration
+    FOR EACH STATEMENT EXECUTE FUNCTION ledger_reject_mutation();
 
 -- ============================================================
--- MIGRATION MARKER
+-- PRIVILEGES (template: adjust role names, then uncomment)
 -- ============================================================
--- user_version lives in the database header and IS transactional: the stamp only
--- becomes visible if everything above also committed.
-PRAGMA user_version = 1;
+-- Triggers are a guardrail, not a wall: a table owner or superuser can run
+-- ALTER TABLE ... DISABLE TRIGGER, or SET session_replication_role = replica, and
+-- skip them. The real enforcement is that the application role cannot do either.
+-- Run the app as a role that owns nothing and holds only INSERT + SELECT.
+--
+-- GRANT USAGE ON SCHEMA datapulse_audit TO datapulse_app;
+-- GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA datapulse_audit TO datapulse_app;
+-- GRANT USAGE ON ALL SEQUENCES IN SCHEMA datapulse_audit TO datapulse_app;
+-- GRANT SELECT ON ALL TABLES IN SCHEMA datapulse_audit TO datapulse_analyst;
 
 COMMIT;
