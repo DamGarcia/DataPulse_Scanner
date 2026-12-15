@@ -11,9 +11,8 @@ from unittest.mock import patch
 import duckdb
 import pytest
 
-from datapulse.core.check_exceptions import CheckConfigurationError
-from datapulse.execution.sources import duckdb_source as ds_mod
-from datapulse.execution.sources.duckdb_source import (
+from datapulse.context.sources import duckdb_source as ds_mod
+from datapulse.context.sources.duckdb_source import (
     DatabaseAuditRecord,
     DatabasePathPolicy,
     DatabaseProvenancePolicy,
@@ -24,6 +23,7 @@ from datapulse.execution.sources.duckdb_source import (
     _build_database_alias,
     execute_with_timeout,
 )
+from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.spec.specifications import DEFAULT_MAX_SAMPLE_SIZE, DuckDBDatasetSpec
 
 # Test method, class, and local helper docstrings are not required by this suite.

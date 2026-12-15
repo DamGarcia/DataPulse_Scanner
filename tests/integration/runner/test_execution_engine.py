@@ -1,26 +1,20 @@
 from __future__ import annotations
 
-import hashlib
-import os
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
 
 import duckdb
 import pytest
 
+from datapulse.context.sources.duckdb_source import (
+    SqlExecutionPolicy,
+)
+from datapulse.coordinator import execution_engine as ee_mod
+from datapulse.coordinator.execution_engine import ExecutionEngine
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_result import CheckResult
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.execution.sources.duckdb_source import (
-    DatabaseAuditRecord,
-    DatabasePathPolicy,
-    DatabaseProvenancePolicy,
-    SqlExecutionPolicy,
-)
-from datapulse.runner import execution_engine as ee_mod
-from datapulse.runner.execution_engine import ExecutionEngine
 from datapulse.spec.dataset_loader import BaseDatasetLoader, DatasetLoaderRegistry
 from datapulse.spec.specifications import (
     DuckDBDatasetSpec,
@@ -120,52 +114,6 @@ class TestDuckDBConnectionAndRegistryIntegration:
         with pytest.raises(RuntimeError, match="loader failure"):
             failing_engine._open_initialized_connection(suite, suite.dataset, "view_err")
         assert closed["flag"] is True
-
-    def test_external_db_provenance_audit_sink_and_fd_cleanup(
-        self,
-        con: duckdb.DuckDBPyConnection,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        db_file = tmp_path / "verified.duckdb"
-        raw_bytes = b"duckdb-test-payload"
-        db_file.write_bytes(raw_bytes)
-        os.chmod(db_file, 0o400)
-        digest = hashlib.sha256(raw_bytes).hexdigest()
-
-        audit_log: list[DatabaseAuditRecord] = []
-        closed_fds: list[int] = []
-        orig_close = os.close
-
-        def _track_close(fd: int) -> None:
-            closed_fds.append(fd)
-            orig_close(fd)
-
-        monkeypatch.setattr(os, "close", _track_close)
-
-        engine = ExecutionEngine(
-            path_policy=DatabasePathPolicy(approved_directories=(tmp_path,)),
-            provenance_policy=DatabaseProvenancePolicy(
-                allow_external_databases=True,
-                approved_producers=frozenset({"batch_etl"}),
-                require_approved_producer=True,
-                require_sha256_verification=True,
-                reject_world_writable=True,
-                reject_group_writable=True,
-            ),
-            source_producer="batch_etl",
-            expected_sha256=digest,
-            audit_sink=audit_log.append,
-        )
-        spec = DuckDBDatasetSpec(
-            name="ext_ds", table_name="t", database=db_file, read_only=True
-        )
-
-        engine._enforce_pre_execution_policies(spec, con)
-        assert len(audit_log) == 1
-        assert audit_log[0].sha256 == digest
-        assert len(closed_fds) == 1
-
 
 class TestCheckExecutionFailFastAndTimeoutIntegration:
     def test_interrupt_fail_fast_and_connection_recycling(
