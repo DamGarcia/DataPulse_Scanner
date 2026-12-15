@@ -126,9 +126,7 @@ class SqlExecutionPolicy:
 class DatabasePathPolicy:
     """Filesystem boundary policy governing external `.duckdb` database files."""
 
-    approved_directories: tuple[Path, ...] = (
-        Path("D:/Downloads/YUPro/OpenClassrooms/Python Projects/DataPulse_Scanner/DuckDB_TestDB.db"),
-    )
+    approved_directories: tuple[Path, ...] = ()
     allow_symlinks: bool = False
     allowed_extensions: frozenset[str] | None = field(
         default_factory=lambda: frozenset({".duckdb", ".db"})
@@ -139,7 +137,7 @@ class DatabasePathPolicy:
 class DatabaseProvenancePolicy:
     """Trust, ownership, and cryptographic integrity policy for external DuckDB files."""
 
-    allow_external_databases: bool = True
+    allow_external_databases: bool = False
     approved_producers: frozenset[str] = field(default_factory=frozenset)
     require_approved_producer: bool = True
     require_sha256_verification: bool = True

@@ -1,4 +1,4 @@
-"""Unit tests for `datapulse.execution.sources.duckdb_source`."""
+"""Unit tests for `datapulse.context.sources.duckdb_source`."""
 
 from __future__ import annotations
 
