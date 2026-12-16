@@ -1,0 +1,5 @@
+request_id,mkv_number,source_system_name,value_numeric
+1001,MKV-1042,CRM,10
+1002,MKV-1042,CRM,20
+1003,MKV-1042,ERP,30
+2001,MKV-2042,CRM,40
