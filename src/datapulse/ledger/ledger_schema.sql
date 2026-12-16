@@ -1,4 +1,4 @@
--- DataPulse audit ledger schema, version 1 (PostgreSQL 12+).
+-- DataPulse audit ledger schema, version 1 baseline (PostgreSQL 12+).
 --
 -- ATOMIC: schema, tables, indexes, triggers and the migration stamp sit inside one
 -- BEGIN ... COMMIT. PostgreSQL DDL is fully transactional, so a failure mid-script
@@ -171,7 +171,8 @@ CREATE INDEX IF NOT EXISTS idx_drift_event_run ON drift_event (run_id, check_nam
 -- ============================================================
 -- MIGRATION MARKER
 -- ============================================================
--- Replaces PRAGMA user_version. Current version: SELECT max(version) FROM ledger.schema_migration;
+-- Replaces PRAGMA user_version. Current version:
+--   SELECT max(version) FROM datapulse_audit.schema_migration;
 -- Becomes visible only if everything above also committed.
 
 CREATE TABLE IF NOT EXISTS schema_migration (
@@ -245,8 +246,18 @@ CREATE TRIGGER schema_migration_no_truncate BEFORE TRUNCATE ON schema_migration
 -- Run the app as a role that owns nothing and holds only INSERT + SELECT.
 --
 -- GRANT USAGE ON SCHEMA datapulse_audit TO datapulse_app;
--- GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA datapulse_audit TO datapulse_app;
+-- GRANT SELECT, INSERT ON datapulse_audit.validation_run TO datapulse_app;
+-- GRANT SELECT, INSERT ON datapulse_audit.check_result TO datapulse_app;
+-- GRANT SELECT, INSERT ON datapulse_audit.drift_event TO datapulse_app;
+-- GRANT SELECT ON datapulse_audit.schema_baseline TO datapulse_app;
+-- GRANT SELECT ON datapulse_audit.active_scanner_profile TO datapulse_app;
+-- GRANT EXECUTE ON FUNCTION datapulse_audit.append_schema_baseline(
+--     TEXT, TEXT, TEXT, TEXT, INTEGER, UUID, TEXT, TEXT, TIMESTAMPTZ, JSONB
+-- ) TO datapulse_app;
 -- GRANT USAGE ON ALL SEQUENCES IN SCHEMA datapulse_audit TO datapulse_app;
 -- GRANT SELECT ON ALL TABLES IN SCHEMA datapulse_audit TO datapulse_analyst;
+-- Grant EXECUTE on activate_scanner_profile to the dedicated, centrally managed
+-- datapulse_profile_publisher role only. Never grant scanner roles direct INSERT
+-- on schema_baseline or profile-registry tables.
 
 COMMIT;

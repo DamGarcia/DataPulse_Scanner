@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from collections import deque
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
-from datapulse.core.check_exceptions import CheckConfigurationError
+from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
 from datapulse.core.check_result import CheckResult, Run
 from datapulse.core.common import CheckStatus, Severity
 from datapulse.core.schema_baseline import BaselineOrigin, ColumnSchema, SchemaBaseline
@@ -16,13 +17,13 @@ from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
 class _Cursor:
     def __init__(self) -> None:
         self.calls: list[tuple[str, tuple[Any, ...] | None]] = []
-        self._fetch: list[Any] = []
+        self._fetch: deque[tuple[Any, ...]] = deque()
 
     def execute(self, sql: str, params: tuple[Any, ...] | None = None) -> None:
         self.calls.append((sql, params))
 
     def fetchone(self) -> tuple[Any, ...] | None:
-        return tuple(self._fetch) if self._fetch else None
+        return self._fetch.popleft() if self._fetch else None
 
 
 class _Connection(AbstractContextManager["_Connection"]):
@@ -75,6 +76,7 @@ def test_constructor_rejects_invalid_schema_name() -> None:
 
 def test_record_validation_run_uses_aligned_table_names_and_commits() -> None:
     conn = _Connection()
+    conn.cur._fetch = deque([("scanner_user",)])
     repo = PostgresAuditLedgerRepository(
         "postgresql://db",
         connection_factory=lambda _dsn: conn,
@@ -86,12 +88,35 @@ def test_record_validation_run_uses_aligned_table_names_and_commits() -> None:
     sql_calls = [sql for sql, _params in conn.cur.calls]
     assert any("datapulse_audit.validation_run" in sql for sql in sql_calls)
     assert any("datapulse_audit.check_result" in sql for sql in sql_calls)
+    assert conn.cur.calls[0] == ("SELECT session_user", None)
+    assert conn.cur.calls[1][1][-1] == "scanner_user"
     assert conn.commits == 1
+
+
+def test_record_validation_run_rejects_profile_changed_during_run() -> None:
+    conn = _Connection()
+    conn.cur._fetch = deque([("scanner_user",), ("b" * 64,)])
+    repo = PostgresAuditLedgerRepository(
+        "postgresql://db",
+        connection_factory=lambda _dsn: conn,
+    )
+    run = _run().model_copy(
+        update={"profile_name": "stability", "profile_sha256": "a" * 64}
+    )
+
+    with pytest.raises(CheckExecutionError, match="profile changed during the run"):
+        repo.record_validation_run(run)
+
+    assert not any(
+        "INSERT INTO datapulse_audit.validation_run" in sql
+        for sql, _params in conn.cur.calls
+    )
+    assert conn.commits == 0
 
 
 def test_record_validation_run_serializes_baseline_advisory_lock() -> None:
     conn = _Connection()
-    conn.cur._fetch = [0]
+    conn.cur._fetch = deque([("scanner_user",), (0,)])
     repo = PostgresAuditLedgerRepository(
         "postgresql://db",
         connection_factory=lambda _dsn: conn,
@@ -112,6 +137,7 @@ def test_record_validation_run_serializes_baseline_advisory_lock() -> None:
 
     sql_calls = [sql for sql, _params in conn.cur.calls]
     assert any("pg_advisory_xact_lock" in sql for sql in sql_calls)
+    assert any("append_schema_baseline" in sql for sql in sql_calls)
 
 
 def test_explicit_schema_migration_executes_postgres_ddl_and_commits() -> None:
@@ -125,4 +151,38 @@ def test_explicit_schema_migration_executes_postgres_ddl_and_commits() -> None:
 
     sql_calls = [sql for sql, _params in conn.cur.calls]
     assert any("CREATE TABLE IF NOT EXISTS validation_run" in sql for sql in sql_calls)
+    assert any("append_schema_baseline" in sql for sql in sql_calls)
+    assert any("active_scanner_profile" in sql for sql in sql_calls)
+    assert conn.commits == 2
+
+
+def test_active_profile_hash_is_loaded_from_postgres() -> None:
+    conn = _Connection()
+    conn.cur._fetch = deque([("a" * 64,)])
+    repo = PostgresAuditLedgerRepository(
+        "postgresql://db",
+        connection_factory=lambda _dsn: conn,
+    )
+
+    assert repo.active_profile_sha256("stability") == "a" * 64
+
+
+def test_profile_activation_uses_database_controlled_function() -> None:
+    conn = _Connection()
+    repo = PostgresAuditLedgerRepository(
+        "postgresql://db",
+        connection_factory=lambda _dsn: conn,
+    )
+
+    repo.activate_scanner_profile("stability", "a" * 64, "commit-123")
+
+    assert "activate_scanner_profile" in conn.cur.calls[0][0]
+    assert conn.cur.calls[0][1] == ("stability", "a" * 64, "commit-123")
     assert conn.commits == 1
+
+
+def test_profile_activation_rejects_invalid_hash() -> None:
+    repo = PostgresAuditLedgerRepository("postgresql://db")
+
+    with pytest.raises(CheckConfigurationError, match="SHA-256"):
+        repo.activate_scanner_profile("stability", "invalid", "commit-123")

@@ -58,7 +58,7 @@ class PostgresAuditLedgerRepository:
         if self._connection_factory is not None:
             return self._connection_factory(self.dsn)
         try:
-            import psycopg  # type: ignore[import-not-found]
+            import psycopg
         except ImportError as exc:
             raise CheckConfigurationError(
                 "psycopg is required for PostgresAuditLedgerRepository."
@@ -66,15 +66,18 @@ class PostgresAuditLedgerRepository:
         return psycopg.connect(self.dsn)
 
     def migrate_schema(self) -> None:
-        """Apply the packaged PostgreSQL DDL explicitly and commit once."""
-        schema_path = Path(__file__).with_name("ledger_schema.sql")
-        ddl = schema_path.read_text(encoding="utf-8")
+        """Apply all packaged PostgreSQL migrations explicitly and in order."""
+        migration_paths = (
+            Path(__file__).with_name("ledger_schema.sql"),
+            Path(__file__).with_name("ledger_schema_v2.sql"),
+        )
         try:
             with self._connect() as conn:
                 cur = conn.cursor()
                 try:
-                    cur.execute(ddl)
-                    conn.commit()
+                    for migration_path in migration_paths:
+                        cur.execute(migration_path.read_text(encoding="utf-8"))
+                        conn.commit()
                 finally:
                     if hasattr(cur, "close"):
                         cur.close()
@@ -89,6 +92,7 @@ class PostgresAuditLedgerRepository:
         *,
         environment: str,
         catalog: str,
+        source_relation: str | None = None,
     ) -> SchemaBaseline | None:
         """Return the highest-version SchemaBaseline recorded for `dataset_name`, if any."""
         if not dataset_name or not dataset_name.strip():
@@ -100,6 +104,7 @@ class PostgresAuditLedgerRepository:
             WHERE dataset_name = %s
               AND environment = %s
               AND catalog = %s
+              AND source_relation = %s
             ORDER BY version DESC
             LIMIT 1
         """
@@ -109,7 +114,12 @@ class PostgresAuditLedgerRepository:
                 try:
                     cur.execute(
                         sql,
-                        (dataset_name.strip(), environment.upper(), catalog.strip()),
+                        (
+                            dataset_name.strip(),
+                            environment.upper(),
+                            catalog.strip(),
+                            source_relation or "",
+                        ),
                     )
                     row = cur.fetchone()
                 finally:
@@ -124,6 +134,58 @@ class PostgresAuditLedgerRepository:
             return None
         payload = json.loads(row[0]) if isinstance(row[0], str) else row[0]
         return SchemaBaseline.model_validate(payload)
+
+    def active_profile_sha256(self, profile_name: str) -> str | None:
+        """Return the active SHA-256 for a version-controlled scanner profile."""
+        sql = f"""
+            SELECT content_sha256
+            FROM {self.schema_name}.active_scanner_profile
+            WHERE profile_name = %s
+        """
+        try:
+            with self._connect() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute(sql, (profile_name,))
+                    row = cur.fetchone()
+                finally:
+                    if hasattr(cur, "close"):
+                        cur.close()
+        except Exception as exc:
+            raise CheckExecutionError(
+                f"Failed to query active scanner profile from PostgreSQL ledger: {exc}"
+            ) from exc
+        return str(row[0]) if row and row[0] else None
+
+    def activate_scanner_profile(
+        self,
+        profile_name: str,
+        content_sha256: str,
+        revision: str,
+    ) -> None:
+        """Publish an approved profile revision through the restricted PostgreSQL function."""
+        if not profile_name or not profile_name.strip():
+            raise CheckConfigurationError("profile_name must be non-empty.")
+        if re.fullmatch(r"[0-9a-f]{64}", content_sha256) is None:
+            raise CheckConfigurationError("content_sha256 must be a lowercase SHA-256.")
+        if not revision or not revision.strip():
+            raise CheckConfigurationError("revision must be non-empty.")
+        try:
+            with self._connect() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute(
+                        f"SELECT {self.schema_name}.activate_scanner_profile(%s, %s, %s)",
+                        (profile_name.strip(), content_sha256, revision.strip()),
+                    )
+                    conn.commit()
+                finally:
+                    if hasattr(cur, "close"):
+                        cur.close()
+        except Exception as exc:
+            raise CheckExecutionError(
+                f"Failed to activate scanner profile in PostgreSQL ledger: {exc}"
+            ) from exc
 
     def record_validation_run(
         self,
@@ -141,19 +203,23 @@ class PostgresAuditLedgerRepository:
             validation_run.overall_status, "value", str(validation_run.overall_status)
         )
         exit_code_val = int(validation_run.posix_exit_code)
+        source_relation = validation_run.source_relation or ""
 
         insert_run_sql = f"""
             INSERT INTO {self.schema_name}.validation_run (
                 run_id, suite_name, dataset_name, spec_sha256,
                 environment, catalog, started_at, finished_at,
-                overall_status, exit_code
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                overall_status, exit_code, source_relation, source_version,
+                comparison_relation, comparison_version, run_actor, profile_name,
+                profile_sha256, writer_identity
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+            )
         """
         insert_baseline_sql = f"""
-            INSERT INTO {self.schema_name}.schema_baseline (
-                dataset_name, environment, catalog, version, source_run_id, created_by,
-                origin, created_at, payload_json
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            SELECT {self.schema_name}.append_schema_baseline(
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+            )
         """
         insert_check_sql = f"""
             INSERT INTO {self.schema_name}.check_result (
@@ -164,14 +230,40 @@ class PostgresAuditLedgerRepository:
         insert_drift_sql = f"""
             INSERT INTO {self.schema_name}.drift_event (
                 run_id, dataset_name, environment, catalog, check_name, column_name,
-                metric, observed, threshold, baseline_version
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                metric, observed, threshold, baseline_version, source_relation
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """
 
         try:
             with self._connect() as conn:
                 cur = conn.cursor()
                 try:
+                    cur.execute("SELECT session_user")
+                    writer_row = cur.fetchone()
+                    writer_identity = (
+                        str(writer_row[0]).strip()
+                        if writer_row and writer_row[0] is not None
+                        else ""
+                    )
+                    if not writer_identity:
+                        raise CheckExecutionError(
+                            "PostgreSQL session_user returned no writer identity."
+                        )
+                    if validation_run.profile_name is not None:
+                        cur.execute(
+                            f"SELECT content_sha256 FROM {self.schema_name}.active_scanner_profile "
+                            "WHERE profile_name = %s",
+                            (validation_run.profile_name,),
+                        )
+                        active_profile_row = cur.fetchone()
+                        if (
+                            not active_profile_row
+                            or active_profile_row[0] != validation_run.profile_sha256
+                        ):
+                            raise CheckExecutionError(
+                                "The approved scanner profile changed during the run; "
+                                "the result was not persisted."
+                            )
                     cur.execute(
                         insert_run_sql,
                         (
@@ -185,18 +277,44 @@ class PostgresAuditLedgerRepository:
                             finished_at_str,
                             status_val,
                             exit_code_val,
+                            source_relation,
+                            validation_run.source_version,
+                            validation_run.comparison_relation,
+                            validation_run.comparison_version,
+                            validation_run.run_actor,
+                            validation_run.profile_name,
+                            validation_run.profile_sha256,
+                            writer_identity,
                         ),
                     )
 
                     if new_baseline is not None:
+                        if new_baseline.source_relation != validation_run.source_relation:
+                            raise CheckExecutionError(
+                                "SchemaBaseline.source_relation does not match Run.source_relation."
+                            )
+                        lineage_key = "|".join(
+                            (
+                                validation_run.environment,
+                                validation_run.catalog,
+                                dataset_name,
+                                source_relation,
+                            )
+                        )
                         cur.execute(
                             "SELECT pg_advisory_xact_lock(hashtext(%s))",
-                            (dataset_name,),
+                            (lineage_key,),
                         )
                         cur.execute(
                             f"SELECT COALESCE(MAX(version), 0) FROM {self.schema_name}.schema_baseline "
-                            "WHERE dataset_name = %s AND environment = %s AND catalog = %s",
-                            (dataset_name, validation_run.environment, validation_run.catalog),
+                            "WHERE dataset_name = %s AND environment = %s AND catalog = %s "
+                            "AND source_relation = %s",
+                            (
+                                dataset_name,
+                                validation_run.environment,
+                                validation_run.catalog,
+                                source_relation,
+                            ),
                         )
                         current_max = int(cur.fetchone()[0])
                         expected_next = current_max + 1
@@ -206,7 +324,10 @@ class PostgresAuditLedgerRepository:
                                 f"expected {expected_next}, got {new_baseline.version}."
                             )
                         stamped = new_baseline.model_copy(
-                            update={"source_run_id": run_id}
+                            update={
+                                "source_run_id": validation_run.run_id,
+                                "source_relation": validation_run.source_relation,
+                            }
                         )
                         cur.execute(
                             insert_baseline_sql,
@@ -214,6 +335,7 @@ class PostgresAuditLedgerRepository:
                                 dataset_name,
                                 validation_run.environment,
                                 validation_run.catalog,
+                                source_relation,
                                 int(stamped.version),
                                 run_id,
                                 stamped.created_by,
@@ -277,6 +399,7 @@ class PostgresAuditLedgerRepository:
                                 float(event.observed),
                                 float(event.threshold),
                                 int(event.baseline_version),
+                                source_relation,
                             ),
                         )
                     conn.commit()

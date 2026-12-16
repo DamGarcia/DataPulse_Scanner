@@ -22,6 +22,7 @@ class AuditLedgerRepository(Protocol):
         *,
         environment: str,
         catalog: str,
+        source_relation: str | None = None,
     ) -> SchemaBaseline | None:
         """Return the latest baseline for a dataset."""
         ...

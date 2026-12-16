@@ -23,11 +23,14 @@ from datapulse.coordinator.runner_coordinator import (
     CoordinatedRunResult,
     SuiteRunCoordinator,
 )
+from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
 from datapulse.core.check_result import Run
 from datapulse.core.common import CheckStatus, ExitCode
 from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
+from datapulse.ledger.postgres_config import resolve_postgres_dsn
 from datapulse.spec.specifications import DuckDBDatasetSpec
 from datapulse.spec.yaml_loader import load_suite
+from datapulse.ui.scanner_profile import load_scanner_profile
 
 app = typer.Typer(
     name="datapulse",
@@ -122,8 +125,20 @@ def migrate_ledger(
         envvar="DATAPULSE_POSTGRES_DSN",
         help="PostgreSQL DSN for the shared audit ledger.",
     ),
+    env_file: Path = typer.Option(
+        Path(".env"),
+        "--env-file",
+        help="Local env file with DATAPULSE_POSTGRES_DSN or DB_* settings.",
+    ),
 ) -> None:
     """Apply the packaged PostgreSQL ledger DDL explicitly."""
+    try:
+        postgres_dsn = resolve_postgres_dsn(postgres_dsn, env_file=env_file)
+    except CheckConfigurationError as exc:
+        err_console.print(
+            f"[bold red]Ledger configuration error:[/bold red] {exc}"
+        )
+        raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
     if not postgres_dsn or not postgres_dsn.strip():
         err_console.print(
             "[bold red]PostgreSQL audit ledger configuration is required[/bold red]"
@@ -137,6 +152,56 @@ def migrate_ledger(
         err_console.print(
             f"[bold red]Ledger migration error ({type(exc).__name__}):[/bold red] {exc}"
         )
+        raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
+
+
+@ledger_app.command("activate-profile")
+def activate_profile(
+    profile_path: Path = typer.Argument(
+        ...,
+        exists=True,
+        file_okay=True,
+        dir_okay=False,
+        readable=True,
+        resolve_path=True,
+        help="Reviewed, version-controlled scanner profile YAML.",
+    ),
+    revision: str = typer.Option(
+        ...,
+        "--revision",
+        help="Approved source-control revision identifier for this profile.",
+    ),
+    postgres_dsn: str | None = typer.Option(
+        None,
+        "--postgres-dsn",
+        envvar="DATAPULSE_POSTGRES_DSN",
+        help="PostgreSQL DSN for the shared audit ledger.",
+    ),
+    env_file: Path = typer.Option(
+        Path(".env"),
+        "--env-file",
+        help="Local env file with DATAPULSE_POSTGRES_DSN or DB_* settings.",
+    ),
+) -> None:
+    """Activate the reviewed profile hash through the restricted PostgreSQL publisher function."""
+    try:
+        postgres_dsn = resolve_postgres_dsn(postgres_dsn, env_file=env_file)
+        if not postgres_dsn:
+            raise CheckConfigurationError(
+                "PostgreSQL DSN is required to activate a scanner profile."
+            )
+        profile, content_sha256 = load_scanner_profile(profile_path)
+        PostgresAuditLedgerRepository(postgres_dsn).activate_scanner_profile(
+            profile.profile_name,
+            content_sha256,
+            revision,
+        )
+        console.print(
+            f"[green]Activated profile {profile.profile_name!r} "
+            f"at revision {revision}.[/green]"
+        )
+    except (CheckConfigurationError, CheckExecutionError) as exc:
+        err_console.print(f"[bold red]Profile activation error:[/bold red] {exc}")
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
 
