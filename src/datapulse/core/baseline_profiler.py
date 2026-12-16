@@ -10,7 +10,7 @@ import math
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from datapulse.core.check_exceptions import CheckExecutionError
+from datapulse.core.check_exceptions import CheckExecutionError, CheckValidationError
 from datapulse.core.schema_baseline import BaselineOrigin, ColumnSchema, SchemaBaseline
 from datapulse.core.sql_utils import quote_column
 
@@ -85,14 +85,16 @@ def build_first_run_baseline(
     created_by: str,
     environment: str = "DEV",
     catalog: str = "LOCAL",
+    source_relation: str | None = None,
     version: int = 1,
     origin: BaselineOrigin = BaselineOrigin.AUTO_FIRST_RUN,
 ) -> SchemaBaseline:
     """Profile the target view and return an unreviewed AUTO_FIRST_RUN baseline (v1).
 
     Raises:
-        CheckExecutionError: the dataset is empty. An empty extract must never become
+        CheckValidationError: the dataset is empty. An empty extract must never become
             the reference every later run is judged against.
+        CheckExecutionError: the dataset has no columns or profiling fails.
     """
     column_types = context.get_column_types()
 
@@ -117,7 +119,7 @@ def build_first_run_baseline(
     row = frame.iloc[0]
     row_count = int(row["row_count"])
     if row_count == 0:
-        raise CheckExecutionError("Cannot create a baseline from an empty dataset.")
+        raise CheckValidationError("Cannot create a baseline from an empty dataset.")
 
     columns: list[ColumnSchema] = []
     for i, (name, dtype, exprs) in enumerate(plan):
@@ -138,6 +140,7 @@ def build_first_run_baseline(
         dataset_name=context.suite_specification.dataset.name,
         environment=environment,  # type: ignore[arg-type]
         catalog=catalog,
+        source_relation=source_relation,
         version=version,
         origin=origin,
         columns=tuple(columns),

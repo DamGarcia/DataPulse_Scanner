@@ -38,6 +38,7 @@ class SchemaBaseline(BaseModel):
     dataset_name: Identifier
     environment: Literal["DEV", "TEST", "UAT", "PROD"]
     catalog: Identifier
+    source_relation: str | None = None
     # Append-only history: an update inserts version N+1;
     # the current baseline is the highest version.
     version: Annotated[int, Field(ge=1)]

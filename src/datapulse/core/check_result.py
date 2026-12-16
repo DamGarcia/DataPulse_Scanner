@@ -16,7 +16,9 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    StrictInt,
     StringConstraints,
+    ValidationError,
     model_validator,
 )
 
@@ -149,6 +151,15 @@ class Run(BaseModel):
     dataset_name: Identifier
     environment: Literal["DEV", "TEST", "UAT", "PROD"]
     catalog: Identifier
+    source_relation: str | None = None
+    source_version: Annotated[StrictInt, Field(ge=0)] | None = None
+    comparison_relation: str | None = None
+    comparison_version: Annotated[StrictInt, Field(ge=0)] | None = None
+    run_actor: str | None = None
+    profile_name: str | None = None
+    profile_sha256: Annotated[
+        str, StringConstraints(pattern=r"^[0-9a-f]{64}$")
+    ] | None = None
     spec_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
     started_at: UtcDatetime
     finished_at: UtcDatetime
@@ -169,12 +180,29 @@ class Run(BaseModel):
         dataset_name: str,
         environment: Literal["DEV", "TEST", "UAT", "PROD"] | None = None,
         catalog: str | None = None,
+        source_relation: str | None = None,
+        source_version: int | None = None,
+        comparison_relation: str | None = None,
+        comparison_version: int | None = None,
+        run_actor: str | None = None,
+        profile_name: str | None = None,
+        profile_sha256: str | None = None,
         spec_sha256: str,
         started_at: datetime,
         finished_at: datetime,
         results: Iterable[CheckResult],
     ) -> Self:
         """Constructs a validated Run model deriving overall status and exit code."""
+        if environment is None:
+            raise ValidationError.from_exception_data(
+                cls.__name__,
+                [{"type": "missing", "loc": ("environment",), "input": None}],
+            )
+        if catalog is None:
+            raise ValidationError.from_exception_data(
+                cls.__name__,
+                [{"type": "missing", "loc": ("catalog",), "input": None}],
+            )
         collected = tuple(results)
         exit_code = derive_exit_code(collected)
         return cls(
@@ -182,6 +210,13 @@ class Run(BaseModel):
             dataset_name=dataset_name,
             environment=environment,
             catalog=catalog,
+            source_relation=source_relation,
+            source_version=source_version,
+            comparison_relation=comparison_relation,
+            comparison_version=comparison_version,
+            run_actor=run_actor,
+            profile_name=profile_name,
+            profile_sha256=profile_sha256,
             spec_sha256=spec_sha256,
             started_at=started_at,
             finished_at=finished_at,
@@ -193,6 +228,22 @@ class Run(BaseModel):
     @model_validator(mode="after")
     def _invariants(self) -> Self:
         """Validates execution chronology, unique check names, and derived exit status."""
+        if self.source_version is not None and not self.source_relation:
+            raise ValueError("source_version requires source_relation")
+        if self.comparison_version is not None and not self.comparison_relation:
+            raise ValueError("comparison_version requires comparison_relation")
+        if self.comparison_relation and self.comparison_version is None:
+            raise ValueError("comparison_relation requires comparison_version")
+        if self.source_relation and self.source_version is None:
+            raise ValueError("source_relation requires source_version")
+        if self.source_relation and not self.profile_sha256:
+            raise ValueError("Databricks source_relation requires profile_sha256")
+        if self.source_relation and not self.profile_name:
+            raise ValueError("Databricks source_relation requires profile_name")
+        if self.source_relation and not self.run_actor:
+            raise ValueError("Databricks source_relation requires run_actor")
+        if self.run_actor is not None and not self.run_actor.strip():
+            raise ValueError("run_actor must be non-empty when provided")
         if self.finished_at < self.started_at:
             raise ValueError("finished_at precedes started_at")
         names = [r.check_name for r in self.results]

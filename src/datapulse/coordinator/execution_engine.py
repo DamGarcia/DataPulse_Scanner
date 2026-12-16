@@ -19,6 +19,8 @@ from datapulse.context.runtime_execution_context import (
 from datapulse.context.sources.databricks_source import (
     DatabricksSqlWarehouseAdapter,
     DatabricksSqlWarehouseConfig,
+    get_databricks_session_user,
+    pin_delta_snapshot,
 )
 from datapulse.context.sources.duckdb_source import (
     DatabaseAuditRecord,
@@ -84,8 +86,12 @@ class ExecutionEngine:
         audit_sink: Callable[[DatabaseAuditRecord], None] | None = None,
         baseline_duckdb_spec: DuckDBDatasetSpec | None = None,
         baseline_csv_spec: CsvDatasetSpec | None = None,
+        baseline_databricks_spec: DatabricksDatasetSpec | None = None,
         databricks_config: DatabricksSqlWarehouseConfig | None = None,
         databricks_engine_factory: Callable[[], SqlExecutionEngine] | None = None,
+        run_actor: str | None = None,
+        profile_name: str | None = None,
+        profile_sha256: str | None = None,
         environment: str = "DEV",
         catalog: str = "LOCAL",
         baseline_update: bool = False,
@@ -109,6 +115,7 @@ class ExecutionEngine:
         self.audit_sink: Callable[[DatabaseAuditRecord], None] | None = audit_sink
         self.baseline_duckdb_spec = baseline_duckdb_spec
         self.baseline_csv_spec = baseline_csv_spec
+        self.baseline_databricks_spec = baseline_databricks_spec
         self.databricks_config: DatabricksSqlWarehouseConfig | None = databricks_config
         self.databricks_engine_factory: Callable[[], SqlExecutionEngine] | None = (
             databricks_engine_factory
@@ -126,11 +133,16 @@ class ExecutionEngine:
         self.environment = env_upper
         self.catalog = catalog_clean
         self.baseline_update = baseline_update
+        self.run_actor = run_actor
+        self.profile_name = profile_name
+        self.profile_sha256 = profile_sha256
 
     def _resolve_baseline(
         self,
         dataset_name: str,
         context: QualityGateExecutionContext,
+        *,
+        source_relation: str | None = None,
     ) -> tuple[SchemaBaseline | None, bool]:
         """Resolve (baseline, is_newly_created) from explicit input, ledger/store, or profiler."""
         if self.schema_baseline is not None:
@@ -138,11 +150,21 @@ class ExecutionEngine:
 
         existing: SchemaBaseline | None = None
         if self.audit_ledger is not None:
-            existing = self.audit_ledger.latest_baseline(
-                dataset_name,
-                environment=self.environment,
-                catalog=self.catalog,
-            )
+            baseline_query = {
+                "environment": self.environment,
+                "catalog": self.catalog,
+            }
+            if source_relation is not None:
+                existing = self.audit_ledger.latest_baseline(
+                    dataset_name,
+                    **baseline_query,
+                    source_relation=source_relation,
+                )
+            else:
+                existing = self.audit_ledger.latest_baseline(
+                    dataset_name,
+                    **baseline_query,
+                )
         elif self.baseline_store is not None:
             existing = self.baseline_store.get_latest(dataset_name)
             logger.debug(
@@ -163,9 +185,10 @@ class ExecutionEngine:
             return existing, False
         created = build_first_run_baseline(
             context,
-            created_by=self.baseline_created_by,
             environment=self.environment,
             catalog=self.catalog,
+            source_relation=source_relation,
+            created_by=self.run_actor or self.baseline_created_by,
             version=(
                 existing.version + 1
                 if existing is not None
@@ -305,6 +328,15 @@ class ExecutionEngine:
         if hasattr(engine, "close"):
             engine.close()
 
+    def _new_databricks_engine(self) -> SqlExecutionEngine:
+        if self.databricks_engine_factory is not None:
+            return self.databricks_engine_factory()
+        if self.databricks_config is not None:
+            return DatabricksSqlWarehouseAdapter.from_sso(self.databricks_config)
+        raise CheckConfigurationError(
+            "Databricks execution requires a SQL Warehouse config or engine factory."
+        )
+
     def _open_initialized_connection(
         self,
         suite: SuiteSpec,
@@ -313,19 +345,28 @@ class ExecutionEngine:
     ) -> tuple[Any, QualityGateExecutionContext]:
         """Open either a Databricks SQL Warehouse session or a local in-memory DuckDB connection."""
         if isinstance(target_spec, DatabricksDatasetSpec):
-            if self.databricks_engine_factory is not None:
-                engine = self.databricks_engine_factory()
-            elif self.databricks_config is not None:
-                engine = DatabricksSqlWarehouseAdapter.from_sso(self.databricks_config)
-            else:
+            if target_spec.version is None:
                 raise CheckConfigurationError(
-                    "DatabricksDatasetSpec requires either 'databricks_config' or "
-                    "'databricks_engine_factory' on ExecutionEngine."
+                    "Databricks target DatasetSpec must pin a source version."
                 )
+            engine = self._new_databricks_engine()
 
             try:
                 loader = self.loader_registry.get_loader(target_spec)
                 loader.register_view(target_spec, engine, view_name)
+                if self.baseline_databricks_spec is not None:
+                    if self.baseline_databricks_spec.version is None:
+                        raise CheckConfigurationError(
+                            "Databricks comparison DatasetSpec must pin a source version."
+                        )
+                    baseline_loader = self.loader_registry.get_loader(
+                        self.baseline_databricks_spec
+                    )
+                    baseline_loader.register_view(
+                        self.baseline_databricks_spec,
+                        engine,
+                        self.baseline_databricks_spec.name,
+                    )
 
                 context = QualityGateExecutionContext.initialize_context(
                     connection=engine,
@@ -462,11 +503,18 @@ class ExecutionEngine:
                 check_start = time.monotonic()
                 try:
                     if context.dialect == "duckdb":
+                        def evaluate_check(
+                            _connection: duckdb.DuckDBPyConnection,
+                        ) -> CheckResult:
+                            return self._evaluate_spec(
+                                spec,
+                                context,
+                                active_baseline=active_baseline,
+                            )
+
                         result = execute_with_timeout(
                             connection,
-                            lambda _con, s=spec, ctx=context: self._evaluate_spec(
-                                s, ctx, active_baseline=active_baseline
-                            ),
+                            evaluate_check,
                             max_execution_seconds=self.sql_policy.max_execution_seconds,
                         )
                     else:
@@ -520,12 +568,76 @@ class ExecutionEngine:
         target_spec: BaseDatasetSpec = (
             dataset_spec if dataset_spec is not None else suite.dataset
         )
+        if isinstance(target_spec, DatabricksDatasetSpec):
+            if not self.profile_name or not self.profile_sha256:
+                raise CheckConfigurationError(
+                    "Databricks Validation Runs require the approved profile identity."
+                )
+            pin_engine = self._new_databricks_engine()
+            try:
+                target_spec = pin_delta_snapshot(target_spec, pin_engine)
+                if self.baseline_databricks_spec is not None:
+                    self.baseline_databricks_spec = pin_delta_snapshot(
+                        self.baseline_databricks_spec,
+                        pin_engine,
+                    )
+                if any(
+                    isinstance(check, CrossTableComparisonCheckSpec)
+                    for check in suite.checks
+                ) and self.baseline_databricks_spec is None:
+                    raise CheckConfigurationError(
+                        "Databricks cross-table checks require an approved comparison relation."
+                    )
+                self.run_actor = get_databricks_session_user(pin_engine)
+            finally:
+                self._close_engine(pin_engine)
+            suite = suite.model_copy(update={"dataset": target_spec})
+
+        source_relation: str | None = None
+        comparison_relation: str | None = None
+        comparison_version: int | None = None
+        if isinstance(target_spec, DatabricksDatasetSpec):
+            if target_spec.version is None:
+                raise CheckConfigurationError(
+                    "Databricks target DatasetSpec must pin a source version."
+                )
+            if not self.profile_sha256:
+                raise CheckConfigurationError(
+                    "Databricks Validation Runs require the approved profile SHA-256."
+                )
+            if not self.profile_name:
+                raise CheckConfigurationError(
+                    "Databricks Validation Runs require a profile name."
+                )
+            source_relation = (
+                f"{target_spec.catalog}.{target_spec.schema_name}.{target_spec.table_name}"
+            )
+            if self.baseline_databricks_spec is not None:
+                if self.baseline_databricks_spec.version is None:
+                    raise CheckConfigurationError(
+                        "Databricks comparison DatasetSpec must pin a source version."
+                    )
+                comparison_relation = (
+                    f"{self.baseline_databricks_spec.catalog}."
+                    f"{self.baseline_databricks_spec.schema_name}."
+                    f"{self.baseline_databricks_spec.table_name}"
+                )
+                comparison_version = self.baseline_databricks_spec.version
         spec_hash = self._calculate_spec_hash(suite)
 
         init_started_at: datetime = datetime.now(UTC)
         view_name: str = f"view_{target_spec.name}"
+        baseline_suite = suite
+        baseline_target_spec = target_spec
+        if isinstance(target_spec, DatabricksDatasetSpec):
+            baseline_target_spec = target_spec.model_copy(
+                update={"columns": None, "filters": (), "sample_size": None}
+            )
+            baseline_suite = suite.model_copy(
+                update={"dataset": baseline_target_spec}
+            )
         init_con, init_ctx = self._open_initialized_connection(
-            suite, target_spec, view_name
+            baseline_suite, baseline_target_spec, view_name
         )
         try:
             if isinstance(init_con, duckdb.DuckDBPyConnection):
@@ -536,7 +648,9 @@ class ExecutionEngine:
                 )
             else:
                 active_baseline, is_new_baseline = self._resolve_baseline(
-                    target_spec.name, init_ctx
+                    target_spec.name,
+                    init_ctx,
+                    source_relation=source_relation,
                 )
         finally:
             self._close_engine(init_con)
@@ -553,6 +667,19 @@ class ExecutionEngine:
                 dataset_name=target_spec.name,
                 environment=self.environment,  # type: ignore[arg-type]
                 catalog=self.catalog,
+                source_relation=source_relation,
+                source_version=(
+                    target_spec.version
+                    if isinstance(target_spec, DatabricksDatasetSpec)
+                    else None
+                ),
+                comparison_relation=comparison_relation,
+                comparison_version=comparison_version,
+                run_actor=self.run_actor if source_relation is not None else None,
+                profile_name=self.profile_name if source_relation is not None else None,
+                profile_sha256=(
+                    self.profile_sha256 if source_relation is not None else None
+                ),
                 spec_sha256=spec_hash,
                 started_at=started_at if attempt == 0 else init_started_at,
                 finished_at=finished_at,
@@ -579,11 +706,19 @@ class ExecutionEngine:
             except BaselineConflictError:
                 if attempt + 1 >= _MAX_BASELINE_CONFLICT_RETRIES:
                     raise
-                winner = self.audit_ledger.latest_baseline(
-                    target_spec.name,
-                    environment=self.environment,
-                    catalog=self.catalog,
-                )
+                if source_relation is None:
+                    winner = self.audit_ledger.latest_baseline(
+                        target_spec.name,
+                        environment=self.environment,
+                        catalog=self.catalog,
+                    )
+                else:
+                    winner = self.audit_ledger.latest_baseline(
+                        target_spec.name,
+                        environment=self.environment,
+                        catalog=self.catalog,
+                        source_relation=source_relation,
+                    )
                 if winner is None:
                     raise
                 active_baseline = winner

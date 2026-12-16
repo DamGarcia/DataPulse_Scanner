@@ -33,6 +33,8 @@ from datapulse.ledger.audit_ledger import (
 )
 from datapulse.spec.specifications import (
     CrossTableComparisonCheckSpec,
+    DatabricksDatasetSpec,
+    DatabricksFilter,
     DuckDBDatasetSpec,
     NotNullCheckSpec,
     PluginCheckSpec,
@@ -49,12 +51,14 @@ def _make_baseline(
     version: int = 1,
     origin: BaselineOrigin = BaselineOrigin.AUTO_FIRST_RUN,
     created_by: str = "profiler",
+    source_relation: str | None = None,
     source_run_id: Any = None,
 ) -> SchemaBaseline:
     return SchemaBaseline(
         dataset_name=dataset_name,
         environment="DEV",
         catalog="LOCAL",
+        source_relation=source_relation,
         version=version,
         origin=origin,
         columns=(ColumnSchema(name="id", dtype="BIGINT", stats={}),),
@@ -172,6 +176,110 @@ class TestEngineInitAndDeps:
             "schema_baseline": active_base,
         }
         assert engine._build_runtime_deps(nn_spec, active_baseline=active_base) == {}
+
+
+class TestDatabricksSnapshotExecution:
+    def test_pins_both_relations_and_profiles_full_target_scope(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = DatabricksDatasetSpec(
+            name="target_ds",
+            catalog="main",
+            schema="quality",
+            table_name="target",
+            columns=("request_id",),
+            filters=(
+                DatabricksFilter(
+                    column="mkv_number",
+                    operator="=",
+                    value="mkv-1",
+                ),
+            ),
+            sample_size=10,
+        )
+        comparison = DatabricksDatasetSpec(
+            name="comparison_ds",
+            catalog="main",
+            schema="quality",
+            table_name="comparison",
+        )
+        comparison_check = CrossTableComparisonCheckSpec(
+            name="compare",
+            type="cross_table_comparison",
+            baseline_table="comparison_table",
+            dedup_key_fields=("request_id",),
+            metadata_fields=("source_system",),
+        )
+        suite = SuiteSpec(
+            name="databricks_suite",
+            dataset=target,
+            checks=(comparison_check,),
+        )
+        pinned_relations: list[str] = []
+
+        def pin_snapshot(spec: DatabricksDatasetSpec, _engine: Any) -> DatabricksDatasetSpec:
+            relation = f"{spec.catalog}.{spec.schema_name}.{spec.table_name}"
+            pinned_relations.append(relation)
+            version = 17 if spec is target else 29
+            return spec.model_copy(update={"version": version})
+
+        baseline = _make_baseline(
+            dataset_name="target_ds",
+            source_relation="main.quality.target",
+        )
+        ledger = MagicMock()
+        ledger.latest_baseline.return_value = None
+        engine = ExecutionEngine(
+            audit_ledger=ledger,
+            environment="DEV",
+            catalog="main",
+            databricks_engine_factory=MagicMock(return_value=object()),
+            baseline_databricks_spec=comparison,
+            profile_name="approved-profile",
+            profile_sha256="a" * 64,
+        )
+        context = MagicMock(dialect="databricks")
+        open_connection = MagicMock(return_value=(object(), context))
+        monkeypatch.setattr(engine, "_open_initialized_connection", open_connection)
+        monkeypatch.setattr(engine, "_close_engine", lambda _connection: None)
+        monkeypatch.setattr(ee_mod, "pin_delta_snapshot", pin_snapshot)
+        monkeypatch.setattr(
+            ee_mod, "get_databricks_session_user", lambda _engine: "actor@example.com"
+        )
+        monkeypatch.setattr(
+            ee_mod, "build_first_run_baseline", MagicMock(return_value=baseline)
+        )
+        now = datetime.now(UTC)
+        result = CheckResult(
+            check_name="compare",
+            check_type="cross_table_comparison",
+            severity=Severity.CRITICAL,
+            status=CheckStatus.PASSED,
+            reason_code=None,
+            message="Comparison passed.",
+            metrics={},
+            duration_ms=1,
+        )
+        monkeypatch.setattr(
+            engine,
+            "_run_checks_once",
+            MagicMock(return_value=(now, now, [result])),
+        )
+
+        run = engine.execute_suite(suite)
+
+        assert pinned_relations == ["main.quality.target", "main.quality.comparison"]
+        assert run.source_version == 17
+        assert run.comparison_version == 29
+        assert run.source_relation == "main.quality.target"
+        assert run.comparison_relation == "main.quality.comparison"
+        assert run.run_actor == "actor@example.com"
+        baseline_target_spec = open_connection.call_args.args[1]
+        assert baseline_target_spec.filters == ()
+        assert baseline_target_spec.columns is None
+        assert baseline_target_spec.sample_size is None
+        ledger.record_validation_run.assert_called_once()
+
 
 class TestBaselineSpecHashAndDrift:
     def test_resolve_baseline_precedence_and_first_run(

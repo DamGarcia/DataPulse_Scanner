@@ -28,7 +28,7 @@ from datapulse.core.baseline_profiler import (
     _stat_expressions,
     build_first_run_baseline,
 )
-from datapulse.core.check_exceptions import CheckExecutionError
+from datapulse.core.check_exceptions import CheckExecutionError, CheckValidationError
 from datapulse.core.schema_baseline import BaselineOrigin
 
 # Test method, class, and local helper docstrings are not required by this suite.
@@ -419,7 +419,7 @@ class TestBuildFirstRunBaseline:
         )
 
         with pytest.raises(
-            CheckExecutionError,
+            CheckValidationError,
             match="Cannot create a baseline from an empty dataset",
         ):
             build_first_run_baseline(

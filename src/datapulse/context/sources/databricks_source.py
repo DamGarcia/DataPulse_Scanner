@@ -57,6 +57,8 @@ def build_databricks_relation_query(spec: DatabricksDatasetSpec) -> str:
         f"{spec.catalog}.{spec.schema_name}.{spec.table_name}",
         quote_char="`",
     )
+    if spec.version is not None:
+        relation += f" VERSION AS OF {spec.version}"
     if spec.columns:
         projected = ", ".join(
             quote_column(col, strict_naming=False, quote_char="`")
@@ -77,9 +79,76 @@ def build_databricks_relation_query(spec: DatabricksDatasetSpec) -> str:
     return sql
 
 
+def pin_delta_snapshot(
+    spec: DatabricksDatasetSpec,
+    engine: Any,
+) -> DatabricksDatasetSpec:
+    """Validate a direct Delta relation and return its latest fixed table version."""
+    relation = quote_relation(
+        f"{spec.catalog}.{spec.schema_name}.{spec.table_name}",
+        quote_char="`",
+    )
+    try:
+        detail_cursor = engine.execute(f"DESCRIBE DETAIL {relation}")
+        detail = detail_cursor.fetchone()
+        if not detail:
+            raise CheckExecutionError(
+                f"Databricks returned no table details for '{relation}'."
+            )
+        table_format = str(detail[0]).strip().lower()
+        if table_format != "delta":
+            raise CheckConfigurationError(
+                f"Databricks relation '{relation}' uses format '{table_format}'; "
+                "only direct Delta tables are supported."
+            )
+
+        history_cursor = engine.execute(f"DESCRIBE HISTORY {relation} LIMIT 1")
+        latest = history_cursor.fetchone()
+        version = latest[0] if latest else None
+        if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+            raise CheckExecutionError(
+                f"Databricks returned an invalid latest version for '{relation}'."
+            )
+    except (CheckConfigurationError, CheckExecutionError):
+        raise
+    except Exception as exc:
+        raise CheckExecutionError(
+            f"Unable to validate and pin Databricks relation '{relation}': {exc}"
+        ) from exc
+
+    return spec.model_copy(update={"version": version})
+
+
+def get_databricks_session_user(engine: Any) -> str:
+    """Return the authenticated Databricks principal or fail closed."""
+    try:
+        cursor = engine.execute("SELECT session_user()")
+        row = cursor.fetchone()
+    except Exception as exc:
+        raise CheckExecutionError(
+            f"Unable to obtain Databricks session_user(): {exc}"
+        ) from exc
+
+    actor = str(row[0]).strip() if row and row[0] is not None else ""
+    if not actor:
+        raise CheckExecutionError(
+            "Databricks session_user() returned no authenticated principal."
+        )
+    return actor
+
+
 def _render_filter_clause(flt: DatabricksFilter) -> str:
     validate_sql_identifier(flt.column)
     col_sql = quote_column(flt.column, strict_naming=False, quote_char="`")
+    if flt.case_insensitive:
+        if flt.operator != "=" or not isinstance(flt.value, str):
+            raise CheckConfigurationError(
+                "Case-insensitive Databricks filters require string equality."
+            )
+        return (
+            f"LOWER(TRIM(CAST({col_sql} AS STRING))) = "
+            f"LOWER({_format_literal(flt.value)})"
+        )
     if flt.operator == "IN":
         if not isinstance(flt.value, Sequence) or isinstance(flt.value, (str, bytes)):
             raise CheckConfigurationError(

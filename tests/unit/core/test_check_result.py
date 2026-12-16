@@ -669,6 +669,17 @@ class TestRunFromResults:
         assert run.overall_status is CheckStatus.PASSED
         assert run.results == tuple(results)
 
+    def test_requires_environment_and_catalog(self) -> None:
+        with pytest.raises(ValidationError):
+            Run.from_results(
+                suite_name="test_suite",
+                dataset_name="test_dataset",
+                spec_sha256=SPEC_SHA256,
+                started_at=STARTED_AT,
+                finished_at=FINISHED_AT,
+                results=[make_result()],
+            )
+
     def test_derives_failed_run_from_critical_failure(self) -> None:
         results = [
             make_result(

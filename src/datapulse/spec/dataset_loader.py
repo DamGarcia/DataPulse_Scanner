@@ -104,13 +104,8 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
         validate_sql_identifier(view_name)
         quoted_view = quote_relation(view_name, quote_char="`")
 
-        if spec.filters or spec.columns or spec.sample_size is not None:
-            select_sql = build_databricks_relation_query(spec)
-            sql = f"CREATE OR REPLACE TEMPORARY VIEW {quoted_view} AS {select_sql}"
-        else:
-            qualified_table = f"{spec.catalog}.{spec.schema_name}.{spec.table_name}"
-            quoted_table = quote_relation(qualified_table, quote_char="`")
-            sql = f"CREATE OR REPLACE TEMPORARY VIEW {quoted_view} AS SELECT * FROM {quoted_table}"
+        select_sql = build_databricks_relation_query(spec)
+        sql = f"CREATE OR REPLACE TEMPORARY VIEW {quoted_view} AS {select_sql}"
 
         try:
             con.execute(sql)

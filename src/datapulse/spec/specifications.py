@@ -17,6 +17,7 @@ from pydantic import (
     Field,
     JsonValue,
     StrictInt,
+    StrictStr,
     Tag,
     field_validator,
     model_validator,
@@ -141,6 +142,35 @@ class BaseDatasetSpec(_SpecModel):
         return validate_sample_size(value, max_sample_size=DEFAULT_MAX_SAMPLE_SIZE)
 
 
+CsvFilterValue: TypeAlias = (
+    StrictInt | StrictStr | tuple[StrictInt | StrictStr, ...]
+)
+
+
+class CsvFilter(_SpecModel):
+    """Structured equality or membership filter applied while reading a CSV."""
+
+    column: ColumnName
+    operator: Literal["=", "IN"] = "="
+    value: CsvFilterValue
+    case_insensitive: bool = False
+
+    @model_validator(mode="after")
+    def _validate_filter(self) -> Self:
+        if self.operator == "IN":
+            if not isinstance(self.value, tuple) or not self.value:
+                raise ValueError("CSV IN filters require a non-empty sequence.")
+            if self.case_insensitive:
+                raise ValueError("CSV IN filters do not support case_insensitive.")
+        elif isinstance(self.value, tuple):
+            raise ValueError("CSV equality filters require a scalar value.")
+        elif self.case_insensitive and not isinstance(self.value, str):
+            raise ValueError(
+                "case_insensitive CSV filters require a string equality value."
+            )
+        return self
+
+
 class CsvDatasetSpec(BaseDatasetSpec):
     """Unified specification for delimited filesystem datasets."""
 
@@ -151,6 +181,7 @@ class CsvDatasetSpec(BaseDatasetSpec):
     encoding: str = "utf-8"
     datatype_map: dict[str, str] | None = None
     skip_blank_lines: bool = True
+    filters: tuple[CsvFilter, ...] = ()
 
 
 class DuckDBDatasetSpec(BaseDatasetSpec):
@@ -185,6 +216,17 @@ class DatabricksFilter(_SpecModel):
     column: Identifier
     operator: Literal["=", "!=", ">", ">=", "<", "<=", "LIKE", "IN"]
     value: Any
+    case_insensitive: bool = False
+
+    @model_validator(mode="after")
+    def _validate_case_insensitive(self) -> Self:
+        if self.case_insensitive and (
+            self.operator != "=" or not isinstance(self.value, str)
+        ):
+            raise ValueError(
+                "Case-insensitive Databricks filters require string equality."
+            )
+        return self
 
 
 class DatabricksDatasetSpec(BaseDatasetSpec):
@@ -195,6 +237,7 @@ class DatabricksDatasetSpec(BaseDatasetSpec):
     schema_name: Identifier = Field(..., alias="schema")
     table_name: Identifier
     filters: tuple[DatabricksFilter, ...] = ()
+    version: Annotated[StrictInt, Field(ge=0)] | None = None
 
 
 DatasetSpec = Annotated[
