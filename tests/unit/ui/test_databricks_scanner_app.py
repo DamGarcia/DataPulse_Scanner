@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from datapulse.coordinator.scan_validation import validate_scan_parameters
+from datapulse.ui.scanner_profile import ScannerProfile, load_scanner_profile
+from datapulse.ui.ui_launcher import (
+    _build_databricks_suite,
+    create_databricks_scanner_app,
+)
+
+_PROFILE = """\
+profile_name: stability
+server_hostname: workspace.example.com
+http_path: /sql/1.0/warehouses/example
+environments:
+  DEV:
+    target:
+      dataset_name: stability_results
+      catalog: analytics_dev
+      schema_name: quality
+      table_name: stability_results
+    comparison:
+      dataset_name: stability_result
+      catalog: analytics_dev
+      schema_name: quality
+      table_name: stability_result
+"""
+
+
+class _Ledger:
+    def latest_baseline(
+        self,
+        _dataset_name: str,
+        *,
+        environment: str,
+        catalog: str,
+    ) -> None:
+        del environment, catalog
+        return None
+
+    def record_validation_run(self, _validation_run: Any, **_kwargs: Any) -> None:
+        raise AssertionError("stale profiles must not execute a scan")
+
+
+class _ProfileReader:
+    def __init__(self, active_hash: str | None) -> None:
+        self.active_hash = active_hash
+
+    def active_profile_sha256(self, _profile_name: str) -> str | None:
+        return self.active_hash
+
+
+def test_databricks_suite_uses_profile_relations_and_scoped_filters(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "scanner-profile.yml"
+    path.write_text(_PROFILE, encoding="utf-8")
+    profile, _ = load_scanner_profile(path)
+    validated = validate_scan_parameters(
+        environment="DEV",
+        mkv_number="MKV-1042",
+        request_ids="1001,1002",
+        source_system_filter="CRM",
+        automated_run=False,
+    )
+
+    suite = _build_databricks_suite(validated, profile, "request_id")
+
+    assert suite.dataset.kind == "databricks"
+    assert suite.dataset.version is None
+    assert suite.dataset.catalog == "analytics_dev"
+    assert [filter_.column for filter_ in suite.dataset.filters] == [
+        "mkv_number",
+        "request_id",
+        "source_system_name",
+    ]
+    assert suite.checks[1].baseline_table == "stability_result"
+
+
+def test_databricks_scan_blocks_when_profile_is_stale(tmp_path: Path) -> None:
+    path = tmp_path / "scanner-profile.yml"
+    path.write_text(_PROFILE, encoding="utf-8")
+    _, local_hash = load_scanner_profile(path)
+    app = create_databricks_scanner_app(
+        profile_path=path,
+        postgres_dsn=None,
+        audit_ledger_repository=_Ledger(),
+        profile_revision_reader=_ProfileReader("0" * 64),
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/scans",
+            json={
+                "environment": "DEV",
+                "mkv_number": "MKV-1042",
+                "request_ids": "1001",
+            },
+        )
+
+    assert local_hash != "0" * 64
+    assert response.status_code == 409
+    assert "profile 'stability' is stale" in response.json()["detail"]
+
+
+def test_databricks_scan_blocks_when_profile_revision_is_unregistered(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "scanner-profile.yml"
+    path.write_text(_PROFILE, encoding="utf-8")
+    app = create_databricks_scanner_app(
+        profile_path=path,
+        postgres_dsn=None,
+        audit_ledger_repository=_Ledger(),
+        profile_revision_reader=_ProfileReader(None),
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/scans",
+            json={
+                "environment": "DEV",
+                "mkv_number": "MKV-1042",
+                "request_ids": "1001",
+            },
+        )
+
+    assert response.status_code == 409
+    assert "No active PostgreSQL profile revision" in response.json()["detail"]
+
+
+def test_databricks_scan_requires_restart_after_local_profile_changes(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "scanner-profile.yml"
+    path.write_text(_PROFILE, encoding="utf-8")
+    _, initial_hash = load_scanner_profile(path)
+    app = create_databricks_scanner_app(
+        profile_path=path,
+        postgres_dsn=None,
+        audit_ledger_repository=_Ledger(),
+        profile_revision_reader=_ProfileReader(initial_hash),
+    )
+    path.write_text(_PROFILE + "\n# updated\n", encoding="utf-8")
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/scans",
+            json={
+                "environment": "DEV",
+                "mkv_number": "MKV-1042",
+                "request_ids": "1001",
+            },
+        )
+
+    assert response.status_code == 409
+    assert "changed after startup" in response.json()["detail"]
+
+
+def test_profile_requires_registered_environments() -> None:
+    with pytest.raises(ValidationError, match="at least one environment"):
+        ScannerProfile(
+            profile_name="stability",
+            server_hostname="workspace.example.com",
+            http_path="/sql/1.0/warehouses/example",
+            environments={},
+        )
