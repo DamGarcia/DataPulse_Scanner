@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from datapulse.coordinator.scan_validation import (
 )
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
+    CheckExecutionError,
     CheckValidationError,
 )
 from datapulse.ledger.audit_ledger import AuditLedgerRepository
@@ -99,11 +101,11 @@ _HTML_TEMPLATE = """<!doctype html>
           srcSelect.innerHTML = '<option value="">-- Unavailable --</option>';
           return;
         }
-        const opts = ['<option value="">-- All Distinct Source Systems --</option>'];
+        srcSelect.replaceChildren(new Option("-- All Distinct Source Systems --", ""));
         for (const item of (data.source_systems || [])) {
-          opts.push(`<option value="${String(item).replace(/"/g, '"')}">${item}</option>`);
+          const option = new Option(String(item), String(item));
+          srcSelect.add(option);
         }
-        srcSelect.innerHTML = opts.join("");
       } catch (e) {
         showError("Network error loading source systems.");
       }
@@ -142,6 +144,8 @@ _HTML_TEMPLATE = """<!doctype html>
 </html>
 """
 
+logger = logging.getLogger(__name__)
+
 
 class ScanRequestPayload(BaseModel):
     environment: str
@@ -158,13 +162,16 @@ def create_scanner_app(
     coordinator_factory: Callable[[str, AuditLedgerRepository], SuiteRunCoordinator],
     suite_builder: Callable[..., SuiteSpec],
     sql_engine_factory: Callable[[str], Any] | None = None,
+    source_systems_provider: Callable[[str, str | None], Sequence[str]] | None = None,
+    profile_validator: Callable[[], None] | None = None,
     postgres_dsn: str | None = None,
     postgres_schema_name: str = "datapulse_audit",
+    audit_ledger_repository: AuditLedgerRepository | None = None,
 ) -> FastAPI:
     """Create a local per-user FastAPI app wired to pre-suite validation and SuiteRunCoordinator."""
     app = FastAPI(title="DataPulse Scanner (Local)")
-    audit_ledger: PostgresAuditLedgerRepository | None = None
-    if postgres_dsn:
+    audit_ledger = audit_ledger_repository
+    if audit_ledger is None and postgres_dsn:
         audit_ledger = PostgresAuditLedgerRepository(
             postgres_dsn,
             schema_name=postgres_schema_name,
@@ -179,6 +186,25 @@ def create_scanner_app(
         if env_key not in VALID_ENVIRONMENTS or env_key not in env_catalog_map:
             raise HTTPException(
                 status_code=400, detail="Unsupported environment selected."
+            )
+        if source_systems_provider is not None:
+            try:
+                values = source_systems_provider(env_key, mkv_number)
+            except CheckValidationError:
+                raise
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail="Unable to query distinct source systems for the selected environment.",
+                ) from exc
+            return tuple(
+                sorted(
+                    {
+                        str(value).strip()
+                        for value in values
+                        if value is not None and str(value).strip()
+                    }
+                )
             )
         if sql_engine_factory is None:
             raise HTTPException(
@@ -249,6 +275,16 @@ def create_scanner_app(
                 status_code=503,
                 detail="PostgreSQL audit ledger DSN is not configured.",
             )
+        if profile_validator is not None:
+            try:
+                profile_validator()
+            except CheckConfigurationError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            except CheckExecutionError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Unable to verify the approved scanner profile in PostgreSQL.",
+                ) from exc
         try:
             validated = validate_scan_parameters(
                 environment=payload.environment,
@@ -293,6 +329,7 @@ def create_scanner_app(
         except CheckConfigurationError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
         except Exception as exc:
+            logger.exception("FastAPI scan execution or ledger persistence failed.")
             raise HTTPException(
                 status_code=500,
                 detail="Scan execution or PostgreSQL ledger persistence failed.",
@@ -302,6 +339,11 @@ def create_scanner_app(
             "run_id": str(coordinated.run.run_id),
             "suite_name": coordinated.run.suite_name,
             "dataset_name": coordinated.run.dataset_name,
+            "source_relation": coordinated.run.source_relation,
+            "source_version": coordinated.run.source_version,
+            "comparison_relation": coordinated.run.comparison_relation,
+            "comparison_version": coordinated.run.comparison_version,
+            "run_actor": coordinated.run.run_actor,
             "overall_status": getattr(
                 coordinated.run.overall_status,
                 "value",

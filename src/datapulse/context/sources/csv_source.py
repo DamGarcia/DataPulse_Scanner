@@ -15,8 +15,52 @@ from datapulse.spec.specifications import (
     DEFAULT_MAX_SAMPLE_SIZE,
     BaseDatasetSpec,
     CsvDatasetSpec,
+    CsvFilter,
     validate_sample_size,
 )
+
+
+def _format_filter_literal(value: int | str) -> str:
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise CheckConfigurationError("CSV filter values must be strings or integers.")
+    if isinstance(value, int):
+        return str(value)
+    if "\x00" in value:
+        raise CheckConfigurationError("CSV filter values cannot contain NUL bytes.")
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _render_filter(filter_spec: CsvFilter) -> str:
+    column = quote_identifier(
+        filter_spec.column,
+        kind="column",
+        strict_naming=False,
+    )
+    expression = (
+        f"LOWER(TRIM(CAST({column} AS VARCHAR)))"
+        if filter_spec.case_insensitive
+        else column
+    )
+    if filter_spec.operator == "IN":
+        if not isinstance(filter_spec.value, tuple) or not filter_spec.value:
+            raise CheckConfigurationError(
+                f"CSV IN filter for '{filter_spec.column}' requires values."
+            )
+        values = ", ".join(_format_filter_literal(value) for value in filter_spec.value)
+        return f"{expression} IN ({values})"
+
+    value = filter_spec.value
+    if isinstance(value, tuple):
+        raise CheckConfigurationError(
+            f"CSV equality filter for '{filter_spec.column}' requires one value."
+        )
+    if filter_spec.case_insensitive:
+        if not isinstance(value, str):
+            raise CheckConfigurationError(
+                f"Case-insensitive CSV filter for '{filter_spec.column}' requires text."
+            )
+        value = value.strip().lower()
+    return f"{expression} = {_format_filter_literal(value)}"
 
 
 @dataclass(frozen=True)
@@ -29,6 +73,7 @@ class CsvDatasetSource(DatasetSource):
     encoding: str = "utf-8"
     sample_size: int | None = None
     columns: tuple[str, ...] | None = None
+    filters: tuple[CsvFilter, ...] = ()
     columns_dtype: dict[str, str] = field(default_factory=dict)
     skip_blank_lines: bool = True
     ignore_errors: bool = False
@@ -70,6 +115,7 @@ class CsvDatasetSource(DatasetSource):
             encoding=kwargs.pop("encoding", spec.encoding),
             sample_size=kwargs.pop("sample_size", spec.sample_size),
             columns=kwargs.pop("columns", spec.columns),
+            filters=kwargs.pop("filters", spec.filters),
             columns_dtype=merged_dtypes,
             skip_blank_lines=kwargs.pop("skip_blank_lines", spec.skip_blank_lines),
             **kwargs,
@@ -147,8 +193,14 @@ class CsvDatasetSource(DatasetSource):
 
         escaped_path = resolved_str.replace("'", "''")
         args_string = ", ".join(kwargs)
+        where_sql = ""
+        if self.filters:
+            where_sql = " WHERE " + " AND ".join(
+                _render_filter(filter_spec) for filter_spec in self.filters
+            )
         query = (
             f"CREATE OR REPLACE TEMP VIEW {quoted_view_name} AS "
             f"SELECT {projection} FROM read_csv('{escaped_path}', {args_string})"
+            f"{where_sql}"
         )
         con.execute(query)
