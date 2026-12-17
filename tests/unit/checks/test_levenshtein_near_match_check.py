@@ -1,32 +1,8 @@
-"""Unit tests for Levenshtein near-match detection and quality gate lifecycle behavior.
-
-Verifies:
-    - Levenshtein distance calculations across empty, identical, and differing strings.
-    - Rejection of empty and whitespace-only column names.
-    - Construction from declarative specifications and supported field mapping.
-    - Rejection of incorrect specification types and unexpected runtime dependencies.
-    - Pre-check validation of column availability across supported SQL dialects.
-    - Validation of reference values, edit-distance limits, and violation-ratio bounds.
-    - Validation of distinct-value cardinality thresholds and parameter types.
-    - SQL pushdown generation for distinct-value retrieval and null/blank filtering.
-    - Near-match detection, edit-distance reporting, and violation-ratio calculations.
-    - Inclusive violation-ratio threshold behavior and successful checks without near matches.
-    - Numeric variant exclusion and length-based comparison pruning.
-    - Oversized string handling and comparison-count optimization.
-    - Capping of reported near-match pairs at the configured maximum.
-    - Cardinality-limit enforcement and SQL execution error wrapping.
-    - Preservation of underlying exceptions as execution error causes.
-    - Lifecycle mapping of execution, configuration, and missing-column errors.
-    - Evaluation outcome classification and lifecycle event emission.
-    - End-to-end near-match detection against a real DuckDB view.
-"""
-
-# Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
-# ruff: noqa: D101, D102, D103, D107, D105
+"""Tests for pairwise Levenshtein near-match detection."""
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
@@ -34,6 +10,7 @@ import pytest
 
 from datapulse.checks.levenshtein_near_match import (
     LevenshteinNearMatchCheck,
+    _lev_distance_with_limit,
     lev_distance,
 )
 from datapulse.context.runtime_execution_context import EngineDialect
@@ -57,26 +34,21 @@ DIALECTS = list(DIALECT_VIEW_NAMES)
 DEFAULT_COLUMNS = ("name", "city", "code", "txt", "id_str", "ch")
 
 
-# ----------------------------------------------------------------------------
-# Local helpers / fixtures
-# ----------------------------------------------------------------------------
 @pytest.fixture
 def make_check(severity):
-    """Factory so each test states only what it cares about."""
-
     def _make(
-        column: str = "name",
-        reference_values: Sequence[str] = ("alpha",),
-        max_distance: int = 1,
-        max_violation_ratio: float = 0.0,
+        columns: str | Sequence[str] = ("name",),
+        max_distance: int = 3,
+        max_pct_difference: float = 30.0,
+        max_distinct_threshold: int = 500,
         **kw: Any,
     ) -> LevenshteinNearMatchCheck:
         kw.setdefault("severity", severity)
         return LevenshteinNearMatchCheck(
-            column=column,
-            reference_values=reference_values,
+            columns=columns,
             max_distance=max_distance,
-            max_violation_ratio=max_violation_ratio,
+            max_pct_difference=max_pct_difference,
+            max_distinct_threshold=max_distinct_threshold,
             **kw,
         )
 
@@ -91,11 +63,11 @@ def _mock_ctx(
     view_name: str | None = None,
     **conn_kwargs: Any,
 ):
-    """Context over a MockConnection whose DESCRIBE reports `columns`."""
-    rows = [(v,) for v in values] if values is not None else []
+    counts = Counter(str(value).strip() for value in (values or []) if value is not None)
+    rows = [(value, count) for value, count in counts.items()]
     conn = MockConnection(
         rows=rows,
-        describe_rows=[(c,) for c in columns],
+        describe_rows=[(column,) for column in columns],
         **conn_kwargs,
     )
     ctx = build_runtime_context(
@@ -106,9 +78,6 @@ def _mock_ctx(
     return ctx, conn
 
 
-# ============================================================================
-#  Pure helpers
-# ============================================================================
 class TestLevDistance:
     @pytest.mark.parametrize(
         ("left", "right", "expected"),
@@ -125,17 +94,31 @@ class TestLevDistance:
     def test_exact_cases(self, left: str, right: str, expected: int) -> None:
         assert lev_distance(left, right) == expected
 
+    @pytest.mark.parametrize(
+        ("left", "right", "limit", "expected"),
+        [
+            ("kitten", "sitting", 3, 3),
+            ("flaw", "lawn", 1, None),
+            ("cat", "catalog", 2, None),
+            ("same", "same", 1, 0),
+        ],
+    )
+    def test_bounded_distance(
+        self, left: str, right: str, limit: int, expected: int | None
+    ) -> None:
+        assert _lev_distance_with_limit(left, right, limit) == expected
 
-# ============================================================================
-#  Construction & from_spec
-# ============================================================================
+
 class TestConstruction:
-    @pytest.mark.parametrize("bad_col", ["", "   ", "\t\n"])
-    def test_rejects_empty_or_whitespace_column(self, bad_col: str) -> None:
-        with pytest.raises(
-            CheckConfigurationError
-        ):
-            LevenshteinNearMatchCheck(column=bad_col, reference_values=("alpha",))
+    @pytest.mark.parametrize("bad_columns", [(), []])
+    def test_rejects_empty_column_list(self, bad_columns: Sequence[str]) -> None:
+        with pytest.raises(CheckConfigurationError, match="At least one"):
+            LevenshteinNearMatchCheck(columns=bad_columns)
+
+    @pytest.mark.parametrize("bad_column", ["", "   ", "\t\n"])
+    def test_rejects_empty_or_whitespace_column(self, bad_column: str) -> None:
+        with pytest.raises(CheckConfigurationError):
+            LevenshteinNearMatchCheck(columns=(bad_column,))
 
 
 class TestFromSpec:
@@ -145,10 +128,10 @@ class TestFromSpec:
             "name": "sku_typo_check",
             "type": "levenshtein_match",
             "severity": Severity.WARNING,
-            "column": "sku",
-            "reference_values": ("WIDGET-A", "WIDGET-B"),
-            "max_distance": 2,
-            "max_violation_ratio": 0.25,
+            "columns": ("sku", "product_name"),
+            "max_distance": 3,
+            "max_pct_difference": 30.0,
+            "max_distinct_threshold": 500,
         }
         fields.update(overrides)
         return LevenshteinNearMatchCheckSpec(**fields)
@@ -157,10 +140,10 @@ class TestFromSpec:
         check = LevenshteinNearMatchCheck.from_spec(self._spec())
         assert check.name == "sku_typo_check"
         assert check.severity == Severity.WARNING
-        assert check.column == "sku"
-        assert check.reference_values == ("WIDGET-A", "WIDGET-B")
-        assert check.max_distance == 2
-        assert check.max_violation_ratio == 0.25
+        assert check.columns == ("sku", "product_name")
+        assert check.max_distance == 3
+        assert check.max_pct_difference == 30.0
+        assert check.max_distinct_threshold == 500
 
     def test_rejects_unexpected_runtime_deps(self) -> None:
         with pytest.raises(TypeError):
@@ -171,259 +154,187 @@ class TestFromSpec:
             LevenshteinNearMatchCheck.from_spec(object())  # type: ignore[arg-type]
 
 
-# ============================================================================
-#  pre_check
-# ============================================================================
 class TestPreCheck:
     @pytest.mark.parametrize("dialect", DIALECTS)
-    def test_missing_column_raises_validation_error(
+    def test_missing_all_eligible_columns_raises_validation_error(
         self, make_check, dialect: EngineDialect
     ) -> None:
         ctx, _ = _mock_ctx(columns=("present_col",), dialect=dialect)
-        with pytest.raises(CheckValidationError, match="missing_col"):
-            make_check(column="missing_col").pre_check(ctx)
-
-    @pytest.mark.parametrize("bad_refs", [(), ("", "   ")])
-    def test_empty_reference_values_raises_config_error(
-        self, make_check, bad_refs: tuple[str, ...]
-    ) -> None:
-        ctx, _ = _mock_ctx(columns=("col",))
-        with pytest.raises(CheckConfigurationError, match="reference_values"):
-            make_check(column="col", reference_values=bad_refs).pre_check(ctx)
+        with pytest.raises(CheckValidationError, match="No configured"):
+            make_check(columns=("missing_col",)).pre_check(ctx)
 
     @pytest.mark.parametrize("bad_distance", [0, -1, True, "1", 1.5])
     def test_invalid_max_distance_raises_config_error(
         self, make_check, bad_distance: Any
     ) -> None:
-        ctx, _ = _mock_ctx(columns=("col",))
+        ctx, _ = _mock_ctx(columns=("name",))
         with pytest.raises(
             CheckConfigurationError, match="max_distance must be a positive integer"
         ):
-            make_check(column="col", max_distance=bad_distance).pre_check(ctx)
+            make_check(max_distance=bad_distance).pre_check(ctx)
 
-    @pytest.mark.parametrize("bad_ratio", [-0.1, 1.1, True, "0.5"])
-    def test_invalid_max_violation_ratio_raises_config_error(
-        self, make_check, bad_ratio: Any
+    @pytest.mark.parametrize("bad_pct", [-0.1, 100.1, True, "30"])
+    def test_invalid_pct_difference_raises_config_error(
+        self, make_check, bad_pct: Any
     ) -> None:
-        ctx, _ = _mock_ctx(columns=("col",))
+        ctx, _ = _mock_ctx(columns=("name",))
         with pytest.raises(
             CheckConfigurationError,
-            match="max_violation_ratio must be between 0.0 and 1.0",
+            match="max_pct_difference must be between 0.0 and 100.0",
         ):
-            make_check(column="col", max_violation_ratio=bad_ratio).pre_check(ctx)
+            make_check(max_pct_difference=bad_pct).pre_check(ctx)
 
-    @pytest.mark.parametrize("bad_threshold", [0, 1])
-    def test_rejects_distinct_threshold_below_minimum(
-        self, make_check, bad_threshold: int
-    ) -> None:
-        ctx, _ = _mock_ctx(columns=("col",))
-        with pytest.raises(
-            CheckConfigurationError,
-            match="max_distinct_threshold must be greater than 1",
-        ):
-            make_check(column="col", max_distinct_threshold=bad_threshold).pre_check(
-                ctx
-            )
-
-    @pytest.mark.parametrize("bad_threshold", [-5, True, "10", 2.5])
-    def test_rejects_invalid_distinct_threshold_types(
+    @pytest.mark.parametrize("bad_threshold", [0, 1, -5, True, "10", 2.5])
+    def test_invalid_distinct_threshold_raises_config_error(
         self, make_check, bad_threshold: Any
     ) -> None:
-        ctx, _ = _mock_ctx(columns=("col",))
+        ctx, _ = _mock_ctx(columns=("name",))
         with pytest.raises(CheckConfigurationError):
-            make_check(column="col", max_distinct_threshold=bad_threshold).pre_check(
-                ctx
-            )
+            make_check(max_distinct_threshold=bad_threshold).pre_check(ctx)
 
 
-# ============================================================================
-#  run_check (MockConnection)
-# ============================================================================
-class TestRunCheckQueryAndMatching:
-    def test_detects_near_matches_and_builds_pushdown_sql(self, make_check) -> None:
-        ctx, conn = _mock_ctx(values=["Boston", " boston ", "Austin", None, "   "])
-        check = make_check(
-            column="city",
-            reference_values=("Boston", "Austin"),
-            max_distance=1,
-            max_violation_ratio=0.0,
+class TestRunCheck:
+    def test_detects_near_matches_across_observed_values(self, make_check) -> None:
+        ctx, conn = _mock_ctx(
+            values=["Boston", " boston ", "Austin", None, "   "],
+            columns=("city",),
         )
-        status, reason, message, metrics = check.run_check(ctx)
+        status, reason, message, metrics = make_check(columns=("city",)).run_check(ctx)
 
-        assert len(conn.executed_queries) == 1
-        executed_query = conn.executed_queries[0]
-        assert "SELECT DISTINCT" in executed_query
-        assert "CAST(" in executed_query
+        assert sum("GROUP BY" in query for query in conn.executed_queries) == 1
+        executed_query = next(
+            query for query in conn.executed_queries if "GROUP BY" in query
+        )
+        assert "TRIM(CAST(" in executed_query
         assert "IS NOT NULL" in executed_query
-        assert "TRIM(" in executed_query
-
         assert status == CheckStatus.FAILED
         assert reason == ReasonCode.TYPOGRAPHICAL_NEAR_MATCH
         assert "1 near-match pair(s)" in message
-        assert metrics["distinct_count"] == 3
-        assert metrics["violating_value_count"] == 1
-        assert metrics["violation_ratio"] == pytest.approx(1 / 3, abs=1e-4)
+        assert metrics["distinct_value_count"] == 4
+        assert metrics["violating_value_count"] == 2
         assert metrics["pair_count"] == 1
         assert metrics["pairs"] == [
-            {"source": "boston", "target": "Boston", "edit_distance": 1}
+            {
+                "field": "city",
+                "value_a": "Boston",
+                "value_b": "boston",
+                "rows_a": 1,
+                "rows_b": 1,
+                "edit_distance": 1,
+                "pct_difference": 16.7,
+                "issue_type": "CASE/WHITESPACE",
+            }
         ]
 
-    def test_passes_within_violation_ratio_threshold(self, make_check) -> None:
-        ctx, _ = _mock_ctx(values=["alpha", "alpa", "beta", "gamma"])
-        check = make_check(
-            column="name",
-            reference_values=("alpha", "beta", "gamma"),
-            max_distance=1,
-            max_violation_ratio=0.25,
-        )
-        status, reason, message, metrics = check.run_check(ctx)
-
+    def test_percentage_threshold_is_applied(self, make_check) -> None:
+        ctx, _ = _mock_ctx(values=["cat", "bat"], columns=("name",))
+        status, _, _, metrics = make_check(columns=("name",)).run_check(ctx)
         assert status == CheckStatus.PASSED
-        assert reason is None
-        assert "within threshold" in message
-        assert metrics["violating_value_count"] == 1
-        assert metrics["violation_ratio"] == 0.25
-        assert metrics["pair_count"] == 1
-
-    def test_passes_when_no_near_matches(self, make_check) -> None:
-        ctx, _ = _mock_ctx(
-            columns=("dept",), values=["Engineering", "Finance", "Marketing", "Legal"]
-        )
-        check = make_check(
-            column="dept",
-            reference_values=("Engineering", "Finance", "Marketing", "Legal"),
-            max_distance=1,
-        )
-        status, reason, message, metrics = check.run_check(ctx)
-
-        assert status == CheckStatus.PASSED
-        assert reason is None
-        assert "within threshold" in message
         assert metrics["pair_count"] == 0
-        assert metrics["violation_ratio"] == 0.0
 
-    def test_skips_numeric_variants(self, make_check) -> None:
-        ctx, _ = _mock_ctx(values=["INV-2", "F0O"])
-        check = make_check(
-            column="code",
-            reference_values=("INV-1", "FOO"),
-            max_distance=1,
-        )
-        status, reason, _, metrics = check.run_check(ctx)
+        ctx, _ = _mock_ctx(values=["coat", "boat"], columns=("name",))
+        status, _, _, metrics = make_check(columns=("name",)).run_check(ctx)
+        assert status == CheckStatus.FAILED
+        assert metrics["pairs"][0]["pct_difference"] == 25.0
+
+    def test_skips_excluded_and_missing_columns(self, make_check) -> None:
+        ctx, _ = _mock_ctx(values=["coat", "boat"], columns=("name", "uom"))
+        status, _, _, metrics = make_check(
+            columns=("name", "uom", "missing")
+        ).run_check(ctx)
 
         assert status == CheckStatus.FAILED
-        assert reason == ReasonCode.TYPOGRAPHICAL_NEAR_MATCH
-        assert metrics["skipped_numeric"] >= 1
-        assert metrics["violating_value_count"] == 1
-        assert {
-            "source": "F0O",
-            "target": "FOO",
-            "edit_distance": 1,
-        } in metrics["pairs"]
+        assert metrics["columns_evaluated"] == ["name"]
+        assert metrics["skipped_columns"] == {
+            "uom": "excluded_by_check_policy",
+            "missing": "column_not_found",
+        }
 
-    def test_prunes_length_diff_and_oversized_strings(self, make_check) -> None:
-        long_candidate = "x" * (LevenshteinNearMatchCheck.MAX_VALUE_LENGTH + 1)
-        ctx, _ = _mock_ctx(values=["catalog", long_candidate])
-        check = make_check(
-            column="txt",
-            reference_values=("cat",),
-            max_distance=1,
+    def test_skips_high_cardinality_column_and_reports_it(self, make_check) -> None:
+        ctx, _ = _mock_ctx(
+            values=[f"value_{index}" for index in range(6)],
+            columns=("name",),
         )
-        status, reason, _, metrics = check.run_check(ctx)
+        status, _, message, metrics = make_check(
+            columns=("name",), max_distinct_threshold=5
+        ).run_check(ctx)
 
         assert status == CheckStatus.PASSED
-        assert reason is None
-        assert metrics["skipped_length"] > 0
-        assert metrics["comparisons_performed"] == 0
+        assert "1 column(s) were skipped" in message
+        assert metrics["skipped_columns"] == {
+            "name": "distinct_value_threshold_exceeded"
+        }
+        assert metrics["per_column"]["name"]["distinct_count"] == 6
 
-    def test_caps_reported_pairs_at_max_reported_pairs(self, make_check) -> None:
-        candidates = [f"prefix_{i:02d}" for i in range(25)]
-        refs = tuple(f"prefix_{i:02d}_x" for i in range(25))
-        ctx, _ = _mock_ctx(values=candidates)
-        check = make_check(
-            column="ch",
-            reference_values=refs,
-            max_distance=2,
-            max_violation_ratio=0.0,
-        )
-        status, reason, _, metrics = check.run_check(ctx)
+    def test_filters_common_numeric_suffix_variants(self, make_check) -> None:
+        values = ["INV-1"] * 51 + ["INV-2"] * 51
+        ctx, _ = _mock_ctx(values=values, columns=("code",))
+        status, _, _, metrics = make_check(columns=("code",)).run_check(ctx)
+
+        assert status == CheckStatus.PASSED
+        assert metrics["filtered_numeric_suffix_pair_count"] == 1
+        assert metrics["pair_count"] == 0
+
+    def test_keeps_numeric_suffix_pair_when_not_common(self, make_check) -> None:
+        values = ["INV-1"] * 50 + ["INV-2"] * 50
+        ctx, _ = _mock_ctx(values=values, columns=("code",))
+        status, _, _, metrics = make_check(columns=("code",)).run_check(ctx)
+
+        assert status == CheckStatus.FAILED
+        assert metrics["filtered_numeric_suffix_pair_count"] == 0
+        assert metrics["pairs"][0]["issue_type"] == "NUMERIC SUFFIX"
+
+    def test_caps_reported_pairs_but_counts_all(self, make_check) -> None:
+        values = [f"prefix_{index:02d}" for index in range(25)]
+        ctx, _ = _mock_ctx(values=values, columns=("name",))
+        status, reason, _, metrics = make_check(columns=("name",)).run_check(ctx)
 
         assert status == CheckStatus.FAILED
         assert reason == ReasonCode.TYPOGRAPHICAL_NEAR_MATCH
-        assert metrics["pair_count"] == 25
+        assert metrics["pair_count"] > LevenshteinNearMatchCheck.MAX_REPORTED_PAIRS
         assert len(metrics["pairs"]) == LevenshteinNearMatchCheck.MAX_REPORTED_PAIRS
+        assert metrics["pairs_truncated"] is True
 
 
 class TestRunCheckErrors:
-    def test_exceeds_cardinality_threshold(self, make_check) -> None:
-        ctx, _ = _mock_ctx(values=[f"item_{i}" for i in range(6)])
-        check = make_check(
-            column="id_str",
-            reference_values=("item_0",),
-            max_distinct_threshold=5,
-        )
-        with pytest.raises(
-            CheckExecutionError,
-            match=r"Cardinality \(6\) exceeds limit \(5\)",
-        ):
-            check.run_check(ctx)
-
     def test_wraps_sql_execution_failure_with_cause(self, make_check) -> None:
         boom = RuntimeError("Database connection failed")
         ctx, _ = _mock_ctx(columns=("name",), run_error=boom)
-        check = make_check(column="name", reference_values=("alpha",))
-
         with pytest.raises(
             CheckExecutionError,
-            match="Failed to execute distinct values query",
+            match="Failed to execute grouped distinct-values query",
         ) as exc_info:
-            check.run_check(ctx)
+            make_check(columns=("name",)).run_check(ctx)
 
         assert exc_info.value.__cause__ is boom
 
 
-# ============================================================================
-#  evaluate(): the lifecycle triage (status / reason / events)
-# ============================================================================
 class TestEvaluateOutcomes:
     def test_maps_execution_error_to_engine_error(self, make_check) -> None:
         ctx, _ = _mock_ctx(
             columns=("name",), run_error=RuntimeError("Database connection failed")
         )
-        check = make_check(
-            name="sql_execution_check",
-            column="name",
-            reference_values=("alpha",),
-        )
         assert_check_outcome(
-            check.evaluate(ctx),
+            make_check(name="sql_execution_check", columns=("name",)).evaluate(ctx),
             status=CheckStatus.ERROR,
             reason_code=ReasonCode.ENGINE_ERROR,
         )
 
     def test_maps_invalid_config_to_configuration_invalid(self, make_check) -> None:
         ctx, _ = _mock_ctx(columns=("name",))
-        check = make_check(
-            name="bad_config_check",
-            column="name",
-            reference_values=("alpha",),
-            max_distance=0,
-        )
+        result = make_check(
+            name="bad_config_check", columns=("name",), max_distance=0
+        ).evaluate(ctx)
         assert_check_outcome(
-            check.evaluate(ctx),
+            result,
             status=CheckStatus.ERROR,
             reason_code=ReasonCode.CONFIGURATION_INVALID,
         )
 
-    def test_maps_missing_column_to_column_missing(self, make_check) -> None:
+    def test_maps_missing_columns_to_column_missing(self, make_check) -> None:
         ctx, _ = _mock_ctx(columns=("present_col",))
-        check = make_check(
-            name="missing_col_check",
-            column="absent_col",
-            reference_values=("alpha",),
-        )
         assert_check_outcome(
-            check.evaluate(ctx),
+            make_check(columns=("absent_col",)).evaluate(ctx),
             status=CheckStatus.FAILED,
             reason_code=ReasonCode.COLUMN_MISSING,
         )
@@ -431,14 +342,8 @@ class TestEvaluateOutcomes:
     def test_end_to_end_emits_lifecycle_events(
         self, make_check, caplog: pytest.LogCaptureFixture
     ) -> None:
-        ctx, _ = _mock_ctx(columns=("name",), values=["alpa", "omega"])
-        check = make_check(
-            name="name_check",
-            column="name",
-            reference_values=("alpha", "omega"),
-            max_distance=1,
-            max_violation_ratio=0.0,
-        )
+        ctx, _ = _mock_ctx(columns=("name",), values=["alpa", "alpha", "omega"])
+        check = make_check(name="name_check", columns=("name",))
 
         with caplog.at_level("INFO"):
             result = check.evaluate(ctx)
@@ -453,23 +358,39 @@ class TestEvaluateOutcomes:
         assert LevenshteinNearMatchEvent.EVALUATION_COMPLETED in caplog.text
 
 
-# ============================================================================
-#  Real DuckDB
-# ============================================================================
 class TestAgainstRealDuckDB:
     def test_detects_near_match_on_real_view(self, con, make_check) -> None:
-        create_view(con, "SELECT * FROM (VALUES ('alpa'), ('omega')) AS t(name)")
-        ctx = build_runtime_context(con, "target_view")
-        check = make_check(
-            name="duckdb_name_check",
-            column="name",
-            reference_values=("alpha", "omega"),
-            max_distance=1,
-            max_violation_ratio=0.0,
+        create_view(
+            con,
+            "SELECT * FROM (VALUES ('alpa'), ('alpha'), ('omega')) AS t(name)",
         )
-        result = check.evaluate(ctx)
+        ctx = build_runtime_context(con, "target_view")
+        result = make_check(name="duckdb_name_check", columns=("name",)).evaluate(ctx)
+
         assert_check_outcome(
             result,
             status=CheckStatus.FAILED,
             reason_code=ReasonCode.TYPOGRAPHICAL_NEAR_MATCH,
         )
+        assert result.metrics["pair_count"] == 1
+
+    def test_scans_each_column_and_returns_request_ids(self, con, make_check) -> None:
+        create_view(
+            con,
+            """
+            SELECT * FROM (VALUES
+                ('request-1', 'coat', 'cat'),
+                ('request-2', 'boat', 'bat')
+            ) AS t(request_id, name, code)
+            """,
+        )
+        ctx = build_runtime_context(con, "target_view")
+        result = make_check(columns=("name", "code")).evaluate(ctx)
+
+        assert result.metrics["columns_evaluated"] == ["name", "code"]
+        assert result.metrics["pair_count"] == 1
+        assert result.metrics["pairs"][0]["field"] == "name"
+        assert result.metrics["pairs"][0]["request_ids"] == [
+            "request-1",
+            "request-2",
+        ]
