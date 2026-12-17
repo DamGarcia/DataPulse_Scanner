@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,8 +12,6 @@ from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
 from datapulse.presentation.execution_results_writer import ReportWriter
 from datapulse.presentation.html_report_generator import HtmlReportGenerator
 from datapulse.spec.specifications import SuiteSpec
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,11 +56,7 @@ class SuiteRunCoordinator:
             self.engine = ExecutionEngine(audit_ledger=self.ledger)
         else:
             self.engine = engine
-            if self.engine.audit_ledger is None:
-                logger.warning(
-                    "Injected ExecutionEngine has audit_ledger=None; "
-                    "SuiteRunCoordinator will not mutate engine.audit_ledger."
-                )
+            self.engine.audit_ledger = self.ledger
 
     def execute_and_persist(
         self,

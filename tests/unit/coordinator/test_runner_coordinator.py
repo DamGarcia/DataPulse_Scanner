@@ -45,10 +45,12 @@ class _StubExecutionEngine:
         *,
         audit_ledger: Any | None = None,
         run_to_return: Run | None = None,
+        execution_error: Exception | None = None,
     ) -> None:
         self.audit_ledger = audit_ledger
         self.calls: list[dict[str, Any]] = []
         self._run = run_to_return or _make_run()
+        self._execution_error = execution_error
 
     def execute_suite(
         self,
@@ -64,6 +66,8 @@ class _StubExecutionEngine:
                 "fail_fast": fail_fast,
             }
         )
+        if self._execution_error is not None:
+            raise self._execution_error
         return self._run
 
 
@@ -126,32 +130,48 @@ class TestSuiteRunCoordinatorInit:
         coord = SuiteRunCoordinator(audit_ledger=ledger)
         assert coord.engine.audit_ledger is coord.ledger
 
-    def test_does_not_mutate_injected_engine_when_audit_ledger_is_none(
-        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
-    ) -> None:
+    def test_replaces_missing_injected_engine_ledger(self) -> None:
         engine = _StubExecutionEngine(audit_ledger=None)
-        with caplog.at_level("WARNING", logger=coordinator_module.__name__):
-            coord = SuiteRunCoordinator(
-                audit_ledger=_StubLedger(),
-                engine=engine,  # type: ignore[arg-type]
-            )
+        ledger = _StubLedger()
+        coord = SuiteRunCoordinator(
+            audit_ledger=ledger,
+            engine=engine,  # type: ignore[arg-type]
+        )
 
         assert coord.engine is engine
-        assert engine.audit_ledger is None
-        assert "will not mutate engine.audit_ledger" in caplog.text
+        assert engine.audit_ledger is ledger
 
-    def test_preserves_existing_ledger_on_injected_engine(self, tmp_path: Path) -> None:
+    def test_replaces_existing_injected_engine_ledger(self) -> None:
         existing_ledger = _StubLedger()
+        coordinator_ledger = _StubLedger()
         engine = _StubExecutionEngine(audit_ledger=existing_ledger)
         SuiteRunCoordinator(
             engine=engine,  # type: ignore[arg-type]
-            audit_ledger=existing_ledger,
+            audit_ledger=coordinator_ledger,
         )
 
-        assert engine.audit_ledger is existing_ledger
+        assert engine.audit_ledger is coordinator_ledger
 
 
 class TestExecuteAndPersist:
+    def test_persistence_failure_propagates_without_artifacts(
+        self, tmp_path: Path
+    ) -> None:
+        suite = _make_suite(tmp_path)
+        engine = _StubExecutionEngine(
+            execution_error=RuntimeError("ledger persistence failed")
+        )
+        coord = SuiteRunCoordinator(
+            audit_ledger=_StubLedger(),
+            engine=engine,  # type: ignore[arg-type]
+        )
+        html_out = tmp_path / "report.html"
+
+        with pytest.raises(RuntimeError, match="ledger persistence failed"):
+            coord.execute_and_persist(suite, html_report_path=html_out)
+
+        assert not html_out.exists()
+
     def test_executes_suite_without_optional_artifacts(self, tmp_path: Path) -> None:
         suite = _make_suite(tmp_path)
         expected_run = _make_run()
