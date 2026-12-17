@@ -1,7 +1,7 @@
 """
-Architectural Role:
 Single source of truth for all declarative domain contracts (datasets, checks, and suites).
-Enforces immutability, discriminated union dispatch, and fail-fast validation at the configuration boundary.
+Enforces immutability, discriminated union dispatch,
+and fail-fast validation at the configuration boundary.
 """
 
 from __future__ import annotations
@@ -311,25 +311,22 @@ class DriftCheckSpec(_CheckSpecBase):
 
 
 class CrossTableComparisonCheckSpec(_CheckSpecBase):
-    """Check data parity, null/empty transitions, and row differentials against an L3 baseline."""
+    """Compare configured target field values with approved baseline values."""
 
     type: Literal["cross_table_comparison"]
     baseline_table: QualifiedTableName
     dedup_key_fields: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
     metadata_fields: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
     compare_columns: tuple[ColumnName, ...] = ()
-    max_mismatch_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.0
     target_environment: TargetEnvironment | None = None
     environment_catalogs: dict[TargetEnvironment, Identifier] = Field(
         default_factory=dict
     )
     baseline_schema: Identifier | None = None
-    fuzzy_tolerance: Annotated[float, Field(ge=0.0, le=1.0)] = 0.85
-    include_value_samples: bool = True
+    fuzzy_tolerance: Annotated[float, Field(ge=0.0, le=1.0)] = 0.8
     max_sample_values: Annotated[int, Field(ge=1, le=100)] = (
         DEFAULT_MAX_OFFENDING_VALUES
     )
-    treat_blank_as_null: bool = True
 
     @property
     def effective_compare_columns(self) -> tuple[ColumnName, ...]:
@@ -362,25 +359,28 @@ class ClusterDetectionCheckSpec(_CheckSpecBase):
         DEFAULT_MAX_OFFENDING_VALUES
     )
     min_similarity_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.7
-    max_distinct_threshold: Annotated[int, Field(ge=2)] = 2000
+    max_distinct_threshold: Annotated[int, Field(ge=2)] | None = None
 
 
 class LevenshteinNearMatchCheckSpec(_CheckSpecBase):
-    """Identify near-match string anomalies using Levenshtein edit distance."""
+    """Identify near-match pairs among observed values using edit distance."""
 
     type: Literal["levenshtein_match"]
-    column: ColumnName
-    reference_values: Annotated[tuple[str, ...], Field(min_length=1)]
-    max_distance: Annotated[int, Field(ge=1)] = 2
-    max_violation_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.0
+    columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
+    max_distance: Annotated[int, Field(ge=1)] = 3
+    max_pct_difference: Annotated[float, Field(ge=0.0, le=100.0)] = 30.0
+    max_distinct_threshold: Annotated[int, Field(ge=2)] = 500
 
 
 class DataPatternAnomalyCheckSpec(_CheckSpecBase):
-    """Detect structural regex or format pattern violations in text fields."""
+    """Detect configured structural and domain-specific pattern anomalies."""
 
     type: Literal["data_pattern_anomaly"]
+    severity: Severity = Severity.WARNING
     columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)] | None = None
     pattern: str | None = None
+    check_domain_rules: bool = False
+    uom_comparison_table: QualifiedTableName | None = None
     check_whitespace: bool = True
     check_special_chars: bool = False
     check_embedded_uom: bool = False
@@ -402,8 +402,9 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
     def _validate_active_rules(self) -> Self:
         """Ensure at least one pattern or structural rule is active for evaluation."""
         has_pattern = self.pattern is not None and bool(self.pattern.strip())
-        has_flag = any(
+        generic_rules = any(
             (
+                has_pattern,
                 self.check_whitespace,
                 self.check_special_chars,
                 self.check_embedded_uom,
@@ -411,11 +412,27 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
                 self.audit_date_formats,
             )
         )
+        if self.check_domain_rules and (self.columns is not None or generic_rules):
+            raise ValueError(
+                "check_domain_rules cannot be combined with columns, pattern, or "
+                "generic structural rules."
+            )
+        has_flag = any(
+            (
+                self.check_whitespace,
+                self.check_special_chars,
+                self.check_embedded_uom,
+                self.check_missing_uom_space,
+                self.audit_date_formats,
+                self.check_domain_rules,
+            )
+        )
         if not has_pattern and not has_flag:
             raise ValueError(
                 "DataPatternAnomalyCheckSpec requires a non-empty 'pattern' or at least one "
                 "enabled rule ('check_whitespace', 'check_special_chars', "
-                "'check_embedded_uom', 'check_missing_uom_space', or 'audit_date_formats')."
+                "'check_embedded_uom', 'check_missing_uom_space', 'audit_date_formats', "
+                "or 'check_domain_rules')."
             )
         return self
 
@@ -461,7 +478,7 @@ CheckSpec = Annotated[
     | Annotated[LevenshteinNearMatchCheckSpec, Tag("levenshtein_match")]
     | Annotated[DataPatternAnomalyCheckSpec, Tag("data_pattern_anomaly")]
     | Annotated[PluginCheckSpec, Tag("plugin")],
-    Discriminator(_check_spec_tag),
+    Discriminator(discriminator=_check_spec_tag),
 ]
 
 
