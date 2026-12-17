@@ -79,6 +79,7 @@ class QualityGateExecutionContext:
     suite_specification: SuiteSpec
     dataset_identifier: str
     dialect: EngineDialect = "duckdb"
+    approved_relation: str | None = None
 
     @property
     def view_name(self) -> str:
@@ -234,6 +235,7 @@ class QualityGateExecutionContext:
         spec: SuiteSpec,
         target_path: str,
         dialect: EngineDialect = "duckdb",
+        approved_relation: str | None = None,
     ) -> QualityGateExecutionContext:
         """Initialize the execution context for either local DuckDB or distributed Databricks runs."""
         if not isinstance(connection, SqlExecutionEngine):
@@ -247,4 +249,5 @@ class QualityGateExecutionContext:
             suite_specification=spec,
             dataset_identifier=target_path,
             dialect=dialect,
+            approved_relation=approved_relation,
         )

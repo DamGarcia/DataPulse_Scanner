@@ -7,6 +7,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -50,11 +51,14 @@ from datapulse.spec.dataset_loader import DatasetLoaderRegistry
 from datapulse.spec.specifications import (
     BaseDatasetSpec,
     CheckSpec,
+    ClusterDetectionCheckSpec,
     CrossTableComparisonCheckSpec,
     CsvDatasetSpec,
     DatabricksDatasetSpec,
+    DataPatternAnomalyCheckSpec,
     DriftCheckSpec,
     DuckDBDatasetSpec,
+    LevenshteinNearMatchCheckSpec,
     PluginCheckSpec,
     SchemaRegressionCheckSpec,
     SuiteSpec,
@@ -63,6 +67,11 @@ from datapulse.spec.specifications import (
 logger = logging.getLogger(__name__)
 
 _MAX_BASELINE_CONFLICT_RETRIES = 3
+_WITHIN_TABLE_SCAN_TYPES = (
+    ClusterDetectionCheckSpec,
+    LevenshteinNearMatchCheckSpec,
+    DataPatternAnomalyCheckSpec,
+)
 
 
 class ExecutionEngine:
@@ -97,9 +106,11 @@ class ExecutionEngine:
         baseline_update: bool = False,
     ) -> None:
         self.registry: CheckRegistry = registry or CheckRegistry()
-        self.loader_registry: DatasetLoaderRegistry = (
-            loader_registry or DatasetLoaderRegistry()
-        )
+        if loader_registry is None:
+            from datapulse.spec.dataset_loader import DatasetLoaderRegistry as LoaderRegistry  # noqa: I001
+
+            loader_registry = LoaderRegistry()
+        self.loader_registry: DatasetLoaderRegistry = loader_registry
         self.schema_baseline: SchemaBaseline | None = schema_baseline
         self.baseline_store: BaselineStore | None = baseline_store
         self.audit_ledger: AuditLedgerRepository | None = audit_ledger
@@ -227,7 +238,6 @@ class ExecutionEngine:
                 (
                     SchemaRegressionCheckSpec,
                     DriftCheckSpec,
-                    CrossTableComparisonCheckSpec,
                 ),
             ):
                 deps["schema_baseline"] = effective_baseline
@@ -337,6 +347,87 @@ class ExecutionEngine:
             "Databricks execution requires a SQL Warehouse config or engine factory."
         )
 
+    def _approved_relation_identifier(self, suite: SuiteSpec) -> str | None:
+        if self.baseline_databricks_spec is not None:
+            return self.baseline_databricks_spec.name
+        if (
+            self.baseline_duckdb_spec is not None
+            and self.baseline_duckdb_spec.table_name is not None
+        ):
+            return self.baseline_duckdb_spec.table_name
+        if self.baseline_csv_spec is not None:
+            return self.baseline_csv_spec.name
+
+        configured_relations: set[str] = set()
+        for check in suite.checks:
+            if isinstance(check, CrossTableComparisonCheckSpec):
+                configured_relations.add(check.baseline_table)
+            elif (
+                isinstance(check, DataPatternAnomalyCheckSpec)
+                and check.uom_comparison_table is not None
+            ):
+                configured_relations.add(check.uom_comparison_table)
+        if len(configured_relations) > 1:
+            raise CheckConfigurationError(
+                "Within-table scans require one shared approved baseline relation; "
+                f"found {sorted(configured_relations)}."
+            )
+        return next(iter(configured_relations), None)
+
+    @staticmethod
+    def _scan_contexts(
+        check_spec: CheckSpec,
+        context: QualityGateExecutionContext,
+    ) -> list[tuple[QualityGateExecutionContext, str, str | None, str | None]]:
+        if not isinstance(check_spec, _WITHIN_TABLE_SCAN_TYPES):
+            return [(context, check_spec.name, None, None)]
+        if context.approved_relation is None:
+            raise CheckConfigurationError(
+                f"Check '{check_spec.name}' requires a shared approved baseline "
+                "relation for within-table scans."
+            )
+
+        approved_check_name = f"{check_spec.name}__approved"
+        suite_check_names = {check.name for check in context.suite_specification.checks}
+        if approved_check_name in suite_check_names:
+            raise CheckConfigurationError(
+                f"Generated approved-scan name '{approved_check_name}' conflicts "
+                "with a configured check name."
+            )
+        approved_context = replace(
+            context,
+            virtual_table_identifier=context.approved_relation,
+        )
+        return [
+            (
+                approved_context,
+                approved_check_name,
+                "approved",
+                context.approved_relation,
+            ),
+            (
+                context,
+                check_spec.name,
+                "unapproved_target",
+                context.virtual_table_identifier,
+            ),
+        ]
+
+    @staticmethod
+    def _label_scan_result(
+        result: CheckResult,
+        *,
+        check_name: str,
+        scan_role: str | None,
+        relation: str | None,
+    ) -> CheckResult:
+        if scan_role is None or relation is None:
+            return result
+        metrics = dict(result.metrics)
+        metrics["scan_relation_role"] = scan_role
+        metrics["scan_relation"] = relation
+        return result.model_copy(update={"check_name": check_name, "metrics": metrics})
+
     def _open_initialized_connection(
         self,
         suite: SuiteSpec,
@@ -344,6 +435,16 @@ class ExecutionEngine:
         view_name: str,
     ) -> tuple[Any, QualityGateExecutionContext]:
         """Open either a Databricks SQL Warehouse session or a local in-memory DuckDB connection."""
+        approved_relation = self._approved_relation_identifier(suite)
+        if (
+            any(isinstance(check, _WITHIN_TABLE_SCAN_TYPES) for check in suite.checks)
+            and approved_relation is None
+        ):
+            raise CheckConfigurationError(
+                "Cluster, Levenshtein, and pattern checks require the shared approved "
+                "baseline relation for within-table scans."
+            )
+
         if isinstance(target_spec, DatabricksDatasetSpec):
             if target_spec.version is None:
                 raise CheckConfigurationError(
@@ -376,6 +477,7 @@ class ExecutionEngine:
                         f"{target_spec.catalog}.{target_spec.schema_name}.{target_spec.table_name}"
                     ),
                     dialect="databricks",
+                    approved_relation=approved_relation,
                 )
                 return engine, context
             except Exception:
@@ -423,6 +525,7 @@ class ExecutionEngine:
                 spec=suite,
                 target_path=target_spec.name,
                 dialect="duckdb",
+                approved_relation=approved_relation,
             )
             return connection, context
         except Exception:
@@ -500,58 +603,82 @@ class ExecutionEngine:
         try:
             total_checks = len(suite.checks)
             for idx, spec in enumerate(suite.checks):
-                check_start = time.monotonic()
-                try:
-                    if context.dialect == "duckdb":
-                        def evaluate_check(
-                            _connection: duckdb.DuckDBPyConnection,
-                        ) -> CheckResult:
-                            return self._evaluate_spec(
+                was_interrupted = False
+                should_stop = False
+                for scan_context, scan_name, scan_role, relation in self._scan_contexts(
+                    spec, context
+                ):
+                    check_start = time.monotonic()
+                    try:
+                        if context.dialect == "duckdb":
+
+                            def evaluate_check(
+                                _connection: duckdb.DuckDBPyConnection,
+                            ) -> CheckResult:
+                                return self._evaluate_spec(
+                                    spec,
+                                    scan_context,
+                                    active_baseline=active_baseline,
+                                )
+
+                            result = execute_with_timeout(
+                                connection,
+                                evaluate_check,
+                                max_execution_seconds=self.sql_policy.max_execution_seconds,
+                            )
+                        else:
+                            result = self._evaluate_spec(
                                 spec,
-                                context,
+                                scan_context,
                                 active_baseline=active_baseline,
                             )
+                    except duckdb.InterruptException as exc:
+                        elapsed_ms = int((time.monotonic() - check_start) * 1000)
+                        result = CheckResult(
+                            check_name=scan_name,
+                            check_type=spec.type,
+                            severity=spec.severity,
+                            status=CheckStatus.ERROR,
+                            reason_code=ReasonCode.ENGINE_ERROR,
+                            message=(
+                                f"Check '{scan_name}' exceeded max_execution_seconds="
+                                f"{self.sql_policy.max_execution_seconds} and was interrupted: {exc}"
+                            ),
+                            metrics={
+                                "exception_type": type(exc).__name__,
+                                "max_execution_seconds": self.sql_policy.max_execution_seconds,
+                            },
+                            duration_ms=elapsed_ms,
+                        )
+                        result = self._label_scan_result(
+                            result,
+                            check_name=scan_name,
+                            scan_role=scan_role,
+                            relation=relation,
+                        )
+                        results.append(result)
+                        was_interrupted = True
+                        should_stop = fail_fast
+                        break
 
-                        result = execute_with_timeout(
-                            connection,
-                            evaluate_check,
-                            max_execution_seconds=self.sql_policy.max_execution_seconds,
-                        )
-                    else:
-                        result = self._evaluate_spec(
-                            spec, context, active_baseline=active_baseline
-                        )
-                except duckdb.InterruptException as exc:
-                    elapsed_ms = int((time.monotonic() - check_start) * 1000)
-                    result = CheckResult(
-                        check_name=spec.name,
-                        check_type=spec.type,
-                        severity=spec.severity,
-                        status=CheckStatus.ERROR,
-                        reason_code=ReasonCode.ENGINE_ERROR,
-                        message=(
-                            f"Check {spec.name!r} exceeded max_execution_seconds="
-                            f"{self.sql_policy.max_execution_seconds} and was interrupted: {exc}"
-                        ),
-                        metrics={
-                            "exception_type": type(exc).__name__,
-                            "max_execution_seconds": self.sql_policy.max_execution_seconds,
-                        },
-                        duration_ms=elapsed_ms,
+                    result = self._label_scan_result(
+                        result,
+                        check_name=scan_name,
+                        scan_role=scan_role,
+                        relation=relation,
                     )
                     results.append(result)
-                    if fail_fast:
+                    if fail_fast and result.status is CheckStatus.ERROR:
+                        should_stop = True
                         break
-                    if idx + 1 < total_checks:
-                        self._close_engine(connection)
-                        connection, context = self._open_initialized_connection(
-                            suite, target_spec, view_name
-                        )
-                    continue
 
-                results.append(result)
-                if fail_fast and result.status is CheckStatus.ERROR:
+                if should_stop:
                     break
+                if was_interrupted and idx + 1 < total_checks:
+                    self._close_engine(connection)
+                    connection, context = self._open_initialized_connection(
+                        suite, target_spec, view_name
+                    )
         finally:
             self._close_engine(connection)
 

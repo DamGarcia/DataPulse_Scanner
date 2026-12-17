@@ -20,6 +20,7 @@ from datapulse.coordinator.execution_engine import (
     ExecutionEngine,
 )
 from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.core.check_result import CheckResult, Run
 from datapulse.core.common import CheckStatus, ExitCode, ReasonCode, Severity
 from datapulse.core.schema_baseline import (
@@ -32,10 +33,14 @@ from datapulse.ledger.audit_ledger import (
     BaselineConflictError,
 )
 from datapulse.spec.specifications import (
+    ClusterDetectionCheckSpec,
     CrossTableComparisonCheckSpec,
+    CsvDatasetSpec,
     DatabricksDatasetSpec,
     DatabricksFilter,
+    DataPatternAnomalyCheckSpec,
     DuckDBDatasetSpec,
+    LevenshteinNearMatchCheckSpec,
     NotNullCheckSpec,
     PluginCheckSpec,
     SuiteSpec,
@@ -158,7 +163,9 @@ class TestEngineInitAndDeps:
         assert engine.baseline_created_by == "orchestrator_engine"
         assert engine.author_trust_level == SqlAuthorTrustLevel.UNTRUSTED_USER
 
-    def test_build_runtime_deps_precedence_and_cross_table(self) -> None:
+    def test_build_runtime_deps_excludes_checks_without_schema_requirements(
+        self,
+    ) -> None:
         engine_base = _make_baseline(version=1)
         active_base = _make_baseline(version=3)
         engine = ExecutionEngine(schema_baseline=engine_base)
@@ -172,9 +179,7 @@ class TestEngineInitAndDeps:
         )
         nn_spec = NotNullCheckSpec(name="nn1", type="not_null", columns=("val",))
 
-        assert engine._build_runtime_deps(cmp_spec, active_baseline=active_base) == {
-            "schema_baseline": active_base,
-        }
+        assert engine._build_runtime_deps(cmp_spec, active_baseline=active_base) == {}
         assert engine._build_runtime_deps(nn_spec, active_baseline=active_base) == {}
 
 
@@ -434,6 +439,98 @@ class TestPoliciesAndEvaluateSpec:
 
 
 class TestExecuteSuiteAndLedger:
+    def test_within_table_checks_require_approved_relation(self) -> None:
+        suite = _make_suite(
+            checks=(
+                ClusterDetectionCheckSpec(
+                    name="cluster_check",
+                    type="cluster_detection",
+                    columns=("vendor",),
+                ),
+            )
+        )
+
+        with pytest.raises(
+            CheckConfigurationError,
+            match="require the shared approved baseline relation",
+        ):
+            ExecutionEngine().execute_suite(suite)
+
+    def test_within_table_check_scans_approved_and_target_relations(
+        self, tmp_path
+    ) -> None:
+        target_path = tmp_path / "target_records.csv"
+        target_path.write_text(
+            "vendor\nNorth\nNorth!\nBad  Place\n",
+            encoding="utf-8",
+        )
+        approved_path = tmp_path / "approved_records.csv"
+        approved_path.write_text(
+            "vendor\nAcme\nAcme!\nBad  Value\n",
+            encoding="utf-8",
+        )
+
+        target = CsvDatasetSpec(
+            name="target_dataset",
+            path=target_path,
+            header=0,
+        )
+        approved = CsvDatasetSpec(
+            name="approved_dataset",
+            path=approved_path,
+            header=0,
+        )
+        suite = SuiteSpec(
+            name="within_table_scan_suite",
+            dataset=target,
+            checks=(
+                ClusterDetectionCheckSpec(
+                    name="cluster_check",
+                    type="cluster_detection",
+                    columns=("vendor",),
+                    severity=Severity.WARNING,
+                ),
+                LevenshteinNearMatchCheckSpec(
+                    name="levenshtein_check",
+                    type="levenshtein_match",
+                    columns=("vendor",),
+                    severity=Severity.WARNING,
+                ),
+                DataPatternAnomalyCheckSpec(
+                    name="pattern_check",
+                    type="data_pattern_anomaly",
+                    columns=("vendor",),
+                    check_whitespace=True,
+                    severity=Severity.WARNING,
+                ),
+            ),
+        )
+
+        run = ExecutionEngine(
+            baseline_csv_spec=approved,
+        ).execute_suite(suite)
+
+        assert [result.check_name for result in run.results] == [
+            "cluster_check__approved",
+            "cluster_check",
+            "levenshtein_check__approved",
+            "levenshtein_check",
+            "pattern_check__approved",
+            "pattern_check",
+        ]
+        assert [result.metrics["scan_relation_role"] for result in run.results] == [
+            "approved",
+            "unapproved_target",
+            "approved",
+            "unapproved_target",
+            "approved",
+            "unapproved_target",
+        ]
+        assert all(result.status is CheckStatus.FAILED for result in run.results)
+        assert run.results[0].metrics["scan_relation"] == "approved_dataset"
+        assert run.results[1].metrics["scan_relation"] == "view_target_dataset"
+        assert run.overall_status is CheckStatus.PASSED
+
     def test_dataset_override_and_ledger_persistence(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -498,7 +595,7 @@ class TestExecuteSuiteAndLedger:
             )
         )
         eng_ok.execute_suite(cmp_suite)
-        assert recorded["kwargs"]["schema_baseline"] == winner
+        assert recorded["kwargs"] == {}
 
         # 2. Retry fails when winner is None
         ledger_none = MagicMock()
