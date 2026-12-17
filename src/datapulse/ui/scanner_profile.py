@@ -1,3 +1,5 @@
+"""Scanner profile models and profile-revision validation helpers."""
+
 from __future__ import annotations
 
 import hashlib
@@ -17,6 +19,8 @@ _VALID_ENVIRONMENTS = frozenset({"DEV", "TEST", "UAT", "PROD"})
 
 
 class RelationProfile(BaseModel):
+    """Name and fully qualified location of a Databricks relation."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     dataset_name: Identifier
@@ -26,6 +30,7 @@ class RelationProfile(BaseModel):
 
     @property
     def qualified_name(self) -> str:
+        """Return the catalog, schema, and table as a qualified name."""
         return f"{self.catalog}.{self.schema_name}.{self.table_name}"
 
     def dataset_spec(
@@ -33,6 +38,7 @@ class RelationProfile(BaseModel):
         *,
         filters: tuple[DatabricksFilter, ...] = (),
     ) -> DatabricksDatasetSpec:
+        """Build a Databricks dataset specification for this relation."""
         return DatabricksDatasetSpec(
             name=self.dataset_name,
             catalog=self.catalog,
@@ -43,6 +49,8 @@ class RelationProfile(BaseModel):
 
 
 class EnvironmentProfile(BaseModel):
+    """Target and comparison relations configured for an environment."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     target: RelationProfile
@@ -50,6 +58,8 @@ class EnvironmentProfile(BaseModel):
 
 
 class ScannerProfile(BaseModel):
+    """Databricks connection and environment configuration for a scanner."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     profile_name: Identifier
@@ -59,7 +69,8 @@ class ScannerProfile(BaseModel):
 
     @model_validator(mode="after")
     def _validate_connection_and_environments(self) -> ScannerProfile:
-        if not self.server_hostname.strip() or not self.http_path.strip():
+        """Validate required connection fields and supported environments."""
+        if not str(self.server_hostname).strip() or not str(self.http_path).strip():
             raise ValueError("Databricks server_hostname and http_path must be non-empty.")
         if not self.environments:
             raise ValueError("Scanner profile must define at least one environment.")
@@ -71,6 +82,7 @@ class ScannerProfile(BaseModel):
         return self
 
     def warehouse_config(self) -> DatabricksSqlWarehouseConfig:
+        """Build the Databricks SQL warehouse connection configuration."""
         return DatabricksSqlWarehouseConfig(
             server_hostname=self.server_hostname,
             http_path=self.http_path,
@@ -106,6 +118,8 @@ def load_scanner_profile(path: Path) -> tuple[ScannerProfile, str]:
 
 
 class ProfileRevisionReader(Protocol):
+    """Read the centrally approved revision for a scanner profile."""
+
     def active_profile_sha256(self, profile_name: str) -> str | None:
         """Return the centrally approved hash for a profile, if one is active."""
         ...

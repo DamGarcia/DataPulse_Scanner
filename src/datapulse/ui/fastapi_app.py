@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,10 @@ from datapulse.core.check_exceptions import (
     CheckValidationError,
 )
 from datapulse.ledger.audit_ledger import AuditLedgerRepository
+from datapulse.ledger.ledger_target import (
+    load_ledger_target_policy,
+    verify_ledger_target,
+)
 from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
 from datapulse.spec.specifications import SuiteSpec
 
@@ -156,6 +160,21 @@ class ScanRequestPayload(BaseModel):
     html_report_path: str | None = None
 
 
+def canonicalize_source_systems(values: Iterable[object]) -> tuple[str, ...]:
+    """Return unique, display-preserving source-system names in stable order."""
+    unique: dict[str, str] = {}
+    for value in values:
+        if value is None:
+            continue
+        display = str(value).strip()
+        if not display:
+            continue
+        key = display.casefold()
+        if key not in unique:
+            unique[key] = display
+    return tuple(sorted(unique.values(), key=str.casefold))
+
+
 def create_scanner_app(
     *,
     env_catalog_map: dict[str, str],
@@ -167,6 +186,7 @@ def create_scanner_app(
     postgres_dsn: str | None = None,
     postgres_schema_name: str = "datapulse_audit",
     audit_ledger_repository: AuditLedgerRepository | None = None,
+    ledger_policy_path: Path | None = None,
 ) -> FastAPI:
     """Create a local per-user FastAPI app wired to pre-suite validation and SuiteRunCoordinator."""
     app = FastAPI(title="DataPulse Scanner (Local)")
@@ -176,6 +196,26 @@ def create_scanner_app(
             postgres_dsn,
             schema_name=postgres_schema_name,
         )
+    if ledger_policy_path is not None:
+        if not isinstance(audit_ledger, PostgresAuditLedgerRepository) or not postgres_dsn:
+            raise ValueError(
+                "A PostgreSQL ledger and DSN are required for ledger target verification."
+            )
+        policy = load_ledger_target_policy(ledger_policy_path)
+        verify_ledger_target(postgres_dsn, policy)
+        ledger_id, database, port = audit_ledger.ledger_identity()
+        if ledger_id != policy.ledger_id:
+            raise CheckConfigurationError(
+                "PostgreSQL ledger identity does not match the approved shared ledger."
+            )
+        if database != policy.database:
+            raise CheckConfigurationError(
+                "PostgreSQL current database does not match the approved shared ledger."
+            )
+        if port is not None and port != policy.port:
+            raise CheckConfigurationError(
+                "PostgreSQL server port does not match the approved shared ledger."
+            )
 
     def _load_distinct_source_systems(
         *,
@@ -197,15 +237,7 @@ def create_scanner_app(
                     status_code=502,
                     detail="Unable to query distinct source systems for the selected environment.",
                 ) from exc
-            return tuple(
-                sorted(
-                    {
-                        str(value).strip()
-                        for value in values
-                        if value is not None and str(value).strip()
-                    }
-                )
-            )
+            return canonicalize_source_systems(values)
         if sql_engine_factory is None:
             raise HTTPException(
                 status_code=503,
@@ -232,14 +264,8 @@ def create_scanner_app(
             if hasattr(engine, "close"):
                 engine.close()
 
-        return tuple(
-            sorted(
-                {
-                    str(row[0]).strip()
-                    for row in rows
-                    if row and row[0] is not None and str(row[0]).strip()
-                }
-            )
+        return canonicalize_source_systems(
+            row[0] for row in rows if row
         )
 
     @app.get("/", response_class=HTMLResponse)

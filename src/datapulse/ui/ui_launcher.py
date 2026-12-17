@@ -17,8 +17,10 @@ from datapulse.context.sources.databricks_target_scope import (
 from datapulse.coordinator.scan_validation import ValidatedScanParameters
 from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.ledger.audit_ledger import AuditLedgerRepository
-from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
-from datapulse.ledger.postgres_config import resolve_postgres_dsn
+from datapulse.ledger.postgres_audit_ledger import (
+    PostgresAuditLedgerRepository,
+    resolve_postgres_dsn,
+)
 from datapulse.spec.specifications import (
     CrossTableComparisonCheckSpec,
     CsvDatasetSpec,
@@ -47,16 +49,16 @@ def _csv_source_systems(
     _environment: str,
     mkv_number: str | None,
 ) -> tuple[str, ...]:
-    values: set[str] = set()
+    values: list[str] = []
     with csv_path.open("r", encoding="utf-8", newline="") as handle:
         for row in csv.DictReader(handle):
             row_mkv = str(row.get("mkv_number") or "").strip().lower()
             if mkv_number is not None and row_mkv != mkv_number:
                 continue
-            value = str(row.get("source_system_name") or "").strip()
+            value = str(row.get("source_system_name") or "")
             if value:
-                values.add(value)
-    return tuple(sorted(values))
+                values.append(value)
+    return tuple(values)
 
 
 def _build_local_suite(
@@ -110,7 +112,7 @@ def _build_local_suite(
         ),
     )
 
-
+# pylint: disable-next=too-many-arguments
 def create_local_scanner_app(
     *,
     target_csv: Path,
@@ -118,7 +120,9 @@ def create_local_scanner_app(
     postgres_dsn: str | None,
     request_id_column: str = "request_id",
     audit_ledger_repository: AuditLedgerRepository | None = None,
+    ledger_policy_path: Path | None = None,
 ) -> FastAPI:
+    """Create a FastAPI application for local CSV scanner runs."""
     from datapulse.coordinator.execution_engine import ExecutionEngine
     from datapulse.coordinator.runner_coordinator import SuiteRunCoordinator
     from datapulse.core.sql_utils import validate_sql_identifier
@@ -167,6 +171,7 @@ def create_local_scanner_app(
             mkv_number,
         ),
         audit_ledger_repository=audit_ledger_repository,
+        ledger_policy_path=ledger_policy_path,
     )
 
 
@@ -224,6 +229,7 @@ def _build_databricks_suite(
     )
 
 
+# pylint: disable-next=too-many-arguments,too-many-locals
 def create_databricks_scanner_app(
     *,
     profile_path: Path,
@@ -232,7 +238,9 @@ def create_databricks_scanner_app(
     audit_ledger_repository: AuditLedgerRepository | None = None,
     profile_revision_reader: ProfileRevisionReader | None = None,
     databricks_engine_factory: Callable[[], SqlExecutionEngine] | None = None,
+    ledger_policy_path: Path | None = None,
 ) -> FastAPI:
+    """Create a FastAPI application for Databricks-backed scanner runs."""
     from datapulse.coordinator.execution_engine import ExecutionEngine
     from datapulse.coordinator.runner_coordinator import SuiteRunCoordinator
     from datapulse.core.sql_utils import validate_sql_identifier
@@ -314,13 +322,9 @@ def create_databricks_scanner_app(
             if hasattr(engine, "close"):
                 engine.close()
         return tuple(
-            sorted(
-                {
-                    str(row[0]).strip()
-                    for row in rows
-                    if row and row[0] is not None and str(row[0]).strip()
-                }
-            )
+            str(row[0])
+            for row in rows
+            if row and row[0] is not None
         )
 
     def validate_profile_revision() -> None:
@@ -346,7 +350,8 @@ def create_databricks_scanner_app(
         source_systems_provider=source_systems_provider,
         profile_validator=validate_profile_revision,
         audit_ledger_repository=ledger,
-        postgres_dsn=postgres_dsn if ledger is None else None,
+        postgres_dsn=postgres_dsn,
+        ledger_policy_path=ledger_policy_path,
     )
 
 
@@ -398,6 +403,12 @@ def serve(
         help="Version-controlled YAML profile for Databricks-backed scans.",
         resolve_path=True,
     ),
+    ledger_policy: Path | None = typer.Option(
+        None,
+        "--ledger-policy",
+        help="Reviewed YAML policy for the approved shared PostgreSQL ledger.",
+        resolve_path=True,
+    ),
 ) -> None:
     try:
         postgres_dsn = resolve_postgres_dsn(postgres_dsn, env_file=env_file)
@@ -407,6 +418,10 @@ def serve(
         raise typer.BadParameter(
             "PostgreSQL DSN is required via --postgres-dsn or "
             "DATAPULSE_POSTGRES_DSN or the selected .env file.",
+        )
+    if ledger_policy is None:
+        raise typer.BadParameter(
+            "Ledger target policy is required via --ledger-policy.",
         )
     try:
         parsed_host = ipaddress.ip_address(host)
@@ -427,6 +442,7 @@ def serve(
             profile_path=profile_path,
             postgres_dsn=postgres_dsn,
             request_id_column=request_id_column,
+            ledger_policy_path=ledger_policy,
         )
     else:
         if not target_csv.is_file():
@@ -444,6 +460,7 @@ def serve(
             baseline_csv=baseline_csv,
             postgres_dsn=postgres_dsn,
             request_id_column=request_id_column,
+            ledger_policy_path=ledger_policy,
         )
     uvicorn.run(fastapi_app, host=str(parsed_host), port=port)
 

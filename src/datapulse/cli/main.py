@@ -26,8 +26,14 @@ from datapulse.coordinator.runner_coordinator import (
 from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
 from datapulse.core.check_result import Run
 from datapulse.core.common import CheckStatus, ExitCode
-from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
-from datapulse.ledger.postgres_config import resolve_postgres_dsn
+from datapulse.ledger.ledger_target import (
+    load_ledger_target_policy,
+    verify_ledger_target,
+)
+from datapulse.ledger.postgres_audit_ledger import (
+    PostgresAuditLedgerRepository,
+    resolve_postgres_dsn,
+)
 from datapulse.spec.specifications import DuckDBDatasetSpec
 from datapulse.spec.yaml_loader import load_suite
 from datapulse.ui.scanner_profile import load_scanner_profile
@@ -130,6 +136,12 @@ def migrate_ledger(
         "--env-file",
         help="Local env file with DATAPULSE_POSTGRES_DSN or DB_* settings.",
     ),
+    ledger_policy: Path | None = typer.Option(
+        None,
+        "--ledger-policy",
+        help="Reviewed YAML policy used to set and verify the stable ledger identity.",
+        resolve_path=True,
+    ),
 ) -> None:
     """Apply the packaged PostgreSQL ledger DDL explicitly."""
     try:
@@ -144,9 +156,18 @@ def migrate_ledger(
             "[bold red]PostgreSQL audit ledger configuration is required[/bold red]"
         )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR))
+    if ledger_policy is None:
+        err_console.print(
+            "[bold red]Ledger target policy is required[/bold red]"
+        )
+        raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR))
     try:
         ledger = PostgresAuditLedgerRepository(postgres_dsn)
         ledger.migrate_schema()
+        if ledger_policy is not None:
+            policy = load_ledger_target_policy(ledger_policy)
+            verify_ledger_target(postgres_dsn, policy)
+            ledger.set_ledger_identity(policy.ledger_id)
         console.print("[green]✓[/green] PostgreSQL audit ledger migrated.")
     except Exception as exc:
         err_console.print(
@@ -182,6 +203,12 @@ def activate_profile(
         "--env-file",
         help="Local env file with DATAPULSE_POSTGRES_DSN or DB_* settings.",
     ),
+    ledger_policy: Path | None = typer.Option(
+        None,
+        "--ledger-policy",
+        help="Reviewed YAML policy for the approved shared PostgreSQL ledger.",
+        resolve_path=True,
+    ),
 ) -> None:
     """Activate the reviewed profile hash through the restricted PostgreSQL publisher function."""
     try:
@@ -190,8 +217,27 @@ def activate_profile(
             raise CheckConfigurationError(
                 "PostgreSQL DSN is required to activate a scanner profile."
             )
+        if ledger_policy is None:
+            raise CheckConfigurationError(
+                "Ledger target policy is required to activate a scanner profile."
+            )
+        ledger = PostgresAuditLedgerRepository(postgres_dsn)
+        if ledger_policy is not None:
+            policy = load_ledger_target_policy(ledger_policy)
+            verify_ledger_target(postgres_dsn, policy)
+            ledger_id, database, port = ledger.ledger_identity()
+            if ledger_id != policy.ledger_id:
+                raise CheckConfigurationError(
+                    "PostgreSQL ledger identity does not match the approved shared ledger."
+                )
+            if database != policy.database or (
+                port is not None and port != policy.port
+            ):
+                raise CheckConfigurationError(
+                    "PostgreSQL server identity does not match the approved shared ledger."
+                )
         profile, content_sha256 = load_scanner_profile(profile_path)
-        PostgresAuditLedgerRepository(postgres_dsn).activate_scanner_profile(
+        ledger.activate_scanner_profile(
             profile.profile_name,
             content_sha256,
             revision,
@@ -248,6 +294,17 @@ def run(
         envvar="DATAPULSE_POSTGRES_DSN",
         help="PostgreSQL DSN for the shared audit ledger.",
     ),
+    env_file: Path = typer.Option(
+        Path(".env"),
+        "--env-file",
+        help="Local env file with DATAPULSE_POSTGRES_DSN or DB_* settings.",
+    ),
+    ledger_policy: Path | None = typer.Option(
+        None,
+        "--ledger-policy",
+        help="Reviewed YAML policy for the approved shared PostgreSQL ledger.",
+        resolve_path=True,
+    ),
     html_report: Path | None = typer.Option(
         None,
         "--html-report",
@@ -301,12 +358,31 @@ def run(
 
     # Stage 2: execution + mandatory GxP audit ledger persistence.
     try:
+        postgres_dsn = resolve_postgres_dsn(postgres_dsn, env_file=env_file)
         if not postgres_dsn or not postgres_dsn.strip():
             raise ValueError(
                 "PostgreSQL audit ledger configuration is required: "
                 "provide --postgres-dsn or DATAPULSE_POSTGRES_DSN."
             )
+        if ledger_policy is None:
+            raise ValueError(
+                "Ledger target policy is required: provide --ledger-policy."
+            )
         ledger = PostgresAuditLedgerRepository(postgres_dsn)
+        if ledger_policy is not None:
+            policy = load_ledger_target_policy(ledger_policy)
+            verify_ledger_target(postgres_dsn, policy)
+            ledger_id, database, port = ledger.ledger_identity()
+            if ledger_id != policy.ledger_id:
+                raise CheckConfigurationError(
+                    "PostgreSQL ledger identity does not match the approved shared ledger."
+                )
+            if database != policy.database or (
+                port is not None and port != policy.port
+            ):
+                raise CheckConfigurationError(
+                    "PostgreSQL server identity does not match the approved shared ledger."
+                )
 
         primary_database = (
             suite.dataset.database

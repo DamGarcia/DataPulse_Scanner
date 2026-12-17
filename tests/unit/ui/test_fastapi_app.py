@@ -97,6 +97,39 @@ def test_local_ui_lists_source_systems_for_selected_mkv() -> None:
     assert response.json()["source_systems"] == ["CRM", "ERP"]
 
 
+def test_source_systems_are_canonicalized_at_the_fastapi_seam() -> None:
+    engine = _Engine(
+        [
+            (" ERP ",),
+            ("crm",),
+            ("CRM",),
+            ("",),
+            (None,),
+            ("  ",),
+        ]
+    )
+    app = create_scanner_app(
+        env_catalog_map={"DEV": "sdcp_dcmc_dev"},
+        postgres_dsn="postgresql://db",
+        coordinator_factory=lambda _env, _ledger: (_ for _ in ()).throw(
+            AssertionError("coordinator must not run")
+        ),
+        suite_builder=lambda _validated: (_ for _ in ()).throw(
+            AssertionError("suite must not build")
+        ),
+        sql_engine_factory=lambda _env: engine,
+    )
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/source-systems",
+            params={"environment": "DEV", "mkv_number": "MKV-1042"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["source_systems"] == ["crm", "ERP"]
+
+
 def test_scan_requires_audit_ledger_configuration() -> None:
     app = create_scanner_app(
         env_catalog_map={"DEV": "LOCAL"},
