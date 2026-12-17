@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
-import duckdb
+if TYPE_CHECKING:
+    import duckdb
 
 from datapulse.spec.specifications import BaseDatasetSpec
 

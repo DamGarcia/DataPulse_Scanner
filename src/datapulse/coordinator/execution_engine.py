@@ -9,9 +9,10 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import duckdb
+if TYPE_CHECKING:
+    import duckdb
 
 from datapulse.context.runtime_execution_context import (
     QualityGateExecutionContext,
@@ -436,6 +437,8 @@ class ExecutionEngine:
                 self._close_engine(engine)
                 raise
 
+        import duckdb
+
         connection = duckdb.connect(database=":memory:")
         try:
             loader = self.loader_registry.get_loader(target_spec)
@@ -565,6 +568,11 @@ class ExecutionEngine:
         )
 
         try:
+            interrupt_exceptions: tuple[type[Exception], ...] = ()
+            if context.dialect == "duckdb":
+                import duckdb
+
+                interrupt_exceptions = (duckdb.InterruptException,)
             total_checks = len(suite.checks)
             for idx, spec in enumerate(suite.checks):
                 was_interrupted = False
@@ -596,7 +604,7 @@ class ExecutionEngine:
                                 scan_context,
                                 active_baseline=active_baseline,
                             )
-                    except duckdb.InterruptException as exc:
+                    except interrupt_exceptions as exc:
                         elapsed_ms = int((time.monotonic() - check_start) * 1000)
                         result = CheckResult(
                             check_name=scan_name,
@@ -731,7 +739,12 @@ class ExecutionEngine:
             baseline_suite, baseline_target_spec, view_name
         )
         try:
-            if isinstance(init_con, duckdb.DuckDBPyConnection):
+            is_local_connection = False
+            if init_ctx.dialect == "duckdb":
+                import duckdb
+
+                is_local_connection = isinstance(init_con, duckdb.DuckDBPyConnection)
+            if is_local_connection:
                 active_baseline, is_new_baseline = execute_with_timeout(
                     init_con,
                     lambda _con: self._resolve_baseline(target_spec.name, init_ctx),

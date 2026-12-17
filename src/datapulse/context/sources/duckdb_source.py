@@ -33,9 +33,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 
-import duckdb
+if TYPE_CHECKING:
+    import duckdb
 
 from datapulse.context.sources.dataset_source import DatasetSource
 from datapulse.core.sql_utils import (

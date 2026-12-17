@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Self
+from typing import TYPE_CHECKING, Any, Self
 
-import duckdb
+if TYPE_CHECKING:
+    import duckdb
 
 from datapulse.context.sources.dataset_source import DatasetSource
 from datapulse.core.check_exceptions import CheckConfigurationError

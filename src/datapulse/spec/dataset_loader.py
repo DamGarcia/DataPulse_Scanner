@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import duckdb
+if TYPE_CHECKING:
+    import duckdb
 
 from datapulse.context.sources.csv_source import CsvDatasetSource
 from datapulse.context.sources.databricks_source import build_databricks_relation_query
@@ -48,6 +50,8 @@ class CsvDatasetLoader(BaseDatasetLoader):
         con: duckdb.DuckDBPyConnection | SqlConnectionEngine,
         view_name: str,
     ) -> None:
+        import duckdb
+
         if not isinstance(spec, CsvDatasetSpec):
             raise TypeError(
                 f"{type(self).__name__} expects CsvDatasetSpec, got {type(spec).__name__}."
@@ -69,6 +73,8 @@ class DuckDBDatasetLoader(BaseDatasetLoader):
         con: duckdb.DuckDBPyConnection | SqlConnectionEngine,
         view_name: str,
     ) -> None:
+        import duckdb
+
         if not isinstance(spec, DuckDBDatasetSpec):
             raise TypeError(
                 f"{type(self).__name__} expects DuckDBDatasetSpec, got {type(spec).__name__}."
@@ -94,8 +100,9 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
             raise TypeError(
                 f"{type(self).__name__} expects DatabricksDatasetSpec, got {type(spec).__name__}."
             )
+        duckdb_module = sys.modules.get("duckdb")
         if (
-            isinstance(con, duckdb.DuckDBPyConnection)
+            (duckdb_module is not None and isinstance(con, duckdb_module.DuckDBPyConnection))
             or con is None
             or not hasattr(con, "execute")
         ):
