@@ -206,24 +206,24 @@ class ExecutionEngine:
         return created, True
 
     def _build_runtime_deps(
-            self,
-            check_spec: CheckSpec,
-            active_baseline: SchemaBaseline | None = None,
-        ) -> dict[str, Any]:
-            """Route runtime dependencies selectively only to check types that accept them."""
-            deps: dict[str, Any] = {}
-            effective_baseline = (
-                active_baseline if active_baseline is not None else self.schema_baseline
-            )
-            if effective_baseline is not None and isinstance(
-                check_spec,
-                (
-                    SchemaRegressionCheckSpec,
-                    DriftCheckSpec,
-                ),
-            ):
-                deps["schema_baseline"] = effective_baseline
-            return deps
+        self,
+        check_spec: CheckSpec,
+        active_baseline: SchemaBaseline | None = None,
+    ) -> dict[str, Any]:
+        """Route runtime dependencies selectively only to check types that accept them."""
+        deps: dict[str, Any] = {}
+        effective_baseline = (
+            active_baseline if active_baseline is not None else self.schema_baseline
+        )
+        if effective_baseline is not None and isinstance(
+            check_spec,
+            (
+                SchemaRegressionCheckSpec,
+                DriftCheckSpec,
+            ),
+        ):
+            deps["schema_baseline"] = effective_baseline
+        return deps
 
     @staticmethod
     def _calculate_spec_hash(suite: SuiteSpec) -> str:
