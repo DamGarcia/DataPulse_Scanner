@@ -27,7 +27,7 @@ from datapulse.coordinator.runner_coordinator import (
     SuiteRunCoordinator,
 )
 from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
-from datapulse.core.check_result import Run
+from datapulse.core.check_result import CheckResult, Run
 from datapulse.core.common import CheckStatus, ExitCode
 from datapulse.ledger.ledger_target import (
     load_ledger_target_policy,
@@ -86,15 +86,67 @@ def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
     for column in ("Check", "Severity", "Status", "Reason", "ms"):
         table.add_column(column)
 
-    for r in run.results:
-        style = _STATUS_STYLE[r.status]
-        table.add_row(
-            r.check_name,
-            r.severity.value,
-            f"[{style}]{r.status.value}[/{style}]",
-            r.reason_code.value if r.reason_code else "-",
-            str(r.duration_ms),
+    logical_groups: dict[
+        str,
+        tuple[CheckResult | None, list[tuple[str, CheckResult]]],
+    ] = {}
+    for result in run.results:
+        role = result.metrics.get("scan_relation_role")
+
+        if role == "approved":
+            suffix = "__approved"
+            logical_name = (
+                result.check_name[: -len(suffix)]
+                if result.check_name.endswith(suffix)
+                else result.check_name
+            )
+        else:
+            logical_name = result.check_name
+
+        if role not in {"approved", "unapproved_target"}:
+            logical_groups[logical_name] = (result, [])
+            continue
+
+        _, relations = logical_groups.setdefault(logical_name, (None, []))
+        relations.append(
+            (
+                "baseline relation" if role == "approved" else "target relation",
+                result,
+            )
         )
+
+    for logical_name, (header, relations) in logical_groups.items():
+        if relations:
+            table.add_row(
+                logical_name,
+                relations[0][1].severity.value,
+                "-",
+                "-",
+                "-",
+            )
+            relation_order = {"baseline relation": 0, "target relation": 1}
+            for relation_row in sorted(
+                relations,
+                key=lambda row: relation_order[row[0]],
+            ):
+                relation_label, result = relation_row
+                style = _STATUS_STYLE[result.status]
+                table.add_row(
+                    f"  {relation_label}",
+                    result.severity.value,
+                    f"[{style}]{result.status.value}[/{style}]",
+                    result.reason_code.value if result.reason_code else "-",
+                    str(result.duration_ms),
+                )
+        else:
+            style = _STATUS_STYLE[header.status]
+            table.add_row(
+                header.check_name,
+                header.severity.value,
+                f"[{style}]{header.status.value}[/{style}]",
+                header.reason_code.value if header.reason_code else "-",
+                str(header.duration_ms),
+            )
     console.print(table)
 
     skipped = planned_checks - len(run.results)
