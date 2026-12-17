@@ -35,3 +35,6 @@ _Avoid_: operator when referring to the run's accountable person
 **Audit Ledger**:
 The authoritative shared history of **Validation Runs**, their results, and **Schema Baselines**.
 _Avoid_: per-user ledger, local ledger
+
+**Shared Ledger Target**:
+The centrally approved destination and identity for the **Audit Ledger**, established before a scan or profile activation begins.

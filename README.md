@@ -27,6 +27,33 @@ Open `http://127.0.0.1:8765`. For the supplied sample files, try MKV
 `--request-id-column` to select the numeric ID column in another CSV. Keep real
 database credentials in the ignored `.env` file or environment; do not commit them.
 
+## Shared ledger target policy
+
+Normal UI and CLI entrypoints may be given `--ledger-policy` with a reviewed,
+credential-free YAML file:
+
+```yaml
+ledger_id: shared-production
+host: your-postgres-host
+port: 5432
+database: datapulse
+```
+
+The migration command writes this identity marker to the shared ledger:
+
+```powershell
+datapulse ledger migrate --ledger-policy .\ledger-target.yml --env-file .env
+```
+
+The UI, `datapulse run`, and profile activation commands verify the resolved DSN
+and ledger identity marker before use:
+
+```powershell
+datapulse-ui --ledger-policy .\ledger-target.yml --env-file .env --profile .\scanner-profile.yml
+datapulse run config.yaml --ledger-policy .\ledger-target.yml --env-file .env
+datapulse ledger activate-profile .\scanner-profile.yml --revision <approved-commit> --ledger-policy .\ledger-target.yml --env-file .env
+```
+
 ## Local FastAPI UI with Databricks
 
 The Databricks UI mode reads only direct Delta tables named by a version-controlled
