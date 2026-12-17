@@ -110,6 +110,9 @@ class CrossTableComparisonCheck(BaseCheck):
         """Resolve ordered `(environment_label, relation_identifier)` targets."""
         target_environment = cast(TargetEnvironment | None, self.target_environment)
         envs = resolve_promotion_environments(target_environment)
+        if context.dialect == "duckdb" and context.approved_relation:
+            label = self.target_environment or "LOCAL"
+            return [(label, context.approved_relation)]
         if context.dialect != "databricks" or not envs:
             label = self.target_environment or "LOCAL"
             relation = (

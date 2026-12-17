@@ -28,6 +28,7 @@ from datapulse.spec.dataset_loader import (
 )
 from datapulse.spec.specifications import (
     ClusterDetectionCheckSpec,
+    CrossTableComparisonCheckSpec,
     DataPatternAnomalyCheckSpec,
     DuckDBDatasetSpec,
     LevenshteinNearMatchCheckSpec,
@@ -84,6 +85,64 @@ def _patch_ctx(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestDuckDBConnectionAndRegistryIntegration:
+    def test_cross_table_uses_resolved_external_duckdb_catalog(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        db_path = tmp_path / "DuckDB_TestDB.db"
+        with duckdb.connect(str(db_path)) as con:
+            con.execute(
+                "CREATE TABLE stability_results "
+                "(dedup_key VARCHAR, vendor VARCHAR)"
+            )
+            con.execute(
+                "INSERT INTO stability_results VALUES ('key-1', 'Example')"
+            )
+
+        loader_registry = DatasetLoaderRegistry()
+        loader_registry.register(
+            DuckDBDatasetSpec,
+            partial(
+                DuckDBDatasetLoader,
+                path_policy=DatabasePathPolicy(approved_directories=(tmp_path,)),
+                provenance_policy=DatabaseProvenancePolicy(
+                    allow_external_databases=True,
+                    approved_producers=frozenset({"test"}),
+                    require_approved_producer=True,
+                    require_sha256_verification=True,
+                    reject_world_writable=False,
+                    reject_group_writable=False,
+                ),
+                source_producer="test",
+                expected_sha256=hashlib.sha256(db_path.read_bytes()).hexdigest(),
+            ),
+            allow_override=True,
+        )
+        suite = SuiteSpec(
+            name="cross_table_suite",
+            dataset=DuckDBDatasetSpec(
+                name="stability_results",
+                database=db_path,
+                schema="main",
+                table_name="stability_results",
+            ),
+            checks=(
+                CrossTableComparisonCheckSpec(
+                    name="cross_table",
+                    type="cross_table_comparison",
+                    baseline_table="DuckDB_TestDB.main.stability_results",
+                    dedup_key_fields=("dedup_key",),
+                    metadata_fields=("vendor",),
+                ),
+            ),
+        )
+
+        run = ExecutionEngine(loader_registry=loader_registry).execute_suite(suite)
+
+        assert [(r.check_name, r.status, r.reason_code) for r in run.results] == [
+            ("cross_table", CheckStatus.PASSED, None)
+        ]
+
     @pytest.mark.parametrize(
         ("catalog", "table", "baseline_status", "baseline_reason"),
         [

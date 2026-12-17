@@ -189,6 +189,33 @@ class TestPreCheck:
         with pytest.raises(CheckConfigurationError, match="missing_baseline"):
             make_check(baseline_table="missing_baseline").pre_check(duckdb_ctx(con))
 
+    def test_uses_resolved_duckdb_catalog_relation(self, make_check):
+        connection = MockConnection(describe_rows=[("vendor",)])
+        context = build_runtime_context(connection)
+        context = type(context)(
+            engine=context.engine,
+            virtual_table_identifier=context.virtual_table_identifier,
+            suite_specification=context.suite_specification,
+            dataset_identifier=context.dataset_identifier,
+            dialect=context.dialect,
+            approved_relation='src_stability_results_123456789abc.main.stability_results',
+        )
+
+        make_check(
+            baseline_table="DuckDB_TestDB.main.stability_results",
+            dedup_key_fields=("dedup_key",),
+            metadata_fields=("vendor",),
+        ).pre_check(context)
+
+        describe_queries = [
+            query
+            for query in connection.executed_queries
+            if "DESCRIBE" in query.upper()
+        ]
+        assert describe_queries == [
+            'DESCRIBE "src_stability_results_123456789abc"."main"."stability_results"'
+        ]
+
     @pytest.mark.parametrize(
         ("dialect", "quote"),
         [("duckdb", '"'), ("databricks", "`")],
