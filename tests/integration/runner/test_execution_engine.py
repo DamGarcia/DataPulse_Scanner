@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
 
@@ -9,7 +11,11 @@ import duckdb
 import pytest
 
 from datapulse.context.sources import duckdb_source as duckdb_source_module
-from datapulse.context.sources.duckdb_source import SqlExecutionPolicy
+from datapulse.context.sources.duckdb_source import (
+    DatabasePathPolicy,
+    DatabaseProvenancePolicy,
+    SqlExecutionPolicy,
+)
 from datapulse.coordinator import execution_engine as ee_mod
 from datapulse.coordinator.execution_engine import ExecutionEngine
 from datapulse.core.check_contract import BaseCheck
@@ -21,7 +27,10 @@ from datapulse.spec.dataset_loader import (
     DuckDBDatasetLoader,
 )
 from datapulse.spec.specifications import (
+    ClusterDetectionCheckSpec,
+    DataPatternAnomalyCheckSpec,
     DuckDBDatasetSpec,
+    LevenshteinNearMatchCheckSpec,
     NotNullCheckSpec,
     SuiteSpec,
 )
@@ -75,6 +84,81 @@ def _patch_ctx(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestDuckDBConnectionAndRegistryIntegration:
+    @pytest.mark.parametrize(
+        ("catalog", "table", "baseline_status", "baseline_reason"),
+        [
+            ("DuckDB_TestDB", "stability_results", CheckStatus.PASSED, None),
+            ("OtherCatalog", "stability_results", CheckStatus.ERROR, ReasonCode.DATASET_NOT_FOUND),
+            ("DuckDB_TestDB", "missing_results", CheckStatus.ERROR, ReasonCode.DATASET_NOT_FOUND),
+        ],
+    )
+    def test_external_duckdb_qualified_baseline_is_scanned(
+        self,
+        tmp_path: Path,
+        catalog: str,
+        table: str,
+        baseline_status: CheckStatus,
+        baseline_reason: ReasonCode | None,
+    ) -> None:
+        db_path = tmp_path / "DuckDB_TestDB.db"
+        with duckdb.connect(str(db_path)) as con:
+            con.execute("CREATE TABLE stability_results (vendor VARCHAR)")
+            con.execute("INSERT INTO stability_results VALUES ('Example')")
+
+        loader_registry = DatasetLoaderRegistry()
+        loader_registry.register(
+            DuckDBDatasetSpec,
+            partial(
+                DuckDBDatasetLoader,
+                path_policy=DatabasePathPolicy(approved_directories=(tmp_path,)),
+                provenance_policy=DatabaseProvenancePolicy(
+                    allow_external_databases=True,
+                    approved_producers=frozenset({"test"}),
+                    require_approved_producer=True,
+                    require_sha256_verification=True,
+                    reject_world_writable=False,
+                    reject_group_writable=False,
+                ),
+                source_producer="test",
+                expected_sha256=hashlib.sha256(db_path.read_bytes()).hexdigest(),
+            ),
+            allow_override=True,
+        )
+        suite = SuiteSpec(
+            name="test_suite",
+            dataset=DuckDBDatasetSpec(
+                name="stability_results",
+                database=db_path,
+                schema="main",
+                table_name="stability_results",
+            ),
+            checks=(
+                ClusterDetectionCheckSpec(
+                    name="cluster", type="cluster_detection", columns=("vendor",)
+                ),
+                LevenshteinNearMatchCheckSpec(
+                    name="near_match", type="levenshtein_match", columns=("vendor",)
+                ),
+                DataPatternAnomalyCheckSpec(
+                    name="pattern",
+                    type="data_pattern_anomaly",
+                    columns=("vendor",),
+                    uom_comparison_table=f"{catalog}.main.{table}",
+                ),
+            ),
+        )
+
+        run = ExecutionEngine(loader_registry=loader_registry).execute_suite(suite)
+
+        assert [(r.check_name, r.status, r.reason_code) for r in run.results] == [
+            ("cluster__approved", baseline_status, baseline_reason),
+            ("cluster", CheckStatus.PASSED, None),
+            ("near_match__approved", baseline_status, baseline_reason),
+            ("near_match", CheckStatus.PASSED, None),
+            ("pattern__approved", baseline_status, baseline_reason),
+            ("pattern", CheckStatus.PASSED, None),
+        ]
+
     def test_execute_suite_rejects_sql_before_external_database_access(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path
     ) -> None:

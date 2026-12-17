@@ -442,6 +442,25 @@ class ExecutionEngine:
             loader.register_view(target_spec, connection, view_name)
 
             if (
+                isinstance(target_spec, DuckDBDatasetSpec)
+                and target_spec.database is not None
+                and approved_relation is not None
+            ):
+                parts = approved_relation.split(".")
+                database_path = target_spec.database.expanduser().resolve()
+                if len(parts) == 3 and parts[0].casefold() == database_path.stem.casefold():
+                    attached = connection.execute(
+                        "SELECT database_name FROM duckdb_databases() WHERE path = ?",
+                        [str(database_path)],
+                    ).fetchone()
+                    if attached is None:
+                        raise CheckConfigurationError(
+                            f"Configured DuckDB baseline catalog '{parts[0]}' "
+                            "is not attached to the execution connection."
+                        )
+                    approved_relation = ".".join((attached[0], parts[1], parts[2]))
+
+            if (
                 self.baseline_duckdb_spec is not None
                 and self.baseline_duckdb_spec.table_name is not None
             ):
