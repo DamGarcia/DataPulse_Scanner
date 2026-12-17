@@ -291,7 +291,7 @@ def create_databricks_scanner_app(
                 catalog=environment_profile.target.catalog,
                 baseline_databricks_spec=comparison_spec,
                 databricks_config=databricks_config,
-                databricks_engine_factory=open_databricks_engine,
+                databricks_engine_factory=databricks_engine_factory,
                 profile_name=profile.profile_name,
                 profile_sha256=profile_sha256,
             ),
