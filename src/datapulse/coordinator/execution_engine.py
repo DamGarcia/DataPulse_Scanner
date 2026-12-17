@@ -24,13 +24,9 @@ from datapulse.context.sources.databricks_source import (
     pin_delta_snapshot,
 )
 from datapulse.context.sources.duckdb_source import (
-    DatabaseAuditRecord,
-    DatabasePathPolicy,
-    DatabaseProvenancePolicy,
-    SqlAuthorTrustLevel,
-    SqlExecutionPolicy,
-    _enforce_sql_policy,
+    DEFAULT_MAX_EXECUTION_SECONDS,
     execute_with_timeout,
+    validate_max_execution_seconds,
 )
 from datapulse.core.baseline_profiler import build_first_run_baseline
 from datapulse.core.baseline_store import BaselineStore
@@ -86,13 +82,7 @@ class ExecutionEngine:
         baseline_store: BaselineStore | None = None,
         audit_ledger: AuditLedgerRepository | None = None,
         baseline_created_by: str = "orchestrator_engine",
-        sql_policy: SqlExecutionPolicy | None = None,
-        author_trust_level: SqlAuthorTrustLevel = SqlAuthorTrustLevel.UNTRUSTED_USER,
-        path_policy: DatabasePathPolicy | None = None,
-        provenance_policy: DatabaseProvenancePolicy | None = None,
-        source_producer: str | None = None,
-        expected_sha256: str | None = None,
-        audit_sink: Callable[[DatabaseAuditRecord], None] | None = None,
+        max_execution_seconds: float = DEFAULT_MAX_EXECUTION_SECONDS,
         baseline_duckdb_spec: DuckDBDatasetSpec | None = None,
         baseline_csv_spec: CsvDatasetSpec | None = None,
         baseline_databricks_spec: DatabricksDatasetSpec | None = None,
@@ -107,23 +97,15 @@ class ExecutionEngine:
     ) -> None:
         self.registry: CheckRegistry = registry or CheckRegistry()
         if loader_registry is None:
-            from datapulse.spec.dataset_loader import DatasetLoaderRegistry as LoaderRegistry  # noqa: I001
-
-            loader_registry = LoaderRegistry()
+            loader_registry = DatasetLoaderRegistry()
         self.loader_registry: DatasetLoaderRegistry = loader_registry
         self.schema_baseline: SchemaBaseline | None = schema_baseline
         self.baseline_store: BaselineStore | None = baseline_store
         self.audit_ledger: AuditLedgerRepository | None = audit_ledger
         self.baseline_created_by: str = baseline_created_by
-        self.sql_policy: SqlExecutionPolicy = sql_policy or SqlExecutionPolicy()
-        self.author_trust_level: SqlAuthorTrustLevel = author_trust_level
-        self.path_policy: DatabasePathPolicy = path_policy or DatabasePathPolicy()
-        self.provenance_policy: DatabaseProvenancePolicy = (
-            provenance_policy or DatabaseProvenancePolicy()
+        self.max_execution_seconds = validate_max_execution_seconds(
+            max_execution_seconds
         )
-        self.source_producer: str | None = source_producer
-        self.expected_sha256: str | None = expected_sha256
-        self.audit_sink: Callable[[DatabaseAuditRecord], None] | None = audit_sink
         self.baseline_duckdb_spec = baseline_duckdb_spec
         self.baseline_csv_spec = baseline_csv_spec
         self.baseline_databricks_spec = baseline_databricks_spec
@@ -303,36 +285,6 @@ class ExecutionEngine:
                 )
         return events
 
-    def _enforce_pre_execution_policies(
-        self,
-        dataset_spec: BaseDatasetSpec,
-        connection: duckdb.DuckDBPyConnection,
-    ) -> None:
-        """Enforce custom SQL trust/sandbox and external DuckDB policies before execution."""
-        if not isinstance(dataset_spec, DuckDBDatasetSpec):
-            return
-
-        if dataset_spec.sql_query is not None and dataset_spec.sql_query.strip():
-            _enforce_sql_policy(
-                connection,
-                policy=self.sql_policy,
-                author_trust_level=self.author_trust_level,
-                dataset_name=dataset_spec.name,
-            )
-
-    def _duckdb_loader_kwargs(self) -> dict[str, Any]:
-        """Build policy and provenance kwargs for DuckDBDatasetLoader."""
-        return {
-            "sql_policy": self.sql_policy,
-            "author_trust_level": self.author_trust_level,
-            "path_policy": self.path_policy,
-            "provenance_policy": self.provenance_policy,
-            "source_producer": self.source_producer,
-            "expected_sha256": self.expected_sha256,
-            "audit_sink": self.audit_sink,
-        }
-
-
     @staticmethod
     def _close_engine(engine: Any) -> None:
         if hasattr(engine, "close"):
@@ -486,13 +438,7 @@ class ExecutionEngine:
 
         connection = duckdb.connect(database=":memory:")
         try:
-            self._enforce_pre_execution_policies(target_spec, connection)
-            target_kwargs = (
-                self._duckdb_loader_kwargs()
-                if isinstance(target_spec, DuckDBDatasetSpec)
-                else {}
-            )
-            loader = self.loader_registry.get_loader(target_spec, **target_kwargs)
+            loader = self.loader_registry.get_loader(target_spec)
             loader.register_view(target_spec, connection, view_name)
 
             if (
@@ -500,8 +446,7 @@ class ExecutionEngine:
                 and self.baseline_duckdb_spec.table_name is not None
             ):
                 baseline_loader = self.loader_registry.get_loader(
-                    self.baseline_duckdb_spec,
-                    **self._duckdb_loader_kwargs(),
+                    self.baseline_duckdb_spec
                 )
                 baseline_loader.register_view(
                     self.baseline_duckdb_spec,
@@ -624,7 +569,7 @@ class ExecutionEngine:
                             result = execute_with_timeout(
                                 connection,
                                 evaluate_check,
-                                max_execution_seconds=self.sql_policy.max_execution_seconds,
+                                max_execution_seconds=self.max_execution_seconds,
                             )
                         else:
                             result = self._evaluate_spec(
@@ -642,11 +587,11 @@ class ExecutionEngine:
                             reason_code=ReasonCode.ENGINE_ERROR,
                             message=(
                                 f"Check '{scan_name}' exceeded max_execution_seconds="
-                                f"{self.sql_policy.max_execution_seconds} and was interrupted: {exc}"
+                                f"{self.max_execution_seconds} and was interrupted: {exc}"
                             ),
                             metrics={
                                 "exception_type": type(exc).__name__,
-                                "max_execution_seconds": self.sql_policy.max_execution_seconds,
+                                "max_execution_seconds": self.max_execution_seconds,
                             },
                             duration_ms=elapsed_ms,
                         )
@@ -771,7 +716,7 @@ class ExecutionEngine:
                 active_baseline, is_new_baseline = execute_with_timeout(
                     init_con,
                     lambda _con: self._resolve_baseline(target_spec.name, init_ctx),
-                    max_execution_seconds=self.sql_policy.max_execution_seconds,
+                    max_execution_seconds=self.max_execution_seconds,
                 )
             else:
                 active_baseline, is_new_baseline = self._resolve_baseline(

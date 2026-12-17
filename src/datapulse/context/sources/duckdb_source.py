@@ -55,6 +55,7 @@ logger = logging.getLogger(__name__)
 _MEMORY_LIMIT_PATTERN = re.compile(r"^\d+(MB|GB)$")
 _SHA256_HEX_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 _T = TypeVar("_T")
+DEFAULT_MAX_EXECUTION_SECONDS = 10.0
 
 
 class SqlAuthorTrustLevel(StrEnum):
@@ -115,7 +116,7 @@ class SqlExecutionPolicy:
     lock_configuration: bool = True
     memory_limit: str = "512MB"
     max_threads: int = 2
-    max_execution_seconds: float = 10.0
+    max_execution_seconds: float = DEFAULT_MAX_EXECUTION_SECONDS
 
     def __post_init__(self) -> None:
         validated_timeout = validate_max_execution_seconds(self.max_execution_seconds)
@@ -495,6 +496,14 @@ class DuckDBDatasetSource(DatasetSource):
         quoted_view_name = quote_identifier(view_name, kind="view")
         catalog_name: str | None = None
 
+        if self.spec.sql_query is not None and self.spec.sql_query.strip():
+            _enforce_sql_policy(
+                con,
+                policy=self.sql_policy,
+                author_trust_level=self.author_trust_level,
+                dataset_name=self.spec.name,
+            )
+
         if self.spec.database is not None:
             resolved_db_path, pinned_fd = _resolve_approved_database_path(
                 self.spec.database,
@@ -558,12 +567,6 @@ class DuckDBDatasetSource(DatasetSource):
             )
             source_sql = f"SELECT {projection} FROM {relation}{limit_clause}"
         elif self.spec.sql_query is not None and self.spec.sql_query.strip():
-            _enforce_sql_policy(
-                con,
-                policy=self.sql_policy,
-                author_trust_level=self.author_trust_level,
-                dataset_name=self.spec.name,
-            )
             source_sql = f"SELECT {projection} FROM ({self.spec.sql_query}) AS _sub{limit_clause}"
         else:
             raise ValueError(

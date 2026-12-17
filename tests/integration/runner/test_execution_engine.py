@@ -1,21 +1,25 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 from typing import Any, cast
 from unittest.mock import MagicMock
 
 import duckdb
 import pytest
 
-from datapulse.context.sources.duckdb_source import (
-    SqlExecutionPolicy,
-)
+from datapulse.context.sources import duckdb_source as duckdb_source_module
+from datapulse.context.sources.duckdb_source import SqlExecutionPolicy
 from datapulse.coordinator import execution_engine as ee_mod
 from datapulse.coordinator.execution_engine import ExecutionEngine
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_result import CheckResult
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
-from datapulse.spec.dataset_loader import BaseDatasetLoader, DatasetLoaderRegistry
+from datapulse.spec.dataset_loader import (
+    BaseDatasetLoader,
+    DatasetLoaderRegistry,
+    DuckDBDatasetLoader,
+)
 from datapulse.spec.specifications import (
     DuckDBDatasetSpec,
     NotNullCheckSpec,
@@ -71,6 +75,38 @@ def _patch_ctx(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestDuckDBConnectionAndRegistryIntegration:
+    def test_execute_suite_rejects_sql_before_external_database_access(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        loader_registry = DatasetLoaderRegistry()
+        loader_registry.register(
+            DuckDBDatasetSpec,
+            partial(DuckDBDatasetLoader, sql_policy=SqlExecutionPolicy()),
+            allow_override=True,
+        )
+        engine = ExecutionEngine(loader_registry=loader_registry)
+        suite = _make_suite().model_copy(
+            update={
+                "dataset": DuckDBDatasetSpec(
+                    name="sql_source",
+                    database=tmp_path / "source.duckdb",
+                    sql_query="SELECT 1 AS id",
+                )
+            }
+        )
+
+        def unexpected_database_resolution(*args: Any, **kwargs: Any) -> None:
+            pytest.fail("SQL policy must run before external database resolution")
+
+        monkeypatch.setattr(
+            duckdb_source_module,
+            "_resolve_approved_database_path",
+            unexpected_database_resolution,
+        )
+
+        with pytest.raises(PermissionError, match="custom SQL execution is disabled"):
+            engine.execute_suite(suite)
+
     def test_open_initialized_connection_registers_view_and_cleans_on_error(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -168,7 +204,7 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
         eng_ff = ExecutionEngine(
             registry=cast(Any, _FakeReg()),
             loader_registry=loader_reg,
-            sql_policy=SqlExecutionPolicy(max_execution_seconds=0.5),
+            max_execution_seconds=0.5,
         )
         _, _, ff_results = eng_ff._run_checks_once(suite, suite.dataset, None, fail_fast=True)
         assert len(ff_results) == 1
@@ -206,7 +242,7 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
         eng_cont = ExecutionEngine(
             registry=cast(Any, _FakeReg()),
             loader_registry=loader_reg,
-            sql_policy=SqlExecutionPolicy(max_execution_seconds=0.5),
+            max_execution_seconds=0.5,
         )
         _, _, cont_results = eng_cont._run_checks_once(
             suite, suite.dataset, None, fail_fast=False

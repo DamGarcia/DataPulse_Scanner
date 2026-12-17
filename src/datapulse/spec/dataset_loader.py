@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from typing import Any
 
 import duckdb
@@ -116,9 +117,9 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
 
 
 class DatasetLoaderRegistry(
-    BaseRegistry[type[BaseDatasetSpec], type[BaseDatasetLoader]]
+    BaseRegistry[type[BaseDatasetSpec], Callable[..., BaseDatasetLoader]]
 ):
-    """Maps dataset specification classes to loader classes."""
+    """Maps specs to trusted loader factories; DuckDB factories enforce source policy."""
 
     def __init__(self, *, register_placeholders: bool = True) -> None:
         super().__init__(namespace="loaders", entry_point_group="datapulse.loaders")
@@ -136,11 +137,11 @@ class DatasetLoaderRegistry(
     def get_loader(
         self, spec: BaseDatasetSpec, **loader_kwargs: Any
     ) -> BaseDatasetLoader:
-        """Resolve the most specific registered loader via deterministic MRO walk."""
+        """Resolve and instantiate the most specific registered loader factory."""
         for cls in type(spec).__mro__:
             if cls in self._registry:
-                loader_cls = self._registry[cls]
-                return loader_cls(**loader_kwargs)
+                loader_factory = self._registry[cls]
+                return loader_factory(**loader_kwargs)
 
         raise KeyError(
             f"[{self._namespace}] No loader registered for specification type "

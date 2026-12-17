@@ -5,6 +5,7 @@ the POSIX integer derived from the domain ExitCode.
 """
 
 from collections.abc import Mapping
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
@@ -17,6 +18,8 @@ from rich.table import Table
 from datapulse.context.sources.duckdb_source import (
     DatabasePathPolicy,
     DatabaseProvenancePolicy,
+    SqlAuthorTrustLevel,
+    SqlExecutionPolicy,
 )
 from datapulse.coordinator.execution_engine import ExecutionEngine
 from datapulse.coordinator.runner_coordinator import (
@@ -34,6 +37,7 @@ from datapulse.ledger.postgres_audit_ledger import (
     PostgresAuditLedgerRepository,
     resolve_postgres_dsn,
 )
+from datapulse.spec.dataset_loader import DatasetLoaderRegistry, DuckDBDatasetLoader
 from datapulse.spec.specifications import DuckDBDatasetSpec
 from datapulse.spec.yaml_loader import load_suite
 from datapulse.ui.scanner_profile import load_scanner_profile
@@ -395,6 +399,11 @@ def run(
             "catalog": catalog,
         }
 
+        sql_policy = SqlExecutionPolicy()
+        path_policy = DatabasePathPolicy()
+        provenance_policy = DatabaseProvenancePolicy()
+        source_producer: str | None = None
+        expected_sha256: str | None = None
         baseline_spec = None
 
         if primary_is_external_duckdb:
@@ -424,12 +433,8 @@ def run(
                 allow_read_write_attach=False,
             )
 
-            engine_kwargs.update(
-                path_policy=path_policy,
-                provenance_policy=provenance_policy,
-                source_producer="dbeaver_sql_csv_import",
-                expected_sha256=dataset_sha256,
-            )
+            source_producer = "dbeaver_sql_csv_import"
+            expected_sha256 = dataset_sha256
 
         elif baseline_db is not None:
             path_policy = DatabasePathPolicy(
@@ -457,13 +462,28 @@ def run(
                 read_only=True,
             )
 
-            engine_kwargs.update(
+            source_producer = "local_dev_dbeaver"
+            expected_sha256 = baseline_sha256
+            engine_kwargs["baseline_duckdb_spec"] = baseline_spec
+
+        loader_registry = DatasetLoaderRegistry()
+        loader_registry.register(
+            DuckDBDatasetSpec,
+            partial(
+                DuckDBDatasetLoader,
+                sql_policy=sql_policy,
+                author_trust_level=SqlAuthorTrustLevel.UNTRUSTED_USER,
                 path_policy=path_policy,
                 provenance_policy=provenance_policy,
-                source_producer="local_dev_dbeaver",
-                expected_sha256=baseline_sha256,
-                baseline_duckdb_spec=baseline_spec,
-            )
+                source_producer=source_producer,
+                expected_sha256=expected_sha256,
+            ),
+            allow_override=True,
+        )
+        engine_kwargs.update(
+            loader_registry=loader_registry,
+            max_execution_seconds=sql_policy.max_execution_seconds,
+        )
 
         engine = ExecutionEngine(**engine_kwargs)
 

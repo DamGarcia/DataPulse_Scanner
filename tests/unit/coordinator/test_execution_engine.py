@@ -10,10 +10,6 @@ from uuid import uuid4
 
 import pytest
 
-from datapulse.context.sources.duckdb_source import (
-    SqlAuthorTrustLevel,
-    SqlExecutionPolicy,
-)
 from datapulse.coordinator import execution_engine as ee_mod
 from datapulse.coordinator.execution_engine import (
     _MAX_BASELINE_CONFLICT_RETRIES,
@@ -161,7 +157,6 @@ class TestEngineInitAndDeps:
         assert engine.baseline_store is None
         assert engine.audit_ledger is None
         assert engine.baseline_created_by == "orchestrator_engine"
-        assert engine.author_trust_level == SqlAuthorTrustLevel.UNTRUSTED_USER
 
     def test_build_runtime_deps_excludes_checks_without_schema_requirements(
         self,
@@ -382,28 +377,6 @@ class TestBaselineSpecHashAndDrift:
 
 
 class TestPoliciesAndEvaluateSpec:
-    @pytest.mark.parametrize(
-        ("trust_level", "policy"),
-        [
-            (
-                SqlAuthorTrustLevel.UNTRUSTED_USER,
-                SqlExecutionPolicy(allow_custom_sql=True),
-            ),
-            (
-                SqlAuthorTrustLevel.DEVELOPER_AUTHORED,
-                SqlExecutionPolicy(allow_custom_sql=False),
-            ),
-        ],
-    )
-    def test_enforce_pre_execution_policies_rejects_unauthorized_sql(
-        self, trust_level: SqlAuthorTrustLevel, policy: SqlExecutionPolicy
-    ) -> None:
-        spec = DuckDBDatasetSpec(name="ds_sql", sql_query="SELECT 1")
-        engine = ExecutionEngine(sql_policy=policy, author_trust_level=trust_level)
-
-        with pytest.raises(PermissionError):
-            engine._enforce_pre_execution_policies(spec, MagicMock())
-
     def test_evaluate_spec_handles_unknown_invalid_class_and_plugin_error(self) -> None:
         class _BadPlugin(BaseCheck):
             @classmethod
