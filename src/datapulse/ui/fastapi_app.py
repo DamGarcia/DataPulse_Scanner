@@ -196,26 +196,24 @@ def create_scanner_app(
             postgres_dsn,
             schema_name=postgres_schema_name,
         )
+    if (
+        ledger_policy_path is None
+        and (postgres_dsn or isinstance(audit_ledger, PostgresAuditLedgerRepository))
+    ):
+        raise CheckConfigurationError(
+            "Ledger target policy is required for PostgreSQL audit ledgers."
+        )
     if ledger_policy_path is not None:
         if not isinstance(audit_ledger, PostgresAuditLedgerRepository) or not postgres_dsn:
             raise ValueError(
                 "A PostgreSQL ledger and DSN are required for ledger target verification."
             )
         policy = load_ledger_target_policy(ledger_policy_path)
-        verify_ledger_target(postgres_dsn, policy)
-        ledger_id, database, port = audit_ledger.ledger_identity()
-        if ledger_id != policy.ledger_id:
-            raise CheckConfigurationError(
-                "PostgreSQL ledger identity does not match the approved shared ledger."
-            )
-        if database != policy.database:
-            raise CheckConfigurationError(
-                "PostgreSQL current database does not match the approved shared ledger."
-            )
-        if port is not None and port != policy.port:
-            raise CheckConfigurationError(
-                "PostgreSQL server port does not match the approved shared ledger."
-            )
+        verify_ledger_target(
+            postgres_dsn,
+            policy,
+            audit_ledger.ledger_identity,
+        )
 
     def _load_distinct_source_systems(
         *,

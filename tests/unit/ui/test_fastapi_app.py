@@ -54,7 +54,7 @@ def test_run_rejects_source_system_not_returned_by_environment_lookup() -> None:
     engine = _Engine([("CRM",)])
     app = create_scanner_app(
         env_catalog_map={"DEV": "sdcp_dcmc_dev"},
-        postgres_dsn="postgresql://db",
+        audit_ledger_repository=_MemoryLedger(),
         coordinator_factory=lambda _env, _ledger: (_ for _ in ()).throw(
             AssertionError("coordinator must not run")
         ),
@@ -110,7 +110,6 @@ def test_source_systems_are_canonicalized_at_the_fastapi_seam() -> None:
     )
     app = create_scanner_app(
         env_catalog_map={"DEV": "sdcp_dcmc_dev"},
-        postgres_dsn="postgresql://db",
         coordinator_factory=lambda _env, _ledger: (_ for _ in ()).throw(
             AssertionError("coordinator must not run")
         ),

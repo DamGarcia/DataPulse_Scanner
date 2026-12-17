@@ -21,6 +21,7 @@ def test_verify_ledger_target_accepts_matching_dsn() -> None:
     verify_ledger_target(
         "postgresql://scanner:secret@ledger.example.com:5432/datapulse",
         policy,
+        lambda: ("shared-prod", "datapulse", 5432),
     )
 
 
@@ -36,6 +37,7 @@ def test_verify_ledger_target_rejects_wrong_target_without_echoing_dsn() -> None
         verify_ledger_target(
             "postgresql://scanner:secret@localhost:5432/datapulse",
             policy,
+            lambda: ("shared-prod", "datapulse", 5432),
         )
 
     assert "approved shared-ledger target" in str(exc_info.value)

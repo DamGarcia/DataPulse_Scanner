@@ -146,24 +146,29 @@ class PostgresAuditLedgerRepository:
             ) from exc
 
     def set_ledger_identity(self, ledger_id: str) -> None:
-        """Set the stable identity marker for this PostgreSQL ledger."""
+        """Claim an unassigned identity or confirm the existing identity."""
         if not ledger_id or not ledger_id.strip():
             raise CheckConfigurationError("ledger_id must be non-empty.")
+        claimed = False
         try:
             with self._connect() as conn:
                 cur = conn.cursor()
                 try:
                     cur.execute(
                         f"""
-                        INSERT INTO {self.schema_name}.ledger_identity
+                        INSERT INTO {self.schema_name}.ledger_identity AS existing
                             (singleton, ledger_id)
                         VALUES (TRUE, %s)
                         ON CONFLICT (singleton)
                         DO UPDATE SET ledger_id = EXCLUDED.ledger_id,
                                       declared_at = now()
+                        WHERE existing.ledger_id = 'unassigned'
+                           OR existing.ledger_id = EXCLUDED.ledger_id
+                        RETURNING ledger_id
                         """,
                         (ledger_id.strip(),),
                     )
+                    claimed = cur.fetchone() is not None
                     conn.commit()
                 finally:
                     if hasattr(cur, "close"):
@@ -172,13 +177,34 @@ class PostgresAuditLedgerRepository:
             raise CheckExecutionError(
                 "Failed to set PostgreSQL ledger identity."
             ) from exc
+        if not claimed:
+            raise CheckConfigurationError(
+                "PostgreSQL ledger already has a different approved identity."
+            )
 
-    def ledger_identity(self) -> tuple[str, str, int | None]:
-        """Read the stable ledger marker and current server/database identity."""
+    def ledger_identity_state(self) -> tuple[str | None, str, int | None]:
+        """Read the database identity and the marker when its schema is migrated."""
         try:
             with self._connect() as conn:
                 cur = conn.cursor()
                 try:
+                    cur.execute(
+                        "SELECT to_regclass(%s)",
+                        (f"{self.schema_name}.ledger_identity",),
+                    )
+                    relation = cur.fetchone()
+                    if relation is None or relation[0] is None:
+                        cur.execute("SELECT current_database(), inet_server_port()")
+                        row = cur.fetchone()
+                        if not row:
+                            raise CheckExecutionError(
+                                "PostgreSQL server identity is unavailable."
+                            )
+                        return (
+                            None,
+                            str(row[0]).strip(),
+                            int(row[1]) if row[1] is not None else None,
+                        )
                     cur.execute(
                         f"""
                         SELECT i.ledger_id,
@@ -205,6 +231,15 @@ class PostgresAuditLedgerRepository:
             str(row[1]).strip(),
             int(row[2]) if row[2] is not None else None,
         )
+
+    def ledger_identity(self) -> tuple[str, str, int | None]:
+        """Read the stable ledger marker and current server/database identity."""
+        ledger_id, database, port = self.ledger_identity_state()
+        if ledger_id is None:
+            raise CheckExecutionError(
+                "PostgreSQL ledger identity marker is missing."
+            )
+        return ledger_id, database, port
 
     def latest_baseline(
         self,

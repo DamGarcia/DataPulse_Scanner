@@ -45,6 +45,10 @@ The migration command writes this identity marker to the shared ledger:
 datapulse ledger migrate --ledger-policy .\ledger-target.yml --env-file .env
 ```
 
+The policy file must contain exactly the four shown keys, with non-empty string
+values and an integer port. Migration can claim an unassigned ledger identity or
+confirm the same identity; it will not silently reassign an existing ledger.
+
 The UI, `datapulse run`, and profile activation commands verify the resolved DSN
 and ledger identity marker before use:
 

@@ -162,12 +162,16 @@ def migrate_ledger(
         )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR))
     try:
+        policy = load_ledger_target_policy(ledger_policy)
         ledger = PostgresAuditLedgerRepository(postgres_dsn)
+        verify_ledger_target(
+            postgres_dsn,
+            policy,
+            ledger.ledger_identity_state,
+            allow_uninitialized=True,
+        )
         ledger.migrate_schema()
-        if ledger_policy is not None:
-            policy = load_ledger_target_policy(ledger_policy)
-            verify_ledger_target(postgres_dsn, policy)
-            ledger.set_ledger_identity(policy.ledger_id)
+        ledger.set_ledger_identity(policy.ledger_id)
         console.print("[green]✓[/green] PostgreSQL audit ledger migrated.")
     except Exception as exc:
         err_console.print(
@@ -222,20 +226,12 @@ def activate_profile(
                 "Ledger target policy is required to activate a scanner profile."
             )
         ledger = PostgresAuditLedgerRepository(postgres_dsn)
-        if ledger_policy is not None:
-            policy = load_ledger_target_policy(ledger_policy)
-            verify_ledger_target(postgres_dsn, policy)
-            ledger_id, database, port = ledger.ledger_identity()
-            if ledger_id != policy.ledger_id:
-                raise CheckConfigurationError(
-                    "PostgreSQL ledger identity does not match the approved shared ledger."
-                )
-            if database != policy.database or (
-                port is not None and port != policy.port
-            ):
-                raise CheckConfigurationError(
-                    "PostgreSQL server identity does not match the approved shared ledger."
-                )
+        policy = load_ledger_target_policy(ledger_policy)
+        verify_ledger_target(
+            postgres_dsn,
+            policy,
+            ledger.ledger_identity,
+        )
         profile, content_sha256 = load_scanner_profile(profile_path)
         ledger.activate_scanner_profile(
             profile.profile_name,
@@ -369,20 +365,12 @@ def run(
                 "Ledger target policy is required: provide --ledger-policy."
             )
         ledger = PostgresAuditLedgerRepository(postgres_dsn)
-        if ledger_policy is not None:
-            policy = load_ledger_target_policy(ledger_policy)
-            verify_ledger_target(postgres_dsn, policy)
-            ledger_id, database, port = ledger.ledger_identity()
-            if ledger_id != policy.ledger_id:
-                raise CheckConfigurationError(
-                    "PostgreSQL ledger identity does not match the approved shared ledger."
-                )
-            if database != policy.database or (
-                port is not None and port != policy.port
-            ):
-                raise CheckConfigurationError(
-                    "PostgreSQL server identity does not match the approved shared ledger."
-                )
+        policy = load_ledger_target_policy(ledger_policy)
+        verify_ledger_target(
+            postgres_dsn,
+            policy,
+            ledger.ledger_identity,
+        )
 
         primary_database = (
             suite.dataset.database
