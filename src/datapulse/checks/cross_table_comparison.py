@@ -1,8 +1,8 @@
-"""Validates target dataset columns against L3 baseline tables across promotion tiers via SQL pushdown."""
+"""Compare distinct target values against approved baseline relations."""
 
 from __future__ import annotations
 
-import math
+import re
 from collections.abc import Iterable, Mapping
 from difflib import SequenceMatcher
 from typing import Any, Self, cast
@@ -12,9 +12,7 @@ from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
-    CheckValidationError,
 )
-from datapulse.core.check_telemetry import sanitize_text
 from datapulse.core.common import (
     CheckStatus,
     ColumnName,
@@ -22,7 +20,6 @@ from datapulse.core.common import (
     ReasonCode,
     Severity,
 )
-from datapulse.core.schema_baseline import SchemaBaseline
 from datapulse.core.sql_utils import (
     quote_column,
     quote_relation,
@@ -36,47 +33,6 @@ from datapulse.spec.specifications import (
     resolve_promotion_environments,
 )
 
-MAX_FUZZY_REFERENCE_SIZE = 10_000
-
-
-def _int_or_zero(value: Any) -> int:
-    if value is None:
-        return 0
-    try:
-        if math.isnan(value):
-            return 0
-    except TypeError:
-        pass
-    return int(value)
-
-
-def normalize_domain_value(
-    value: Any, *, treat_blank_as_null: bool = True
-) -> str | None:
-    """Normalize a domain value for comparison, optionally treating blanks as null."""
-    if value is None:
-        return None
-    text = str(value).strip()
-    if treat_blank_as_null and text == "":
-        return None
-    return text.casefold()
-
-
-def find_best_match(
-    value: str,
-    candidates: Iterable[str],
-) -> tuple[str | None, float]:
-    """Return the most similar candidate and its similarity score."""
-    best_match: str | None = None
-    best_score = 0.0
-    normalized_value = value.casefold()
-    for candidate in candidates:
-        score = SequenceMatcher(None, normalized_value, candidate.casefold()).ratio()
-        if score > best_score:
-            best_score = score
-            best_match = candidate
-    return best_match, best_score
-
 
 def _quote_for_dialect(identifier: str, dialect: str, *, kind: str = "column") -> str:
     quote_char = "`" if dialect == "databricks" else '"'
@@ -86,7 +42,7 @@ def _quote_for_dialect(identifier: str, dialect: str, *, kind: str = "column") -
 
 
 class CrossTableComparisonCheck(BaseCheck):
-    """Validates target columns against L3 baseline relations across environment promotion chains."""
+    """Compare distinct target values against baseline relations."""
 
     def __init__(
         self,
@@ -97,15 +53,11 @@ class CrossTableComparisonCheck(BaseCheck):
         dedup_key_fields: Iterable[ColumnName],
         metadata_fields: Iterable[ColumnName],
         compare_columns: Iterable[ColumnName] = (),
-        max_mismatch_ratio: float = 0.0,
-        schema_baseline: SchemaBaseline | None = None,
         target_environment: TargetEnvironment | None = None,
         environment_catalogs: Mapping[TargetEnvironment, Identifier] | None = None,
         baseline_schema: Identifier | None = None,
-        fuzzy_tolerance: float = 0.85,
-        include_value_samples: bool = True,
+        fuzzy_tolerance: float = 0.8,
         max_sample_values: int = DEFAULT_MAX_OFFENDING_VALUES,
-        treat_blank_as_null: bool = True,
     ) -> None:
         super().__init__(name=name, severity=severity)
         self.baseline_table: str = (
@@ -118,8 +70,6 @@ class CrossTableComparisonCheck(BaseCheck):
                 (*(str(m) for m in metadata_fields), *(str(c) for c in compare_columns))
             )
         )
-        self.max_mismatch_ratio = max_mismatch_ratio
-        self.schema_baseline = schema_baseline
         self.target_environment = target_environment
         self.environment_catalogs: dict[TargetEnvironment, str] = (
             {env: str(cat).strip() for env, cat in environment_catalogs.items()}
@@ -130,9 +80,7 @@ class CrossTableComparisonCheck(BaseCheck):
             baseline_schema.strip() if isinstance(baseline_schema, str) else None
         )
         self.fuzzy_tolerance = fuzzy_tolerance
-        self.include_value_samples = include_value_samples
         self.max_sample_values = max_sample_values
-        self.treat_blank_as_null = treat_blank_as_null
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
@@ -141,16 +89,7 @@ class CrossTableComparisonCheck(BaseCheck):
                 f"{cls.__name__} expects CrossTableComparisonCheckSpec, "
                 f"got {type(spec).__name__}."
             )
-        cls._validate_runtime_deps(
-            runtime_deps,
-            allowed_keys=frozenset({"schema_baseline"}),
-        )
-        raw_baseline = runtime_deps.get("schema_baseline")
-        if raw_baseline is not None and not isinstance(raw_baseline, SchemaBaseline):
-            raise TypeError(
-                f"{cls.__name__} expects 'schema_baseline' to be SchemaBaseline or None, "
-                f"got {type(raw_baseline).__name__}."
-            )
+        cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -158,45 +97,41 @@ class CrossTableComparisonCheck(BaseCheck):
             dedup_key_fields=spec.dedup_key_fields,
             metadata_fields=spec.metadata_fields,
             compare_columns=spec.compare_columns,
-            max_mismatch_ratio=spec.max_mismatch_ratio,
-            schema_baseline=raw_baseline,
             target_environment=spec.target_environment,
             environment_catalogs=spec.environment_catalogs,
             baseline_schema=spec.baseline_schema,
             fuzzy_tolerance=spec.fuzzy_tolerance,
-            include_value_samples=spec.include_value_samples,
             max_sample_values=spec.max_sample_values,
-            treat_blank_as_null=spec.treat_blank_as_null,
         )
 
     def _resolve_baseline_targets(
-            self, context: QualityGateExecutionContext
-        ) -> list[tuple[str, str]]:
-            """Resolve ordered `(environment_label, relation_identifier)` targets."""
-            target_environment = cast(TargetEnvironment | None, self.target_environment)
-            envs = resolve_promotion_environments(target_environment)
-            if context.dialect != "databricks" or not envs:
-                label = self.target_environment or "LOCAL"
-                relation = (
-                    f"{self.baseline_schema}.{self.baseline_table}"
-                    if self.baseline_schema and "." not in self.baseline_table
-                    else self.baseline_table
+        self, context: QualityGateExecutionContext
+    ) -> list[tuple[str, str]]:
+        """Resolve ordered `(environment_label, relation_identifier)` targets."""
+        target_environment = cast(TargetEnvironment | None, self.target_environment)
+        envs = resolve_promotion_environments(target_environment)
+        if context.dialect != "databricks" or not envs:
+            label = self.target_environment or "LOCAL"
+            relation = (
+                f"{self.baseline_schema}.{self.baseline_table}"
+                if self.baseline_schema and "." not in self.baseline_table
+                else self.baseline_table
+            )
+            return [(label, relation)]
+
+        if "." in self.baseline_table:
+            return [(self.target_environment or "DATABRICKS", self.baseline_table)]
+
+        resolved: list[tuple[str, str]] = []
+        for env in envs:
+            catalog = self.environment_catalogs.get(env)
+            if not catalog:
+                raise CheckConfigurationError(
+                    f"Missing Unity Catalog mapping in 'environment_catalogs' for environment '{env}'."
                 )
-                return [(label, relation)]
-
-            if "." in self.baseline_table:
-                return [(self.target_environment or "DATABRICKS", self.baseline_table)]
-
-            resolved: list[tuple[str, str]] = []
-            for env in envs:
-                catalog = self.environment_catalogs.get(env)
-                if not catalog:
-                    raise CheckConfigurationError(
-                        f"Missing Unity Catalog mapping in 'environment_catalogs' for environment '{env}'."
-                    )
-                schema_name = self.baseline_schema or "data_product"
-                resolved.append((env, f"{catalog}.{schema_name}.{self.baseline_table}"))
-            return resolved
+            schema_name = self.baseline_schema or "data_product"
+            resolved.append((env, f"{catalog}.{schema_name}.{self.baseline_table}"))
+        return resolved
 
     def _validate_config(self) -> None:
         if not self.baseline_table:
@@ -236,14 +171,6 @@ class CrossTableComparisonCheck(BaseCheck):
                 ) from exc
 
         if (
-            isinstance(self.max_mismatch_ratio, bool)
-            or not isinstance(self.max_mismatch_ratio, (int, float))
-            or not (0.0 <= float(self.max_mismatch_ratio) <= 1.0)
-        ):
-            raise CheckConfigurationError(
-                "max_mismatch_ratio must be between 0.0 and 1.0."
-            )
-        if (
             isinstance(self.fuzzy_tolerance, bool)
             or not isinstance(self.fuzzy_tolerance, (int, float))
             or not (0.0 <= float(self.fuzzy_tolerance) <= 1.0)
@@ -262,11 +189,10 @@ class CrossTableComparisonCheck(BaseCheck):
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         self._validate_config()
-        target_rel = context.format_relation()
-        target_columns = context.get_table_columns()
+        context.format_relation()
         baseline_targets = self._resolve_baseline_targets(context)
 
-        for _env_label, relation_name in baseline_targets:
+        for _, relation_name in baseline_targets:
             baseline_rel = _quote_for_dialect(
                 relation_name, context.dialect, kind="relation"
             )
@@ -291,369 +217,445 @@ class CrossTableComparisonCheck(BaseCheck):
                     f"Baseline relation '{relation_name}' does not exist or has no columns."
                 )
 
-            for col in (*self.dedup_key_fields, *self.compare_columns):
-                _quote_for_dialect(col, context.dialect, kind="column")
-                if col not in target_columns:
-                    raise CheckValidationError(
-                        f"Column '{col}' does not exist in target relation '{target_rel}'."
-                    )
-                if col not in baseline_columns:
-                    raise CheckValidationError(
-                        f"Column '{col}' does not exist in baseline relation '{baseline_rel}'."
-                    )
-
-    def _sql_empty_or_null_expr(self, sql_expr: str, dialect: str) -> str:
-        if not self.treat_blank_as_null:
-            return f"({sql_expr} IS NULL)"
-        casted = (
-            f"CAST({sql_expr} AS {'STRING' if dialect == 'databricks' else 'VARCHAR'})"
-        )
-        return f"({sql_expr} IS NULL OR TRIM({casted}) = '')"
-
-    def _column_mismatch_predicate(
+    def _load_distinct_values(
         self,
-        col: str,
-        dialect: str,
-        *,
-        has_schema_baseline: bool,
         context: QualityGateExecutionContext,
-    ) -> tuple[str, str, str]:
-        q_col = _quote_for_dialect(col, dialect)
-        t_expr = f"t.{q_col}"
-        b_expr = f"b.{q_col}"
-        t_empty = self._sql_empty_or_null_expr(t_expr, dialect)
-        b_empty = self._sql_empty_or_null_expr(b_expr, dialect)
-        both_empty = f"({t_empty} AND {b_empty})"
-        null_transition = (
-            f"(({t_empty} AND NOT {b_empty}) OR (NOT {t_empty} AND {b_empty}))"
+        *,
+        relation_sql: str,
+        column: str,
+        relation_label: str,
+    ) -> set[str]:
+        column_sql = _quote_for_dialect(column, context.dialect)
+        cast_type = "STRING" if context.dialect == "databricks" else "VARCHAR"
+        normalized_value = f"TRIM(CAST({column_sql} AS {cast_type}))"
+        query = (
+            f"SELECT DISTINCT {normalized_value} AS val "
+            f"FROM {relation_sql} "
+            f"WHERE {column_sql} IS NOT NULL"
         )
-        value_diff = (
-            f"(NOT {t_empty} AND NOT {b_empty} AND "
-            f"{context.sql_cast_string(t_expr)} <> {context.sql_cast_string(b_expr)})"
-        )
-        predicate = (
-            f"({null_transition} OR {value_diff})"
-            if has_schema_baseline
-            else f"({value_diff} OR (NOT {t_empty} AND {b_empty}))"
-        )
-        return predicate, null_transition, both_empty
+        try:
+            rows = context.con.execute(query).fetchall()
+        except Exception as exc:
+            raise CheckExecutionError(
+                f"Failed to retrieve distinct values for column '{column}' "
+                f"from '{relation_label}'."
+            ) from exc
+        return {str(row[0]).strip() for row in rows if row and row[0] is not None}
 
-    def _collect_column_offending_values(
+    def _request_ids_for_values(
         self,
         context: QualityGateExecutionContext,
         *,
         target_rel: str,
-        baseline_rel: str,
-        join_predicates: str,
-        col: str,
-        col_predicate: str,
-        env_label: str,
-        existing_pairs: dict[tuple[str | None, str | None], dict[str, Any]],
-    ) -> int:
-        """Fetch distinct unapproved `(value_a, value_b)` pairs for one flagged column."""
-        q_col = _quote_for_dialect(col, context.dialect)
-        t_cast = context.sql_cast_string(f"t.{q_col}")
-        b_cast = context.sql_cast_string(f"b.{q_col}")
+        column: str,
+        values: Iterable[str],
+        target_columns: set[str],
+    ) -> dict[str, list[str]]:
+        requested_values = tuple(dict.fromkeys(values))
+        if not requested_values or "request_id" not in target_columns:
+            return {}
 
-        count_query = (
-            f"SELECT COUNT(*) AS distinct_cnt FROM ("
-            f"SELECT DISTINCT {t_cast} AS value_a, {b_cast} AS value_b "
-            f"FROM {target_rel} AS t "
-            f"INNER JOIN {baseline_rel} AS b ON {join_predicates} "
-            f"WHERE {col_predicate}"
-            f") sub"
+        column_sql = _quote_for_dialect(column, context.dialect)
+        request_id_sql = _quote_for_dialect("request_id", context.dialect)
+        cast_type = "STRING" if context.dialect == "databricks" else "VARCHAR"
+        normalized_value = f"TRIM(CAST({column_sql} AS {cast_type}))"
+        quoted_values = ", ".join(
+            "'" + value.replace("'", "''") + "'" for value in requested_values
         )
-        sample_query = (
-            f"SELECT DISTINCT {t_cast} AS value_a, {b_cast} AS value_b "
-            f"FROM {target_rel} AS t "
-            f"INNER JOIN {baseline_rel} AS b ON {join_predicates} "
-            f"WHERE {col_predicate} "
-            f"LIMIT {self.max_sample_values}"
+        distinct_query = (
+            f"SELECT DISTINCT {normalized_value} AS val, "
+            f"CAST({request_id_sql} AS {cast_type}) AS rid "
+            f"FROM {target_rel} "
+            f"WHERE {column_sql} IS NOT NULL "
+            f"AND {request_id_sql} IS NOT NULL "
+            f"AND {normalized_value} IN ({quoted_values})"
+        )
+        query = (
+            "SELECT val, rid FROM ("
+            "SELECT val, rid, ROW_NUMBER() OVER (PARTITION BY val ORDER BY rid) AS rn "
+            f"FROM ({distinct_query}) AS distinct_request_ids"
+            ") AS ranked_request_ids WHERE rn <= 30"
         )
         try:
-            count_df = context.execute_sql_query(count_query)
-            sample_df = context.execute_sql_query(sample_query)
+            rows = context.con.execute(query).fetchall()
         except Exception as exc:
             raise CheckExecutionError(
-                f"Failed to retrieve offending values for column '{col}' in '{self.name}': {exc}"
+                f"Failed to retrieve request identifiers for column '{column}'."
             ) from exc
 
-        distinct_cnt = (
-            _int_or_zero(count_df.iloc[0].to_dict().get("distinct_cnt"))
-            if not count_df.empty
-            else 0
-        )
-
-        baseline_candidates: list[str] = []
-        for _, s_row in sample_df.iterrows():
-            raw_b = s_row.get("value_b")
-            if raw_b is not None:
-                b_clean = sanitize_text(str(raw_b), max_len=256)
-                if b_clean.strip() and b_clean not in baseline_candidates:
-                    baseline_candidates.append(b_clean)
-
-        for _, s_row in sample_df.iterrows():
-            raw_a = s_row.get("value_a")
-            raw_b = s_row.get("value_b")
-            val_a = None if raw_a is None else sanitize_text(str(raw_a), max_len=256)
-            val_b = None if raw_b is None else sanitize_text(str(raw_b), max_len=256)
-            pair_key = (val_a, val_b)
-            if (
-                pair_key in existing_pairs
-                or len(existing_pairs) >= self.max_sample_values
-            ):
+        request_ids: dict[str, set[str]] = {}
+        for row in rows:
+            if not row or row[0] is None or row[1] is None:
                 continue
+            request_ids.setdefault(str(row[0]).strip(), set()).add(str(row[1]))
+        return {
+            value: sorted(request_ids.get(value, set())) for value in requested_values
+        }
 
-            similarity: float | None = None
-            suggested_match: str | None = None
-            if val_a is not None and val_b is not None:
-                similarity = round(
-                    SequenceMatcher(None, val_a.casefold(), val_b.casefold()).ratio(),
-                    3,
+    @staticmethod
+    def _standalone_value_issues(value: str) -> list[str]:
+        issues: list[str] = []
+        if "  " in value:
+            issues.append("Contains double space")
+        if value != value.strip():
+            issues.append("Leading/trailing whitespace")
+        if re.search(r"[\u2013\u2014\u2018\u2019\u201c\u201d\u00ae\u00a0]", value):
+            issues.append("Special unicode characters")
+        if re.search(r"[a-z] [a-z]", value) and len(value) > 20:
+            parts = value.split()
+            for index in range(len(parts) - 1):
+                combined = parts[index] + parts[index + 1]
+                if combined.isalpha() and len(combined) > 5:
+                    issues.append(
+                        f'Possible OCR line-break: "{parts[index]} {parts[index + 1]}"'
+                    )
+                    break
+        if value.endswith("...") or value.endswith("-"):
+            issues.append("Value appears truncated")
+        return issues
+
+    @staticmethod
+    def _diagnose_new_value(value: str, field: str) -> str:
+        notes: list[str] = []
+        trimmed = value.strip()
+        if re.search(r"[a-z] [a-z]", trimmed) and len(trimmed) > 5:
+            parts = trimmed.split()
+            for index in range(len(parts) - 1):
+                combined = parts[index] + parts[index + 1]
+                if combined.isalpha() and len(combined) > 5:
+                    notes.append(
+                        f'OCR line-break: "{parts[index]} {parts[index + 1]}" '
+                        f'likely "{combined}"'
+                    )
+                    break
+        if re.search(r"\dpm\b", trimmed) or trimmed.endswith("pm"):
+            notes.append('Possible OCR misread: "pm" should be "um" (micrometer)')
+        if field == "acceptance_criteria":
+            has_operator = bool(re.search(r"[<>=]|NMT|NLT|Not more|Not less", trimmed))
+            has_number = bool(re.search(r"\d", trimmed))
+            if not has_operator and not has_number and len(trimmed) > 3:
+                notes.append(
+                    "Likely field swap: value has no numeric limit/operator - "
+                    "may be test name"
                 )
-            elif (
-                val_a is not None
-                and baseline_candidates
-                and len(baseline_candidates) <= MAX_FUZZY_REFERENCE_SIZE
-            ):
-                match, score = find_best_match(val_a, baseline_candidates)
-                if match is not None and score >= self.fuzzy_tolerance:
-                    suggested_match = sanitize_text(match, max_len=256)
-                    similarity = round(score, 3)
+            elif has_number and not has_operator and len(trimmed) < 10:
+                notes.append("Possible field swap: looks like a test component value")
+        if trimmed.endswith("...") or trimmed.endswith("-"):
+            notes.append("Value appears truncated")
+        if not notes:
+            notes.append("New value not found in approved baseline")
+        return " | ".join(notes)
 
-            existing_pairs[pair_key] = {
-                "value_a": val_a,
-                "value_b": val_b,
-                "environment": env_label,
-                "similarity": similarity,
-                "suggested_match": suggested_match,
-            }
-
-        return distinct_cnt
-
-    def run_check(
+    def _run_distinct_value_comparison(
         self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
-        self._validate_config()
         target_rel = context.format_relation()
+        target_columns = set(context.get_table_columns())
         baseline_targets = self._resolve_baseline_targets(context)
-        join_predicates = " AND ".join(
-            f"t.{_quote_for_dialect(k, context.dialect)} = b.{_quote_for_dialect(k, context.dialect)}"
-            for k in self.dedup_key_fields
-        )
-        has_schema_baseline = self.schema_baseline is not None
-        metadata_set = set(self.metadata_fields)
-
-        column_breakdown: dict[str, dict[str, Any]] = {
-            col: {
-                "role": "METADATA" if col in metadata_set else "COMPARE",
-                "mismatched_rows": 0,
-                "null_transition_rows": 0,
-                "approved_empty_rows": 0,
-                "offending_values": [],
-                "total_found": 0,
-                "truncated": False,
-            }
-            for col in self.compare_columns
-        }
-        per_column_pairs: dict[
-            str, dict[tuple[str | None, str | None], dict[str, Any]]
-        ] = {col: {} for col in self.compare_columns}
-
-        total_joined_rows = 0
-        total_mismatched_rows = 0
-        total_null_transitions = 0
-        total_approved_empty = 0
-        environment_summaries: list[dict[str, Any]] = []
+        baseline_relations: list[tuple[str, str, set[str]]] = []
 
         for env_label, relation_name in baseline_targets:
             baseline_rel = _quote_for_dialect(
                 relation_name, context.dialect, kind="relation"
             )
-            select_parts: list[str] = ["COUNT(*) AS total_joined_rows"]
-            mismatch_conditions: list[str] = []
-            col_predicates: dict[str, str] = {}
-
-            for idx, col in enumerate(self.compare_columns):
-                predicate, null_transition, both_empty = (
-                    self._column_mismatch_predicate(
-                        col,
-                        context.dialect,
-                        has_schema_baseline=has_schema_baseline,
-                        context=context,
-                    )
-                )
-                col_predicates[col] = predicate
-                col_mismatch_expr = f"CASE WHEN {predicate} THEN 1 ELSE 0 END"
-                col_null_trans_expr = (
-                    f"CASE WHEN {null_transition} THEN 1 ELSE 0 END"
-                    if has_schema_baseline
-                    else "0"
-                )
-                col_approved_empty_expr = (
-                    f"CASE WHEN {both_empty} THEN 1 ELSE 0 END"
-                    if not has_schema_baseline
-                    else "0"
-                )
-                mismatch_conditions.append(f"({col_mismatch_expr}) = 1")
-                select_parts.extend(
-                    [
-                        f"SUM({col_mismatch_expr}) AS col_mismatch_{idx}",
-                        f"SUM({col_null_trans_expr}) AS col_null_trans_{idx}",
-                        f"SUM({col_approved_empty_expr}) AS col_approved_empty_{idx}",
-                    ]
-                )
-
-            any_mismatch_sql = " OR ".join(mismatch_conditions)
-            select_parts.append(
-                f"SUM(CASE WHEN ({any_mismatch_sql}) THEN 1 ELSE 0 END) AS mismatched_rows"
-            )
-            query = (
-                f"SELECT {', '.join(select_parts)} "
-                f"FROM {target_rel} AS t "
-                f"INNER JOIN {baseline_rel} AS b ON {join_predicates}"
-            )
-
             try:
-                df_agg = context.execute_sql_query(query)
-            except CheckExecutionError:
-                raise
+                baseline_rows = context.engine.execute(
+                    f"DESCRIBE {baseline_rel}"
+                ).fetchall()
             except Exception as exc:
                 raise CheckExecutionError(
-                    f"Cross-table comparison query failed for '{self.name}' ({env_label}): {exc}"
+                    f"Baseline relation '{relation_name}' could not be inspected."
                 ) from exc
+            baseline_columns = {
+                str(row[0]).strip()
+                for row in baseline_rows
+                if row and row[0] and not str(row[0]).startswith("#")
+            }
+            if not baseline_columns:
+                raise CheckExecutionError(
+                    f"Baseline relation '{relation_name}' does not exist or has no columns."
+                )
+            baseline_relations.append((env_label, relation_name, baseline_columns))
 
-            row = df_agg.iloc[0].to_dict() if not df_agg.empty else {}
-            env_joined = _int_or_zero(row.get("total_joined_rows"))
-            env_mismatched = _int_or_zero(row.get("mismatched_rows"))
-            total_joined_rows += env_joined
-            total_mismatched_rows += env_mismatched
+        fields = tuple(
+            dict.fromkeys(
+                (
+                    *self.dedup_key_fields,
+                    *self.metadata_fields,
+                    *self.compare_columns,
+                )
+            )
+        )
+        metadata_fields = set(self.metadata_fields)
+        field_results: list[dict[str, Any]] = []
+        column_breakdown: dict[str, dict[str, Any]] = {}
+        fuzzy_near_matches: dict[str, dict[str, Any]] = {}
 
-            environment_summaries.append(
-                {
-                    "environment": env_label,
-                    "baseline_relation": relation_name,
-                    "joined_rows": env_joined,
-                    "mismatched_rows": env_mismatched,
-                    "mismatch_ratio": (
-                        0.0
-                        if env_joined == 0
-                        else round(env_mismatched / env_joined, 4)
-                    ),
-                }
+        for field in fields:
+            approved_values: set[str] = set()
+            for _, relation_name, baseline_columns in baseline_relations:
+                if field not in baseline_columns:
+                    continue
+                baseline_rel = _quote_for_dialect(
+                    relation_name, context.dialect, kind="relation"
+                )
+                approved_values.update(
+                    self._load_distinct_values(
+                        context,
+                        relation_sql=baseline_rel,
+                        column=field,
+                        relation_label=relation_name,
+                    )
+                )
+
+            unapproved_values = (
+                self._load_distinct_values(
+                    context,
+                    relation_sql=target_rel,
+                    column=field,
+                    relation_label="target",
+                )
+                if field in target_columns
+                else set()
+            )
+            sorted_approved = sorted(approved_values)
+            sorted_unapproved = sorted(unapproved_values)
+            field_type = (
+                "METADATA"
+                if field in metadata_fields
+                else "DEDUP KEY"
+                if field in self.dedup_key_fields
+                else "COMPARE"
+            )
+            exact_matches: list[str] = []
+            fuzzy_matches: list[dict[str, Any]] = []
+            new_values: list[dict[str, Any]] = []
+            standalone_issues: list[dict[str, Any]] = []
+
+            if not unapproved_values:
+                field_status = "SKIP"
+            elif not approved_values:
+                for value in sorted_unapproved:
+                    issues = self._standalone_value_issues(value)
+                    if issues:
+                        standalone_issues.append(
+                            {
+                                "unapproved": value,
+                                "best_candidate": None,
+                                "best_score": 0,
+                                "diagnosis": " | ".join(issues),
+                            }
+                        )
+                field_status = "WARN" if standalone_issues else "SKIP"
+            else:
+                for value in sorted_unapproved:
+                    if value in approved_values:
+                        exact_matches.append(value)
+                        continue
+
+                    best_candidate: str | None = None
+                    best_score = 0
+                    for approved_value in sorted_approved:
+                        score = int(
+                            SequenceMatcher(
+                                None, value.lower(), approved_value.lower()
+                            ).ratio()
+                            * 100
+                        )
+                        if score > best_score:
+                            best_score = score
+                            best_candidate = approved_value
+
+                    if best_candidate is not None and (
+                        best_score / 100.0 >= self.fuzzy_tolerance
+                    ):
+                        fuzzy_matches.append(
+                            {
+                                "unapproved": value,
+                                "approved_match": best_candidate,
+                                "score": best_score,
+                            }
+                        )
+                    else:
+                        new_values.append(
+                            {
+                                "unapproved": value,
+                                "best_candidate": None,
+                                "best_score": best_score,
+                                "diagnosis": self._diagnose_new_value(value, field),
+                            }
+                        )
+
+                if new_values:
+                    field_status = "FAIL"
+                elif fuzzy_matches:
+                    field_status = "WARN"
+                else:
+                    field_status = "PASS"
+
+            id_values = [
+                item["unapproved"]
+                for item in (*fuzzy_matches[:10], *new_values[:10], *standalone_issues)
+            ]
+            request_ids_by_value = self._request_ids_for_values(
+                context,
+                target_rel=target_rel,
+                column=field,
+                values=id_values,
+                target_columns=target_columns,
             )
 
-            for idx, col in enumerate(self.compare_columns):
-                c_mismatch = _int_or_zero(row.get(f"col_mismatch_{idx}"))
-                c_null_trans = _int_or_zero(row.get(f"col_null_trans_{idx}"))
-                c_approved_empty = _int_or_zero(row.get(f"col_approved_empty_{idx}"))
-
-                column_breakdown[col]["mismatched_rows"] += c_mismatch
-                column_breakdown[col]["null_transition_rows"] += c_null_trans
-                column_breakdown[col]["approved_empty_rows"] += c_approved_empty
-                total_null_transitions += c_null_trans
-                total_approved_empty += c_approved_empty
-
-                if c_mismatch > 0 and self.include_value_samples:
-                    found_in_env = self._collect_column_offending_values(
-                        context,
-                        target_rel=target_rel,
-                        baseline_rel=baseline_rel,
-                        join_predicates=join_predicates,
-                        col=col,
-                        col_predicate=col_predicates[col],
-                        env_label=env_label,
-                        existing_pairs=per_column_pairs[col],
-                    )
-                    column_breakdown[col]["total_found"] += found_in_env
-
-        fuzzy_diagnostics: dict[str, dict[str, Any]] = {}
-        mismatch_samples: list[dict[str, Any]] = []
-
-        for col in self.compare_columns:
-            entries = list(per_column_pairs[col].values())[: self.max_sample_values]
-            total_found = max(column_breakdown[col]["total_found"], len(entries))
-            column_breakdown[col]["total_found"] = total_found
-            column_breakdown[col]["truncated"] = total_found > len(entries)
-            column_breakdown[col]["offending_values"] = entries
-
-            for entry in entries:
-                if len(mismatch_samples) < self.max_sample_values:
-                    mismatch_samples.append(
-                        {
-                            "column": col,
-                            "value_a": entry["value_a"],
-                            "value_b": entry["value_b"],
-                            "environment": entry["environment"],
-                            "similarity": entry["similarity"],
-                        }
-                    )
-                val_a = entry["value_a"]
-                suggested = entry["suggested_match"] or entry["value_b"]
-                sim = entry["similarity"]
-                if (
-                    val_a is not None
-                    and suggested is not None
-                    and sim is not None
-                    and sim >= self.fuzzy_tolerance
-                    and val_a not in fuzzy_diagnostics
-                ):
-                    fuzzy_diagnostics[val_a] = {
-                        "column": col,
-                        "suggested_match": suggested,
-                        "similarity": sim,
+            reported_fuzzy = [
+                {
+                    **item,
+                    "request_ids": request_ids_by_value.get(item["unapproved"], []),
+                }
+                for item in fuzzy_matches[:10]
+            ]
+            reported_new = [
+                {
+                    **item,
+                    "request_ids": request_ids_by_value.get(item["unapproved"], []),
+                }
+                for item in new_values[:10]
+            ]
+            reported_standalone = [
+                {
+                    **item,
+                    "request_ids": request_ids_by_value.get(item["unapproved"], []),
+                }
+                for item in standalone_issues
+            ]
+            field_request_ids = sorted(
+                {
+                    request_id
+                    for ids in request_ids_by_value.values()
+                    for request_id in ids
+                }
+            )
+            offending_values = (
+                [
+                    {
+                        "value_a": item["unapproved"],
+                        "value_b": item["approved_match"],
+                        "environment": None,
+                        "similarity": item["score"] / 100.0,
+                        "request_ids": item["request_ids"],
                     }
+                    for item in reported_fuzzy
+                ]
+                + [
+                    {
+                        "value_a": item["unapproved"],
+                        "value_b": item["best_candidate"],
+                        "environment": None,
+                        "similarity": item["best_score"] / 100.0,
+                        "request_ids": item["request_ids"],
+                    }
+                    for item in reported_new
+                ]
+                + [
+                    {
+                        "value_a": item["unapproved"],
+                        "value_b": None,
+                        "environment": None,
+                        "similarity": None,
+                        "request_ids": item["request_ids"],
+                    }
+                    for item in reported_standalone
+                ]
+            )
+            details = {
+                "exact": exact_matches[:5],
+                "fuzzy": reported_fuzzy,
+                "new": reported_new or reported_standalone,
+            }
+            field_result = {
+                "field": field,
+                "field_type": field_type,
+                "approved_distinct": len(approved_values),
+                "unapproved_distinct": len(unapproved_values),
+                "exact_matches": len(exact_matches),
+                "new_values": (
+                    len(standalone_issues) if not approved_values else len(new_values)
+                ),
+                "fuzzy_matches": len(fuzzy_matches),
+                "no_match": len(new_values),
+                "status": field_status,
+                "request_ids": field_request_ids,
+                "details": details,
+            }
+            field_results.append(field_result)
+            column_breakdown[field] = {
+                "role": field_type,
+                "status": field_status,
+                "approved_distinct": len(approved_values),
+                "unapproved_distinct": len(unapproved_values),
+                "exact_matches": len(exact_matches),
+                "fuzzy_matches": len(fuzzy_matches),
+                "new_values": field_result["new_values"],
+                "no_match": len(new_values),
+                "offending_values": offending_values[: self.max_sample_values],
+                "total_found": len(fuzzy_matches)
+                + len(new_values)
+                + len(standalone_issues),
+                "truncated": len(offending_values) > self.max_sample_values,
+            }
+            for item in reported_fuzzy:
+                fuzzy_near_matches[item["unapproved"]] = {
+                    "column": field,
+                    "suggested_match": item["approved_match"],
+                    "similarity": item["score"] / 100.0,
+                }
 
-        mismatch_ratio = (
-            0.0 if total_joined_rows == 0 else total_mismatched_rows / total_joined_rows
-        )
-
+        status_counts = {
+            status: sum(1 for result in field_results if result["status"] == status)
+            for status in ("PASS", "WARN", "FAIL", "SKIP")
+        }
+        new_value_count = sum(result["no_match"] for result in field_results)
+        fuzzy_match_count = sum(result["fuzzy_matches"] for result in field_results)
+        exact_match_count = sum(result["exact_matches"] for result in field_results)
         metrics: dict[str, Any] = {
             "target_environment": self.target_environment,
-            "environments_evaluated": [env for env, _ in baseline_targets],
-            "environment_summaries": environment_summaries,
+            "environments_evaluated": [env for env, _, _ in baseline_relations],
             "baseline_table": self.baseline_table,
             "dedup_key_fields": list(self.dedup_key_fields),
             "metadata_fields": list(self.metadata_fields),
-            "baseline_present": has_schema_baseline,
-            "baseline_version": (
-                self.schema_baseline.version
-                if self.schema_baseline is not None
-                else None
-            ),
-            "total_joined_rows": total_joined_rows,
-            "matched_rows": max(0, total_joined_rows - total_mismatched_rows),
-            "mismatched_rows": total_mismatched_rows,
-            "mismatch_ratio": round(mismatch_ratio, 4),
-            "null_transition_count": total_null_transitions,
-            "approved_empty_count": total_approved_empty,
-            "max_offending_values_per_column": self.max_sample_values,
+            "fuzzy_tolerance": self.fuzzy_tolerance,
+            "field_count": len(field_results),
+            "status_counts": status_counts,
+            "exact_match_count": exact_match_count,
+            "fuzzy_match_count": fuzzy_match_count,
+            "new_value_count": new_value_count,
+            "field_results": field_results,
             "column_breakdown": column_breakdown,
-            "fuzzy_near_matches": fuzzy_diagnostics,
+            "fuzzy_near_matches": fuzzy_near_matches,
         }
-        if self.include_value_samples:
-            metrics["mismatch_samples"] = mismatch_samples
-
-        if total_joined_rows == 0:
+        if any(result["status"] == "FAIL" for result in field_results):
             return (
-                CheckStatus.PASSED,
-                None,
-                f"Cross-table comparison for '{self.name}' found 0 joined rows.",
-                metrics,
-            )
-        if mismatch_ratio <= self.max_mismatch_ratio:
-            return (
-                CheckStatus.PASSED,
-                None,
-                f"Cross-table comparison for '{self.name}' passed within mismatch threshold.",
+                CheckStatus.FAILED,
+                ReasonCode.UNAPPROVED_VALUE_FOUND,
+                (
+                    f"Found {new_value_count} unapproved value(s) across "
+                    f"{status_counts['FAIL']} field(s); "
+                    f"{fuzzy_match_count} fuzzy match(es) are warnings."
+                ),
                 metrics,
             )
         return (
-            CheckStatus.FAILED,
-            ReasonCode.UNAPPROVED_VALUE_FOUND,
+            CheckStatus.PASSED,
+            None,
             (
-                f"Found {total_mismatched_rows} mismatched row(s) across "
-                f"{total_joined_rows} joined row(s) in '{self.name}'."
+                f"Cross-table value comparison completed: "
+                f"{status_counts['WARN']} warning field(s), "
+                f"{status_counts['SKIP']} skipped field(s), "
+                f"{status_counts['PASS']} passing field(s)."
             ),
             metrics,
         )
+
+    def run_check(
+        self, context: QualityGateExecutionContext
+    ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+        self._validate_config()
+        return self._run_distinct_value_comparison(context)
