@@ -166,6 +166,60 @@ def test_explicit_schema_migration_executes_postgres_ddl_and_commits() -> None:
     assert conn.commits == 3
 
 
+def test_set_ledger_identity_claims_or_confirms_identity() -> None:
+    conn = _Connection()
+    conn.cur._fetch = deque([("shared-prod",)])
+    repo = PostgresAuditLedgerRepository(
+        "postgresql://db",
+        connection_factory=lambda _dsn: conn,
+    )
+
+    repo.set_ledger_identity("shared-prod")
+
+    sql = conn.cur.calls[0][0]
+    assert "existing.ledger_id = 'unassigned'" in sql
+    assert "existing.ledger_id = EXCLUDED.ledger_id" in sql
+    assert "RETURNING ledger_id" in sql
+    assert conn.commits == 1
+
+
+def test_set_ledger_identity_rejects_reassignment() -> None:
+    conn = _Connection()
+    repo = PostgresAuditLedgerRepository(
+        "postgresql://db",
+        connection_factory=lambda _dsn: conn,
+    )
+
+    with pytest.raises(CheckConfigurationError, match="different approved identity"):
+        repo.set_ledger_identity("shared-prod")
+
+    assert conn.commits == 1
+
+
+def test_ledger_identity_state_reads_server_before_identity_migration() -> None:
+    conn = _Connection()
+    conn.cur._fetch = deque([(None,), ("datapulse", 5432)])
+    repo = PostgresAuditLedgerRepository(
+        "postgresql://db",
+        connection_factory=lambda _dsn: conn,
+    )
+
+    assert repo.ledger_identity_state() == (None, "datapulse", 5432)
+
+
+def test_ledger_identity_reads_live_postgres_identity() -> None:
+    conn = _Connection()
+    conn.cur._fetch = deque(
+        [("datapulse_audit.ledger_identity",), ("shared-prod", "datapulse", 5432)]
+    )
+    repo = PostgresAuditLedgerRepository(
+        "postgresql://db",
+        connection_factory=lambda _dsn: conn,
+    )
+
+    assert repo.ledger_identity() == ("shared-prod", "datapulse", 5432)
+
+
 def test_active_profile_hash_is_loaded_from_postgres() -> None:
     conn = _Connection()
     conn.cur._fetch = deque([("a" * 64,)])
