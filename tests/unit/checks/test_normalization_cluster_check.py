@@ -9,14 +9,14 @@ Verifies:
     - Schema defaults, aliases, immutability, and unknown-field rejection.
     - Dataset sample-size defaults, valid boundaries, and invalid value rejection.
     - Runtime enforcement of sample-size limits and source projection constraints.
-    - Unicode NFKC normalization, case folding, and punctuation and whitespace handling.
+    - ASCII alphanumeric normalization, case folding, and punctuation and whitespace handling.
     - DuckDB registration of table-backed and query-backed datasets.
     - SQL execution policy enforcement for developer-authored queries.
     - Source table validation and registered-view column and row exposure.
     - Runtime-context integration with source-registered views and DuckDB relations.
     - Missing relation handling during runtime schema inspection.
     - Detection of normalization clusters and successful evaluation without clusters.
-    - Per-column offending value extraction, outlier retention, caps, and truncation flags.
+    - Per-column offending value extraction, false-positive filtering, caps, and truncation flags.
     - Handling of null, blank, empty-normalized, and oversized values.
     - Distinct-value cardinality threshold enforcement.
     - Multi-column evaluation and optional cluster-value reporting.
@@ -52,7 +52,6 @@ from datapulse.context.sources.duckdb_source import (
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
-    CheckValidationError,
 )
 from datapulse.core.common import CheckStatus
 from datapulse.core.events import (
@@ -114,7 +113,7 @@ def make_check_spec(
     include_cluster_values: bool = False,
     max_offending_values: int = DEFAULT_MAX_OFFENDING_VALUES,
     min_similarity_ratio: float = 0.7,
-    max_distinct_threshold: int = 2_000,
+    max_distinct_threshold: int | None = None,
 ) -> ClusterDetectionCheckSpec:
     return ClusterDetectionCheckSpec(
         type="cluster_detection",
@@ -359,6 +358,11 @@ class TestConstruction:
 
         assert check.max_distinct_threshold == 2
 
+    def test_distinct_threshold_is_unlimited_by_default(self):
+        check = NormalizationClusterCheck(columns=("company_name",))
+
+        assert check.max_distinct_threshold is None
+
 
 # ============================================================================
 # 2. Check specification validation and from_spec
@@ -381,6 +385,9 @@ class TestCheckSpecification:
         assert spec.max_offending_values == 15
         assert spec.min_similarity_ratio == 0.85
         assert spec.max_distinct_threshold == 750
+
+    def test_distinct_limit_is_unset_by_default(self):
+        assert make_check_spec().max_distinct_threshold is None
 
     def test_rejects_empty_columns(self):
         with pytest.raises(ValidationError):
@@ -564,10 +571,10 @@ class TestNormalizationAlgorithms:
     @pytest.mark.parametrize(
         ("raw_value", "expected"),
         [
-            ("Acme, Inc.", "acme inc"),
-            (" ACME   INC ", "acme inc"),
-            ("Acme_Inc", "acme inc"),
-            ("ＡＣＭＥ", "acme"),
+            ("Acme, Inc.", "acmeinc"),
+            (" ACME   INC ", "acmeinc"),
+            ("Acme_Inc", "acmeinc"),
+            ("ＡＣＭＥ", ""),
             ("", ""),
             ("   ", ""),
             ("!!!", ""),
@@ -586,8 +593,11 @@ class TestNormalizationAlgorithms:
             check._normalize_key("North West Supply")
         )
 
-    def test_normalization_uses_unicode_nfkc(self, check):
-        assert check._normalize_key("ＡＢＣ") == "abc"
+    def test_normalization_strips_non_ascii_characters(self, check):
+        assert check._normalize_key("ＡＢＣ") == ""
+
+    def test_normalization_removes_word_boundaries(self, check):
+        assert check._normalize_key("A B") == check._normalize_key("AB")
 
 
 # ============================================================================
@@ -776,10 +786,9 @@ class TestEvaluation:
         assert offending["value_a"] == "Acme, Inc."
         assert offending["value_b"] == "ACME Inc"
 
-    def test_retains_low_similarity_outlier_variants_in_offending_values(
+    def test_drops_whole_cluster_when_any_pair_is_below_threshold(
         self, con, dataset_spec
     ):
-        # Canonical value ("Alpha Corp") has 2 rows; "alpha-corp" has 1 row and low similarity.
         create_source_table(
             con,
             rows=[
@@ -796,15 +805,35 @@ class TestEvaluation:
 
         status, _, _, metrics = check.run_check(context)
 
-        assert status is CheckStatus.FAILED
+        assert status is CheckStatus.PASSED
         col_metrics = metrics["per_column"]["company_name"]
-        assert col_metrics["cluster_count"] == 1
-        assert col_metrics["total_found"] == 1
-        assert len(col_metrics["offending_values"]) == 1
-        entry = col_metrics["offending_values"][0]
-        assert entry["value_a"] == "alpha-corp"
-        assert entry["value_b"] == "Alpha Corp"
-        assert entry["is_outlier"] is True
+        assert col_metrics["cluster_count"] == 0
+        assert col_metrics["total_found"] == 0
+        assert col_metrics["offending_values"] == []
+
+    def test_compares_every_pair_not_only_the_canonical_variant(
+        self, con, dataset_spec
+    ):
+        canonical = "abcdefghijklmnopqrst"
+        variant_a = "abcde----------fghijklmnopqrst"
+        variant_b = "abcdefghijklmno----------pqrst"
+        create_source_table(
+            con,
+            rows=[
+                (canonical,),
+                (canonical,),
+                (canonical,),
+                (variant_a,),
+                (variant_b,),
+            ],
+        )
+        context = build_context(con, dataset=dataset_spec)
+        check = NormalizationClusterCheck(columns=("company_name",))
+
+        status, _, _, metrics = check.run_check(context)
+
+        assert status is CheckStatus.PASSED
+        assert metrics["per_column"]["company_name"]["cluster_count"] == 0
 
     def test_caps_offending_values_per_column_and_sets_truncated_flag(
         self, con, dataset_spec
@@ -950,6 +979,21 @@ class TestEvaluation:
 
         with pytest.raises(CheckExecutionError):
             check.run_check(context)
+
+    def test_default_check_handles_more_than_two_thousand_distinct_values(
+        self, con, dataset_spec
+    ):
+        create_source_table(
+            con,
+            rows=[(f"Vendor {index}",) for index in range(2_001)],
+        )
+        context = build_context(con, dataset=dataset_spec)
+        check = NormalizationClusterCheck(columns=("company_name",))
+
+        status, _, _, metrics = check.run_check(context)
+
+        assert status is CheckStatus.PASSED
+        assert metrics["per_column"]["company_name"]["unique_values_inspected"] == 2_001
 
     def test_excludes_configured_columns(self, con):
         create_source_table(
@@ -1172,8 +1216,7 @@ class TestStandardEventLogging:
         check = NormalizationClusterCheck(columns=("missing_column",))
 
         with caplog.at_level(logging.DEBUG):
-            with pytest.raises(CheckValidationError):
-                check.pre_check(context)
+            check.pre_check(context)
 
         records = event_records(
             caplog,
@@ -1182,6 +1225,9 @@ class TestStandardEventLogging:
 
         assert records
         assert structured_field(records[0], ClusterLogField.COLUMN) == "missing_column"
+        _, _, _, metrics = check.run_check(context)
+        assert metrics["columns_evaluated"] == []
+        assert metrics["columns_skipped"] == {"missing_column": "column_not_found"}
 
     def test_oversized_value_event_contains_original_length(
         self,
