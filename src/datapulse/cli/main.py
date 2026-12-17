@@ -76,11 +76,11 @@ def _to_posix(code: ExitCode) -> int:
 
 def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
     """Print run metadata, per-check results, and persisted artifact paths."""
-    run: Run = outcome.run
+    run_result: Run = outcome.run
     table = Table(
         title=(
-            f"Suite: {run.suite_name}  ·  Dataset: {run.dataset_name}  ·  "
-            f"Run: {run.run_id}"
+            f"Suite: {run_result.suite_name}  ·  Dataset: {run_result.dataset_name}  ·  "
+            f"Run: {run_result.run_id}"
         )
     )
     for column in ("Check", "Severity", "Status", "Reason", "ms"):
@@ -90,7 +90,7 @@ def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
         str,
         tuple[CheckResult | None, list[tuple[str, CheckResult]]],
     ] = {}
-    for result in run.results:
+    for result in run_result.results:
         role = result.metrics.get("scan_relation_role")
 
         if role == "approved":
@@ -115,6 +115,7 @@ def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
             )
         )
 
+    relation_order = {"baseline relation": 0, "target relation": 1}
     for logical_name, (header, relations) in logical_groups.items():
         if relations:
             table.add_row(
@@ -124,7 +125,6 @@ def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
                 "-",
                 "-",
             )
-            relation_order = {"baseline relation": 0, "target relation": 1}
             for relation_row in sorted(
                 relations,
                 key=lambda row: relation_order[row[0]],
@@ -139,6 +139,8 @@ def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
                     str(result.duration_ms),
                 )
         else:
+            if header is None:
+                continue
             style = _STATUS_STYLE[header.status]
             table.add_row(
                 header.check_name,
@@ -149,7 +151,7 @@ def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
             )
     console.print(table)
 
-    skipped = planned_checks - len(run.results)
+    skipped = planned_checks - len(run_result.results)
     if skipped > 0:
         console.print(
             f"[yellow]{skipped} of {planned_checks} checks were NOT executed "
