@@ -1,181 +1,383 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>DataPulse Health Report - {{ suite_name }}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root { color-scheme: light; font-family: Arial, sans-serif; color: #172343; background: #f0f2f6; }
+        * { box-sizing: border-box; }
+        body { margin: 0; padding: 20px; font-size: 14px; line-height: 1.5; }
+        main { max-width: 1600px; margin: auto; }
+        h1, h2, p { margin: 0; }
+        h1 { font-size: clamp(1.45rem, 3vw, 2rem); line-height: 1.2; overflow-wrap: anywhere; }
+        h2 { font-size: 1.05rem; }
+        a { color: #193b96; text-underline-offset: 3px; }
+        a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, .table-scroll:focus-visible { outline: 3px solid #2966ca; outline-offset: 3px; }
+        [hidden] { display: none !important; }
+        .header { background: #202c80; color: white; border-radius: 10px; padding: 26px 30px; }
+        .header p { color: #e2e8ff; margin-top: 5px; overflow-wrap: anywhere; }
+        .panel { margin-top: 20px; padding: 22px; background: white; border: 1px solid #dfe4ec; border-radius: 10px; box-shadow: 0 3px 14px #1a2a4610; }
+        .section-intro { color: #52617a; margin-top: 3px; }
+        .gate { margin-top: 14px; padding: 10px 14px; border-radius: 6px; font-weight: 700; }
+        .gate-pass { color: #075c40; background: #d7f4e5; }
+        .gate-warning { color: #734400; background: #fff0cd; }
+        .gate-fail { color: #982631; background: #fde4e5; }
+        .gate-error { color: #7a2649; background: #fce4f0; }
+        .indicator-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 8px; margin-top: 16px; align-items: start; }
+        .indicator { background: #f7f8fa; border: 1px solid #d5dce7; border-radius: 7px; min-width: 0; display: flex; gap: 9px; align-items: flex-start; padding: 12px; min-height: 76px; color: #172343; text-decoration: none; }
+        .indicator:hover { border-color: #8096c8; background: #eef2fa; }
+        .indicator[aria-current="true"] { border-color: #202c80; background: #e8edfb; box-shadow: inset 0 0 0 1px #202c80; }
+        .indicator > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+        .dot { width: 10px; height: 10px; flex: 0 0 10px; margin-top: 6px; border-radius: 50%; background: #7a8798; }
+        .clean .dot { background: #098456; }
+        .attention .dot { background: #d49000; }
+        .moderate .dot { background: #d45d0b; }
+        .critical .dot { background: #c92c3f; }
+        .indicator-label { display: block; font-weight: 700; line-height: 1.3; }
+        .indicator-count { display: block; color: #47546b; font-size: 13px; margin-top: 3px; }
+        .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: #52617a; font-size: 13px; margin-top: 15px; }
+        .legend span { display: inline-flex; gap: 6px; align-items: center; }
+        .legend .dot { margin: 0; width: 8px; height: 8px; flex-basis: 8px; }
+        .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 20px; }
+        .stat { background: white; border: 1px solid #dfe4ec; border-radius: 8px; padding: 14px 16px; }
+        .stat-label { color: #52617a; font-size: 13px; }
+        .stat-value { display: block; color: #202c80; font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+        .results-heading { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+        .table-scroll { overflow-x: auto; margin-top: 12px; border: 1px solid #dfe4ec; border-radius: 7px; }
+        table { width: 100%; min-width: 900px; border-collapse: collapse; text-align: start; }
+        th, td { padding: 12px; vertical-align: top; border-bottom: 1px solid #e4e8ef; }
+        th { background: #f2f4f9; color: #47546b; font-size: 13px; }
+        tr:last-child td { border-bottom: 0; }
+        td { overflow-wrap: anywhere; }
+        .badge { display: inline-block; padding: 2px 7px; border-radius: 4px; background: #edf0f5; font-size: 13px; font-weight: 700; }
+        .status-passed { background: #ddf5e9; color: #075c40; }
+        .status-failed { background: #fde4e5; color: #982631; }
+        .status-error { background: #fce4f0; color: #7a2649; }
+        .diagnostics { min-width: 250px; }
+        .diagnostics details { margin-top: 8px; }
+        .diagnostics summary { cursor: pointer; color: #193b96; font-weight: 700; padding: 8px; border: 1px solid #d5dce7; border-radius: 5px; background: #f7f8fa; }
+        .diagnostics details[open] summary { background: #e8edfb; }
+        .entry { margin-top: 10px; padding-top: 10px; border-top: 1px solid #dfe4ec; }
+        .entry-meta { color: #52617a; font-size: 13px; }
+        .diff-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 6px; }
+        .diff-title { font-weight: 700; }
+        .diff-removed { background: #ffd9dc; color: #8d1928; }
+        .diff-added { background: #cbf0dc; color: #075c40; }
+        .diff-deleted { text-decoration: line-through; }
+        .raw-metrics { white-space: pre-wrap; overflow-wrap: anywhere; }
+        .empty { color: #52617a; padding: 20px 0 4px; }
+        .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; margin-top: 16px; }
+        .filter-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; flex: 1 1 180px; min-width: 0; font-weight: 700; }
+        .filter-field input, .filter-field select, .reset-filters { min-height: 42px; padding: 8px 10px; border: 1px solid #aeb9ca; border-radius: 5px; background: white; color: #172343; font: inherit; }
+        .filter-field input, .filter-field select { width: 100%; min-width: 0; }
+        .reset-filters { cursor: pointer; font-weight: 700; color: #193b96; }
+        .reset-filters:hover { background: #eef2fa; }
+        .filter-status { margin-top: 10px; color: #47546b; }
+        .finding-value { min-width: 130px; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .check-count { color: #47546b; margin-top: 10px; }
+        tr:target { background: #edf2ff; }
+        @media (max-width: 700px) {
+            body { padding: 12px; }
+            .header, .panel { padding: 18px; }
+            .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .indicator-grid { grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); }
+            .diff-grid { grid-template-columns: 1fr; }
+        }
+    </style>
 </head>
+<body>
+<main>
+    <header class="header">
+        <h1>DataPulse Health Report</h1>
+        <p>Suite: {{ suite_name }} | Target: {{ target_path }}</p>
+        <p>Generated: {{ execution_timestamp }}</p>
+    </header>
 
-<body class="bg-slate-950 text-slate-100 min-h-screen p-8 font-sans">
-    <div class="max-w-7xl mx-auto space-y-6">
-        <!-- Header Section -->
-        <header class="flex justify-between items-center border-b border-slate-800 pb-6">
-            <div>
-                <h1 class="text-3xl font-extrabold tracking-tight text-indigo-400">DataPulse Health Report</h1>
-                <p class="text-sm text-slate-400 mt-1">Suite: <span class="font-mono text-slate-200">{{ suite_name
-                        }}</span> | Target: <span class="font-mono text-slate-200">{{ target_path }}</span></p>
-            </div>
-            <div class="text-right">
-                <span
-                    class="inline-flex px-3 py-1 rounded-full text-xs font-semibold {{ 'bg-emerald-950 text-emerald-400 border border-emerald-800' if exit_code == 0 else ('bg-amber-950 text-amber-400 border border-amber-800' if exit_code == 1 else 'bg-rose-950 text-rose-400 border border-rose-800') }}">
-                    POSIX Exit Code: {{ exit_code }}
+    {% set failures = results|selectattr('status', 'equalto', 'FAILED')|list|length %}
+    {% set errors = results|selectattr('status', 'equalto', 'ERROR')|list|length %}
+    <section class="panel" aria-labelledby="health-heading">
+        <h2 id="health-heading">Data Quality Health Indicators</h2>
+        <p class="section-intro">Reported counts cover assessed checks and fields only. Counts may overlap across checks.</p>
+        {% if not results %}
+        <div class="gate gate-warning">No check results available · Exit code {{ exit_code }}</div>
+        {% elif exit_code == 0 and errors %}
+        <div class="gate gate-warning">Gate outcome conflicts with reported errors · Exit code {{ exit_code }}</div>
+        {% elif exit_code == 0 %}
+        <div class="gate {{ 'gate-warning' if failures or errors else 'gate-pass' }}">
+            {{ 'Gate passed with non-blocking findings' if failures or errors else 'Gate passed' }}
+            <span> · Exit code {{ exit_code }}</span>
+        </div>
+        {% elif exit_code == 1 %}
+        <div class="gate gate-fail">Gate blocked by critical check failure · Exit code {{ exit_code }}</div>
+        {% elif exit_code == 2 %}
+        <div class="gate gate-error">Run error · Review check errors below · Exit code {{ exit_code }}</div>
+        {% else %}
+        <div class="gate gate-warning">Unknown gate outcome · Exit code {{ exit_code }}</div>
+        {% endif %}
+
+        <div class="indicator-grid">
+            {% for indicator in indicators %}
+            <a class="indicator {{ indicator.level }}" href="#findings" data-indicator="{{ indicator.label }}">
+                <span class="dot" aria-hidden="true"></span>
+                <span>
+                    <span class="indicator-label">{{ indicator.label }}</span>
+                    <span class="indicator-count">
+                        {% if indicator.assessed %}
+                        {{ indicator.count }} {{ indicator.unit_label }}{% if indicator.incomplete %} · Partial{% endif %}
+                        {% else %}Not assessed{% endif %}
+                    </span>
                 </span>
-                <p class="text-xs text-slate-500 mt-1">{{ execution_timestamp }}</p>
-            </div>
-        </header>
+            </a>
+            {% endfor %}
+        </div>
+        <div class="legend" aria-label="Indicator count thresholds">
+            <span class="clean"><i class="dot" aria-hidden="true"></i> 0 reported</span>
+            <span class="attention"><i class="dot" aria-hidden="true"></i> 1–5</span>
+            <span class="moderate"><i class="dot" aria-hidden="true"></i> 6–20</span>
+            <span class="critical"><i class="dot" aria-hidden="true"></i> 21+</span>
+            <span><i class="dot" aria-hidden="true"></i> Not assessed</span>
+        </div>
+    </section>
 
-        <!-- Summary Metric Cards -->
-        <section class="grid grid-cols-4 gap-4">
-            <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-                <p class="text-xs font-medium text-slate-400 uppercase">Total Checks</p>
-                <p class="text-2xl font-bold text-slate-100 mt-1">{{ results|length }}</p>
-            </div>
-            <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-                <p class="text-xs font-medium text-emerald-400 uppercase">Passed</p>
-                <p class="text-2xl font-bold text-emerald-400 mt-1">{{ results|selectattr('status', 'equalto',
-                    'PASSED')|list|length }}</p>
-            </div>
-            <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-                <p class="text-xs font-medium text-rose-400 uppercase">Failed / Error</p>
-                <p class="text-2xl font-bold text-rose-400 mt-1">{{ results|rejectattr('status', 'equalto',
-                    'PASSED')|list|length }}</p>
-            </div>
-            <div class="bg-slate-900 border border-slate-800 p-4 rounded-xl">
-                <p class="text-xs font-medium text-indigo-400 uppercase">Total Latency</p>
-                <p class="text-2xl font-bold text-indigo-400 mt-1">{{ "%.2f"|format(total_duration_ms) }} ms</p>
-            </div>
-        </section>
+    <section class="summary-grid" aria-label="Check summary">
+        <div class="stat"><span class="stat-label">Total checks</span><strong class="stat-value">{{ results|length }}</strong></div>
+        <div class="stat"><span class="stat-label">Passed</span><strong class="stat-value">{{ results|selectattr('status', 'equalto', 'PASSED')|list|length }}</strong></div>
+        <div class="stat"><span class="stat-label">Failed</span><strong class="stat-value">{{ failures }}</strong></div>
+        <div class="stat"><span class="stat-label">Errors</span><strong class="stat-value">{{ errors }}</strong></div>
+    </section>
 
-        <!-- Results Table -->
-        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-            <table class="w-full text-left text-sm">
-                <thead class="bg-slate-800/60 text-slate-400 text-xs uppercase font-mono">
-                    <tr>
-                        <th class="p-4">Check Name</th>
-                        <th class="p-4">Check Type</th>
-                        <th class="p-4">Severity</th>
-                        <th class="p-4">Status</th>
-                        <th class="p-4">Reason Code</th>
-                        <th class="p-4">Message & Diagnostics</th>
-                        <th class="p-4">Duration</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-800 font-mono">
-                    {% for item in enriched_results %}
-                    {% set r = item.result %}
-                    {% set flagged_cols = item.flagged_columns %}
-                    <tr class="hover:bg-slate-800/30 align-top">
-                        <td class="p-4 font-semibold text-slate-200">{{ r.check_name }}</td>
-                        <td class="p-4 text-slate-400">{{ r.check_type }}</td>
-                        <td class="p-4">
-                            <span
-                                class="px-2 py-0.5 rounded text-xs {{ 'text-rose-400 bg-rose-950/60' if r.severity == 'CRITICAL' else 'text-amber-400 bg-amber-950/60' }}">{{
-                                r.severity }}</span>
-                        </td>
-                        <td class="p-4">
-                            <span
-                                class="px-2 py-0.5 rounded text-xs font-semibold {{ 'text-emerald-400 bg-emerald-950/60' if r.status == 'PASSED' else ('text-rose-400 bg-rose-950/60' if r.status == 'FAILED' else 'text-purple-400 bg-purple-950/60') }}">{{
-                                r.status }}</span>
-                        </td>
-                        <td class="p-4 text-slate-300">{{ r.reason_code or 'N/A' }}</td>
-                        <td class="p-4 text-slate-300 text-xs space-y-2">
-                            <div>{{ r.message }}</div>
-
-                            {% if flagged_cols %}
-                            <div class="space-y-2 pt-1">
-                                {% for col in flagged_cols %}
-                                <details class="bg-slate-950/80 border border-slate-800 rounded-lg p-2.5">
-                                    <summary
-                                        class="cursor-pointer select-none flex items-center justify-between text-slate-200 font-semibold">
-                                        <span>
-                                            Column: <span class="text-indigo-300">{{ col.column }}</span>
-                                            {% if col.role %}
-                                            <span
-                                                class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300">{{
-                                                col.role }}</span>
-                                            {% endif %}
-                                        </span>
-                                        <span class="text-[11px] text-rose-300">
-                                            Showing {{ col.displayed_count }} of {{ col.total_found }} offending
-                                            value(s)
-                                            {% if col.truncated %}
-                                            <span
-                                                class="ml-1 px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-800/70">Truncated
-                                                (cap 25)</span>
-                                            {% endif %}
-                                        </span>
-                                    </summary>
-
-                                    <div class="mt-3 space-y-3">
-                                        {% for entry in col.entries %}
-                                        <div
-                                            class="border border-slate-800/90 rounded-md p-2.5 bg-slate-900/60 space-y-2">
-                                            <div class="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                                                {% if entry.environment %}
-                                                <span
-                                                    class="px-1.5 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800/60">Env:
-                                                    {{ entry.environment }}</span>
-                                                {% endif %}
-                                                {% if entry.similarity is not none %}
-                                                <span>Similarity: {{ "%.1f"|format(entry.similarity * 100) }}%</span>
-                                                {% endif %}
-                                                {% if entry.count is not none %}
-                                                <span>Row Count: {{ entry.count }}</span>
-                                                {% endif %}
-                                                {% if entry.is_outlier %}
-                                                <span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-300">Outlier
-                                                    Variant</span>
-                                                {% endif %}
-                                            </div>
-
-                                            <!-- Side-by-Side Character-Level and Word-Level Diff Views -->
-                                            <div class="grid grid-cols-1 lg:grid-cols-2 gap-2.5 text-[11px]">
-                                                <div class="bg-slate-950 border border-slate-800 rounded p-2 space-y-1">
-                                                    <div
-                                                        class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                                                        Character-Level Diff</div>
-                                                    <div><span class="text-rose-400 font-semibold">Value A
-                                                            (Scanned):</span> <span class="break-all text-slate-100">{{
-                                                            entry.char_a }}</span></div>
-                                                    <div><span class="text-emerald-400 font-semibold">Value B
-                                                            (Baseline):</span> <span class="break-all text-slate-100">{{
-                                                            entry.char_b }}</span></div>
-                                                </div>
-                                                <div class="bg-slate-950 border border-slate-800 rounded p-2 space-y-1">
-                                                    <div
-                                                        class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                                                        Word-Level Diff</div>
-                                                    <div><span class="text-rose-400 font-semibold">Value A
-                                                            (Scanned):</span> <span class="break-all text-slate-100">{{
-                                                            entry.word_a }}</span></div>
-                                                    <div><span class="text-emerald-400 font-semibold">Value B
-                                                            (Baseline):</span> <span class="break-all text-slate-100">{{
-                                                            entry.word_b }}</span></div>
-                                                </div>
-                                            </div>
-                                        </div>
-                                        {% endfor %}
-                                    </div>
-                                </details>
-                                {% endfor %}
-                            </div>
-                            {% endif %}
-
-                            {% if r.metrics %}
-                            <details class="pt-1">
-                                <summary class="cursor-pointer text-slate-500 text-[10px]">Raw Metrics</summary>
-                                <div class="text-slate-500 text-[10px] mt-1 font-mono break-all">{{ r.metrics }}</div>
-                            </details>
-                            {% endif %}
-                        </td>
-                        <td class="p-4 text-slate-400">{{ "%.2f"|format(r.duration_ms) }} ms</td>
-                    </tr>
-                    {% endfor %}
+    <section class="panel" id="findings" aria-labelledby="findings-heading">
+        <div class="results-heading">
+            <h2 id="findings-heading">Review findings</h2>
+            <p class="section-intro">Select an indicator to focus on a category.</p>
+        </div>
+        <p class="section-intro">These are reported samples; counts above may include additional findings. Value B may be a baseline value or another value from the same dataset.</p>
+        <noscript><p class="section-intro">Filters require JavaScript. All reported samples are shown below.</p></noscript>
+        <div class="filters" id="finding-filters" hidden>
+            <label class="filter-field" for="finding-search">Search findings
+                <input id="finding-search" type="search" placeholder="Field, value, check or request ID">
+            </label>
+            <label class="filter-field" for="finding-category">Indicator
+                <select id="finding-category">
+                    <option value="">All indicators</option>
+                    {% for indicator in indicators %}<option value="{{ indicator.label }}">{{ indicator.label }}</option>{% endfor %}
+                </select>
+            </label>
+            <label class="filter-field" for="finding-status">Check status
+                <select id="finding-status">
+                    <option value="">All statuses</option>
+                    <option value="PASSED">Passed</option>
+                    <option value="FAILED">Failed</option>
+                    <option value="ERROR">Error</option>
+                </select>
+            </label>
+            <label class="filter-field" for="finding-check">Check
+                <select id="finding-check">
+                    <option value="">All checks</option>
+                    {% for result in results %}<option value="{{ loop.index }}">{{ result.check_name }} ({{ result.check_type }})</option>{% endfor %}
+                </select>
+            </label>
+            <label class="filter-field" id="field-filter" for="finding-field">Field
+                <select id="finding-field">
+                    <option value="">All fields</option>
+                    {% for field in findings|map(attribute='field')|unique|sort %}<option value="{{ field }}">{{ field }}</option>{% endfor %}
+                </select>
+            </label>
+            <label class="filter-field" id="request-filter" for="finding-request">Request ID
+                <input id="finding-request" type="search" placeholder="Enter a request ID">
+            </label>
+            <button type="button" class="reset-filters" id="reset-filters">Reset filters</button>
+        </div>
+        <p class="filter-status" id="finding-count" role="status" aria-live="polite">{{ findings|length }} reported samples</p>
+        {% for indicator in indicators %}
+        <p class="section-intro" data-related="{{ indicator.label }}" hidden>
+            {% if indicator.checks %}
+            Related checks:
+            {% for index, name in indicator.checks %}<a href="#check-{{ index }}">{{ name }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+            {% else %}No related check was run.{% endif %}
+        </p>
+        {% endfor %}
+        {% if findings %}
+        <div class="table-scroll" role="region" aria-label="Reported findings table" tabindex="0">
+            <table>
+                <thead><tr><th scope="col">Field</th><th scope="col">Issue</th><th scope="col">Value A</th><th scope="col">Value B / context</th><th scope="col">Details</th><th scope="col">Request IDs</th><th scope="col">Check</th></tr></thead>
+                <tbody>
+                {% for finding in findings %}
+                <tr data-finding data-category="{{ finding.category }}" data-status="{{ finding.check_status }}" data-check="{{ finding.check_index }}" data-field="{{ finding.field }}" data-request-ids="{{ finding.request_ids }}">
+                    <td><strong>{{ finding.field }}</strong></td>
+                    <td>{{ finding.issue }}</td>
+                    <td class="finding-value">{{ finding.value_a }}</td>
+                    <td class="finding-value">{{ finding.value_b }}</td>
+                    <td>{{ finding.detail }}</td>
+                    <td>{{ finding.request_ids }}</td>
+                    <td><a href="#check-{{ finding.check_index }}">{{ finding.check_name }}</a><br><span class="badge status-{{ finding.check_status|lower }}">{{ finding.check_status }}</span></td>
+                </tr>
+                {% endfor %}
                 </tbody>
             </table>
         </div>
-    </div>
-</body>
+        {% endif %}
+        <p class="empty" id="finding-empty"{% if findings %} hidden{% endif %}>No reported samples match this view. Review check results below for coverage and diagnostics.</p>
+    </section>
 
+    <section class="panel" aria-labelledby="results-heading">
+        <div class="results-heading">
+            <h2 id="results-heading">Check results</h2>
+            <p class="section-intro">Total check duration: {{ "%.2f"|format(total_duration_ms) }} ms</p>
+        </div>
+        <p class="check-count" id="check-count" role="status" aria-live="polite">{{ results|length }} checks</p>
+        {% if enriched_results %}
+        <p class="section-intro">Scroll the table horizontally to see all columns.</p>
+        <div class="table-scroll" role="region" aria-label="Check results table" tabindex="0">
+            <table>
+                <thead><tr><th scope="col">Check name</th><th scope="col">Check type</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Reason code</th><th scope="col">Message &amp; diagnostics</th><th scope="col">Duration</th></tr></thead>
+                <tbody>
+                {% for item in enriched_results %}
+                {% set r = item.result %}
+                <tr id="check-{{ loop.index }}" data-check-result data-status="{{ r.status }}" data-check="{{ loop.index }}">
+                    <td><strong>{{ r.check_name }}</strong></td>
+                    <td>{{ r.check_type }}</td>
+                    <td><span class="badge">{{ r.severity }}</span></td>
+                    <td><span class="badge status-{{ r.status|lower }}">{{ r.status }}</span></td>
+                    <td>{{ r.reason_code or 'N/A' }}</td>
+                    <td class="diagnostics">
+                        <div>{{ r.message }}</div>
+                        {% if r.metrics.get('issues_truncated') or r.metrics.get('pairs_truncated') or r.metrics.get('truncated_cluster_report') %}
+                        <div class="badge">Reported samples truncated</div>
+                        {% endif %}
+                        {% for col in item.flagged_columns %}
+                        <details>
+                            <summary>Column: {{ col.column }}{% if col.role %} ({{ col.role }}){% endif %} · Showing {{ col.displayed_count }} of {{ col.total_found }}{% if col.truncated %} · Truncated{% endif %}</summary>
+                            {% for entry in col.entries %}
+                            <div class="entry">
+                                <div class="entry-meta">
+                                    {% if entry.environment %}Environment: {{ entry.environment }} · {% endif %}
+                                    {% if entry.similarity is not none %}Similarity: {{ "%.1f"|format(entry.similarity * 100) }}% · {% endif %}
+                                    {% if entry.count is not none %}Row count: {{ entry.count }} · {% endif %}
+                                    {% if entry.is_outlier %}Outlier variant{% endif %}
+                                </div>
+                                <div class="diff-grid">
+                                    <div><div class="diff-title">Character-level diff</div><div>Value A (scanned): {{ entry.char_a }}</div><div>Value B (baseline): {{ entry.char_b }}</div></div>
+                                    <div><div class="diff-title">Word-level diff</div><div>Value A (scanned): {{ entry.word_a }}</div><div>Value B (baseline): {{ entry.word_b }}</div></div>
+                                </div>
+                            </div>
+                            {% endfor %}
+                        </details>
+                        {% endfor %}
+                        {% if r.metrics %}
+                        <details><summary>Raw metrics</summary><div class="raw-metrics">{{ r.metrics }}</div></details>
+                        {% endif %}
+                    </td>
+                    <td>{{ "%.2f"|format(r.duration_ms) }} ms</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="empty">No check results are available for this report.</p>
+        {% endif %}
+        <p class="empty" id="check-empty" hidden>No checks match the selected filters. Reset the filters to see all checks.</p>
+    </section>
+</main>
+<script>
+    (() => {
+        const filters = document.getElementById("finding-filters");
+        const search = document.getElementById("finding-search");
+        const category = document.getElementById("finding-category");
+        const status = document.getElementById("finding-status");
+        const check = document.getElementById("finding-check");
+        const field = document.getElementById("finding-field");
+        const request = document.getElementById("finding-request");
+        const count = document.getElementById("finding-count");
+        const empty = document.getElementById("finding-empty");
+        const checkCount = document.getElementById("check-count");
+        const checkEmpty = document.getElementById("check-empty");
+        const rows = [...document.querySelectorAll("[data-finding]")];
+        const checkRows = [...document.querySelectorAll("[data-check-result]")];
+        const indicators = [...document.querySelectorAll("[data-indicator]")];
+        const related = [...document.querySelectorAll("[data-related]")];
+        document.getElementById("field-filter").hidden = field.options.length <= 1;
+        document.getElementById("request-filter").hidden = !rows.some(
+            (row) => row.dataset.requestIds && row.dataset.requestIds !== "Not reported"
+        );
+
+        function updateFindings() {
+            const query = search.value.trim().toLocaleLowerCase();
+            const requestId = request.value.trim();
+            let visible = 0;
+            rows.forEach((row) => {
+                const match = (!category.value || row.dataset.category === category.value)
+                    && (!status.value || row.dataset.status === status.value)
+                    && (!check.value || row.dataset.check === check.value)
+                    && (!field.value || row.dataset.field === field.value)
+                    && (!requestId || row.dataset.requestIds.split(",").some((id) => id.trim() === requestId))
+                    && (!query || row.textContent.toLocaleLowerCase().includes(query));
+                row.hidden = !match;
+                if (match) visible += 1;
+            });
+            indicators.forEach((indicator) => {
+                if (category.value && indicator.dataset.indicator === category.value) {
+                    indicator.setAttribute("aria-current", "true");
+                } else {
+                    indicator.removeAttribute("aria-current");
+                }
+            });
+            related.forEach((item) => {
+                item.hidden = !category.value || item.dataset.related !== category.value;
+            });
+            count.textContent = `${visible} of ${rows.length} reported samples shown`;
+            empty.hidden = visible !== 0;
+            const matchingChecks = new Set(rows.filter((row) => !row.hidden).map((row) => row.dataset.check));
+            const relatedItem = related.find((item) => item.dataset.related === category.value);
+            const relatedChecks = new Set(relatedItem
+                ? [...relatedItem.querySelectorAll("a")].map((link) => link.getAttribute("href").replace("#check-", ""))
+                : []);
+            let visibleChecks = 0;
+            checkRows.forEach((row) => {
+                const match = (!status.value || row.dataset.status === status.value)
+                    && (!check.value || row.dataset.check === check.value)
+                    && (!category.value || relatedChecks.has(row.dataset.check))
+                    && (!(field.value || requestId) || matchingChecks.has(row.dataset.check))
+                    && (!query || row.textContent.toLocaleLowerCase().includes(query) || matchingChecks.has(row.dataset.check));
+                row.hidden = !match;
+                if (match) visibleChecks += 1;
+            });
+            checkCount.textContent = `${visibleChecks} of ${checkRows.length} checks shown`;
+            checkEmpty.hidden = visibleChecks !== 0 || checkRows.length === 0;
+        }
+
+        filters.hidden = false;
+        search.addEventListener("input", updateFindings);
+        request.addEventListener("input", updateFindings);
+        [category, status, check, field].forEach((control) => control.addEventListener("change", updateFindings));
+        document.getElementById("reset-filters").addEventListener("click", () => {
+            search.value = "";
+            category.value = "";
+            status.value = "";
+            check.value = "";
+            field.value = "";
+            request.value = "";
+            updateFindings();
+        });
+        indicators.forEach((indicator) => indicator.addEventListener("click", () => {
+            category.value = category.value === indicator.dataset.indicator ? "" : indicator.dataset.indicator;
+            updateFindings();
+        }));
+        if (window.location.href === "about:srcdoc") {
+            document.querySelectorAll('a[href^="#"]').forEach((link) => {
+                link.addEventListener("click", (event) => {
+                    const target = document.getElementById(link.getAttribute("href").slice(1));
+                    if (target) {
+                        event.preventDefault();
+                        target.scrollIntoView();
+                    }
+                });
+            });
+        }
+        updateFindings();
+    })();
+</script>
+</body>
 </html>

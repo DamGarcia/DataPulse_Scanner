@@ -4,7 +4,9 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
+from pytest import MonkeyPatch
 
+from datapulse.presentation.html_report_generator import HtmlReportGenerator
 from datapulse.ui.fastapi_app import create_scanner_app
 from datapulse.ui.ui_launcher import create_local_scanner_app
 
@@ -154,9 +156,7 @@ def test_scan_requires_audit_ledger_configuration() -> None:
     assert "PostgreSQL audit ledger DSN is not configured" in response.json()["detail"]
 
 
-def test_local_ui_scopes_scans_and_persists_both_pass_and_fail_results(
-    tmp_path: Path,
-) -> None:
+def test_local_ui_scopes_scans_and_persists_both_pass_and_fail_results() -> None:
     ledger = _MemoryLedger()
     app = create_local_scanner_app(
         target_csv=_UI_FIXTURE_DIR / "target.csv",
@@ -164,8 +164,6 @@ def test_local_ui_scopes_scans_and_persists_both_pass_and_fail_results(
         postgres_dsn=None,
         audit_ledger_repository=ledger,
     )
-    report_path = tmp_path / "scan-report.html"
-
     with TestClient(app) as client:
         landing = client.get("/")
         passed = client.post(
@@ -175,7 +173,6 @@ def test_local_ui_scopes_scans_and_persists_both_pass_and_fail_results(
                 "mkv_number": "MKV-1042",
                 "request_ids": "1001",
                 "source_system_filter": "CRM",
-                "html_report_path": str(report_path),
             },
         )
         mismatch = client.post(
@@ -211,8 +208,9 @@ def test_local_ui_scopes_scans_and_persists_both_pass_and_fail_results(
     assert passed.status_code == 200
     assert passed.json()["overall_status"] == "PASSED"
     assert passed.json()["exit_code"] == 0
-    assert passed.json()["html_report_path"] == str(report_path)
-    assert report_path.is_file()
+    assert "Data Quality Health Indicators" in passed.json()["report_html"]
+    assert "Check results" in passed.json()["report_html"]
+    assert "Download HTML report" in landing.text
     assert mismatch.status_code == 200
     assert mismatch.json()["overall_status"] == "FAILED"
     assert excluded_source.status_code == 400
@@ -220,6 +218,53 @@ def test_local_ui_scopes_scans_and_persists_both_pass_and_fail_results(
     assert excluded_mkv.status_code == 400
     assert "empty dataset" in excluded_mkv.json()["detail"]
     assert len(ledger.runs) == 2
+
+
+def test_scan_rejects_manual_report_path() -> None:
+    app = create_local_scanner_app(
+        target_csv=_UI_FIXTURE_DIR / "target.csv",
+        baseline_csv=_UI_FIXTURE_DIR / "baseline.csv",
+        postgres_dsn=None,
+        audit_ledger_repository=_MemoryLedger(),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/scans",
+            json={
+                "environment": "DEV",
+                "mkv_number": "MKV-1042",
+                "request_ids": "1001",
+                "html_report_path": "report.html",
+            },
+        )
+    assert response.status_code == 422
+
+
+def test_report_failure_reports_that_scan_was_saved(monkeypatch: MonkeyPatch) -> None:
+    ledger = _MemoryLedger()
+    app = create_local_scanner_app(
+        target_csv=_UI_FIXTURE_DIR / "target.csv",
+        baseline_csv=_UI_FIXTURE_DIR / "baseline.csv",
+        postgres_dsn=None,
+        audit_ledger_repository=ledger,
+    )
+
+    def fail_report(*_args: Any, **_kwargs: Any) -> str:
+        raise ValueError("report failed")
+
+    monkeypatch.setattr(HtmlReportGenerator, "generate", fail_report)
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/scans",
+            json={
+                "environment": "DEV",
+                "mkv_number": "MKV-1042",
+                "request_ids": "1001",
+            },
+        )
+    assert response.status_code == 500
+    assert "scan was saved" in response.json()["detail"]
+    assert len(ledger.runs) == 1
 
 
 def test_local_ui_smoke_scans_supplied_csv_pair() -> None:

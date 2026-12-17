@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from datapulse.context.sources.databricks_target_scope import (
     build_distinct_source_systems_query,
@@ -28,69 +28,124 @@ from datapulse.ledger.ledger_target import (
     verify_ledger_target,
 )
 from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
+from datapulse.presentation.html_report_generator import HtmlReportGenerator
 from datapulse.spec.specifications import SuiteSpec
 
 _HTML_TEMPLATE = """<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>DataPulse Scanner</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #f8fafc; color: #0f172a; margin: 2rem; }
-    .card { max-width: 720px; margin: auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 1.5rem; }
-    label { display: block; font-weight: 600; margin-top: 1rem; }
-    select, input, button { width: 100%; padding: 0.5rem; margin-top: 0.35rem; border: 1px solid #cbd5e1; border-radius: 4px; box-sizing: border-box; }
-    button { background: #1d4ed8; color: #fff; font-weight: 600; margin-top: 1.25rem; cursor: pointer; }
-    .error { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; padding: 0.75rem; border-radius: 4px; margin-top: 1rem; display: none; }
-    .result { background: #f1f5f9; padding: 0.75rem; border-radius: 4px; margin-top: 1rem; white-space: pre-wrap; display: none; }
+    :root { font-family: system-ui, sans-serif; color: #172343; background: #f0f2f6; color-scheme: light; }
+    * { box-sizing: border-box; }
+    body { margin: 0; line-height: 1.5; }
+    main { max-width: 1600px; margin: auto; padding: 20px; }
+    .header { background: #202c80; color: white; border-radius: 10px; padding: 24px 30px; }
+    h1, h2, p { margin: 0; }
+    h1 { font-size: 1.6rem; line-height: 1.2; }
+    h2 { font-size: 1.1rem; }
+    .header p { color: #e2e8ff; margin-top: 6px; }
+    .card { margin-top: 20px; background: white; border: 1px solid #dfe4ec; border-radius: 10px; padding: 22px; }
+    .intro { color: #52617a; margin-top: 4px; }
+    form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; margin-top: 18px; max-width: 900px; }
+    label { display: grid; gap: 5px; font-weight: 600; }
+    select, input, button { font: inherit; min-height: 44px; border: 1px solid #aeb9ca; border-radius: 5px; padding: 8px 10px; }
+    select, input { width: 100%; background: white; color: #172343; }
+    button { cursor: pointer; font-weight: 700; }
+    .primary { background: #202c80; color: white; border-color: #202c80; }
+    .primary:hover { background: #172260; }
+    button:disabled { opacity: .65; cursor: wait; }
+    :focus-visible { outline: 3px solid #2966ca; outline-offset: 3px; }
+    .error { color: #982631; background: #fde4e5; border: 1px solid #eeb7bd; padding: 12px; border-radius: 5px; margin-top: 16px; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .secondary { background: white; color: #202c80; border-color: #8096c8; }
+    .secondary:hover { background: #eef2fa; }
+    iframe { display: block; width: 100%; min-height: 550px; border: 1px solid #dfe4ec; border-radius: 8px; margin-top: 14px; background: white; }
+    [hidden] { display: none !important; }
+    @media (max-width: 700px) {
+      main { padding: 12px; }
+      .header, .card { padding: 18px; }
+      form { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h2>DataPulse Scanner</h2>
+<main>
+  <header class="header">
+    <h1>DataPulse Scanner</h1>
+    <p>Run a data quality scan and review its findings.</p>
+  </header>
+  <section class="card" aria-labelledby="scan-heading">
+    <h2 id="scan-heading">Configure scan</h2>
+    <p class="intro">Select the dataset scope to review.</p>
     <form id="scan-form">
-      <label for="environment">Environment</label>
+      <label for="environment">Environment
       <select id="environment" name="environment" required>
         <option value="">-- Select Environment --</option>
         <option value="DEV">DEV</option>
         <option value="TEST">TEST</option>
         <option value="UAT">UAT</option>
         <option value="PROD">PROD</option>
-      </select>
+      </select></label>
 
-      <label for="source_system_filter">Source System Filter</label>
+      <label for="source_system_filter">Source system
       <select id="source_system_filter" name="source_system_filter">
         <option value="">-- Select Environment First --</option>
-      </select>
+      </select></label>
 
-      <label for="mkv_number">MKV Number (must include mk or v)</label>
-      <input id="mkv_number" name="mkv_number" type="text" placeholder="e.g., mk1042 or v205" required />
+      <label for="mkv_number">MKV number (must include mk or v)
+      <input id="mkv_number" name="mkv_number" type="text" placeholder="e.g., mk1042 or v205" required /></label>
 
-      <label for="request_ids">Request IDs (comma-separated positive integers)</label>
-      <input id="request_ids" name="request_ids" type="text" placeholder="e.g., 1001, 1002" required />
+      <label for="request_ids">Request IDs (comma-separated positive integers)
+      <input id="request_ids" name="request_ids" type="text" placeholder="e.g., 1001, 1002" required /></label>
 
-      <label for="html_report_path">Optional HTML Report Output Path</label>
-      <input id="html_report_path" name="html_report_path" type="text" placeholder="optional/path/report.html" />
-
-      <button type="submit">Run Scan</button>
+      <button type="submit" class="primary" id="run-scan">Run scan</button>
     </form>
-    <div id="error-box" class="error"></div>
-    <div id="result-box" class="result"></div>
-  </div>
+    <p id="scan-status" role="status" aria-live="polite"></p>
+    <div id="error-box" class="error" role="alert" hidden></div>
+  </section>
+  <section class="card" id="results" aria-labelledby="results-heading" hidden>
+    <div class="toolbar">
+      <div>
+        <h2 id="results-heading">Scan results</h2>
+        <p class="intro">Review the full report below, or download a copy.</p>
+      </div>
+      <button type="button" class="secondary" id="download-report">Download HTML report</button>
+    </div>
+    <iframe id="report" title="Interactive scan report"></iframe>
+  </section>
+</main>
   <script>
     const envSelect = document.getElementById("environment");
     const srcSelect = document.getElementById("source_system_filter");
     const errBox = document.getElementById("error-box");
-    const resBox = document.getElementById("result-box");
+    const results = document.getElementById("results");
+    const report = document.getElementById("report");
+    const status = document.getElementById("scan-status");
+    const runButton = document.getElementById("run-scan");
+    let reportHtml = "";
+    let reportRunId = "";
+    let reportObserver;
+
+    report.addEventListener("load", () => {
+      if (reportObserver) reportObserver.disconnect();
+      const body = report.contentDocument.body;
+      if (!body) return;
+      const resize = () => { report.style.height = `${body.scrollHeight + 2}px`; };
+      reportObserver = new ResizeObserver(resize);
+      reportObserver.observe(body);
+      resize();
+    });
 
     function showError(msg) {
       errBox.textContent = msg;
-      errBox.style.display = "block";
-      resBox.style.display = "none";
+      errBox.hidden = false;
     }
 
     envSelect.addEventListener("change", async () => {
-      errBox.style.display = "none";
+      errBox.hidden = true;
       srcSelect.innerHTML = '<option value="">-- Loading... --</option>';
       if (!envSelect.value) {
         srcSelect.innerHTML = '<option value="">-- Select Environment First --</option>';
@@ -117,14 +172,16 @@ _HTML_TEMPLATE = """<!doctype html>
 
     document.getElementById("scan-form").addEventListener("submit", async (ev) => {
       ev.preventDefault();
-      errBox.style.display = "none";
-      resBox.style.display = "none";
+      errBox.hidden = true;
+      results.hidden = true;
+      reportHtml = "";
+      runButton.disabled = true;
+      status.textContent = "Running scan…";
       const payload = {
         environment: envSelect.value,
         source_system_filter: srcSelect.value || null,
         mkv_number: document.getElementById("mkv_number").value,
-        request_ids: document.getElementById("request_ids").value,
-        html_report_path: document.getElementById("html_report_path").value || null
+        request_ids: document.getElementById("request_ids").value
       };
       try {
         const resp = await fetch("/api/scans", {
@@ -137,11 +194,26 @@ _HTML_TEMPLATE = """<!doctype html>
           showError(data.detail || "Scan validation or execution failed.");
           return;
         }
-        resBox.textContent = JSON.stringify(data, null, 2);
-        resBox.style.display = "block";
+        reportHtml = data.report_html;
+        reportRunId = data.run_id;
+        report.srcdoc = reportHtml;
+        results.hidden = false;
+        status.textContent = "Scan complete. Review the results below.";
+        results.scrollIntoView({ block: "start" });
       } catch (e) {
         showError("Failed to communicate with local scanner service.");
+      } finally {
+        runButton.disabled = false;
+        if (results.hidden) status.textContent = "";
       }
+    });
+    document.getElementById("download-report").addEventListener("click", () => {
+      const url = URL.createObjectURL(new Blob([reportHtml], { type: "text/html;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `datapulse-report-${reportRunId}.html`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
   </script>
 </body>
@@ -152,12 +224,13 @@ logger = logging.getLogger(__name__)
 
 
 class ScanRequestPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     environment: str
     mkv_number: str
     request_ids: str
     source_system_filter: str | None = None
     fail_fast: bool = False
-    html_report_path: str | None = None
 
 
 def canonicalize_source_systems(values: Iterable[object]) -> tuple[str, ...]:
@@ -340,13 +413,9 @@ def create_scanner_app(
         try:
             suite = suite_builder(validated)
             coordinator = coordinator_factory(validated.environment, audit_ledger)
-            report_path = (
-                Path(payload.html_report_path) if payload.html_report_path else None
-            )
             coordinated = coordinator.execute_and_persist(
                 suite,
                 fail_fast=payload.fail_fast,
-                html_report_path=report_path,
             )
         except CheckValidationError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -357,6 +426,19 @@ def create_scanner_app(
             raise HTTPException(
                 status_code=500,
                 detail="Scan execution or PostgreSQL ledger persistence failed.",
+            ) from exc
+
+        run = coordinated.run
+        try:
+            report_html = HtmlReportGenerator(
+                suite_name=run.suite_name,
+                target_path=str(getattr(suite.dataset, "path", None) or run.dataset_name),
+            ).generate(results=list(run.results), exit_code=run.posix_exit_code)
+        except Exception as exc:
+            logger.exception("Could not render the completed scan report.")
+            raise HTTPException(
+                status_code=500,
+                detail="The scan was saved, but its report could not be generated.",
             ) from exc
 
         return {
@@ -374,11 +456,7 @@ def create_scanner_app(
                 str(coordinated.run.overall_status),
             ),
             "exit_code": int(coordinated.run.posix_exit_code),
-            "html_report_path": (
-                str(coordinated.artifacts.html_path)
-                if coordinated.artifacts.html_path
-                else None
-            ),
+            "report_html": report_html,
         }
 
     return app

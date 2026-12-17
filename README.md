@@ -4,6 +4,62 @@ DataPulse is a data-quality scanner for tabular datasets. It can run checks over
 local CSV files, DuckDB datasets, and Databricks SQL Warehouse tables, persist
 audit history to a shared PostgreSQL ledger, and serve a local FastAPI scanner UI.
 
+The `datapulse run` command accepts `--html-report <path>` to export a standalone
+health report. Its indicators summarize reported findings from compatible checks;
+`Not assessed` means the necessary check or data was unavailable, and `Partial`
+means the displayed count does not cover every applicable check or field. Counts
+may overlap across checks. The gate outcome is shown separately from check results.
+Select an indicator to filter the reported samples, or search and filter the
+findings table by indicator and check status. Samples may be truncated; the full
+check diagnostics remain available below the findings table.
+
+## Windows desktop prototype
+
+The desktop prototype opens the Databricks scanner in the user's browser from a
+Windows application window. It does not use a local DuckDB dataset or require
+Docker, Python, or a terminal on the user's machine. Keep the application window
+open while scanning; select **Exit** to stop its local service.
+
+The launcher reads per-user configuration from
+`%USERPROFILE%\Documents\DataPulse`. Create that folder and place these files
+there before launch:
+
+- `scanner-profile.yml`: the approved Databricks profile described below.
+- `ledger_target.yml`: the approved PostgreSQL ledger target policy described below.
+- `.env`: that user's PostgreSQL connection settings, unless supplied through
+  their process environment. Until the organization establishes its preferred
+  authentication method, keep credentials in this per-user file, do not
+  distribute shared passwords or embed secrets in the executable, and protect
+  the file using appropriate Windows permissions.
+
+Users should obtain the approved profile and ledger policy from the
+organization's designated DataPulse deployment owner; this repository does not
+identify that owner or generate a profile for each user. Users should not invent
+or independently change profile values: the profile must match the revision
+activated through the trusted release process. The organization must establish
+who owns profile approval and publication before deploying the scanner.
+
+The database must already be migrated, and the profile must be activated through
+the trusted release process. The target policy must match both the connection
+settings and the ledger identity. Databricks uses the existing browser-based SSO
+flow. The default request ID column is `request_id`; a provisioned process
+environment may set `DATAPULSE_REQUEST_ID_COLUMN` if needed.
+
+To build the prototype on Windows, from a development environment:
+
+```powershell
+python -m pip install -e ".[windows-build]"
+python -m PyInstaller --onedir --windowed --name DataPulseScanner `
+  --exclude-module duckdb --collect-all datapulse --collect-all databricks `
+  --distpath .\dist --workpath .\build\windows-prototype\work `
+  --specpath .\build\windows-prototype .\src\datapulse\ui\windows_launcher.py
+```
+
+Distribute the complete `dist\DataPulseScanner` folder, not only the executable.
+Users can create a desktop shortcut to `DataPulseScanner.exe`. This prototype
+is not an installer and has not been validated against your organization's
+Databricks and PostgreSQL authentication or distribution policies.
+
 ## Local FastAPI UI with CSV files
 
 The UI requires a PostgreSQL audit-ledger database. From the repository root,
@@ -26,6 +82,13 @@ Open `http://127.0.0.1:8765`. For the supplied sample files, try MKV
 `test_id` for numeric IDs; the default UI column is `request_id`. Use
 `--request-id-column` to select the numeric ID column in another CSV. Keep real
 database credentials in the ignored `.env` file or environment; do not commit them.
+
+After a scan, the UI shows the health report with all executed checks and reported
+samples. Select an indicator or use the available filters to narrow the results.
+Indicators and diagnostics identify incomplete or unavailable data; sample limits
+still apply. Use **Download HTML report** to save a standalone copy through your
+browser. The scan API no longer accepts `html_report_path`; CLI report export via
+`--html-report` remains available.
 
 ## Shared ledger target policy
 

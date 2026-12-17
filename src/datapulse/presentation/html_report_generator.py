@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from html import escape
 from typing import Any
@@ -15,6 +16,385 @@ from markupsafe import Markup
 from datapulse.core.check_result import CheckResult
 
 _TOKEN_SPLIT_RE = re.compile(r"(\s+|[^\w\s]+)")
+
+_CHECK_TYPE_ALIASES = {
+    "CrossTableComparisonCheck": "cross_table_comparison",
+    "NormalizationClusterCheck": "cluster_detection",
+    "LevenshteinNearMatchCheck": "levenshtein_match",
+    "PatternAnomalyCheck": "data_pattern_anomaly",
+}
+
+
+def _check_type(result: CheckResult) -> str:
+    return _CHECK_TYPE_ALIASES.get(result.check_type, result.check_type)
+
+
+@dataclass(frozen=True)
+class _IndicatorSpec:
+    label: str
+    check_type: str
+    metrics: tuple[str, ...]
+    unit: str
+    fields: frozenset[str] = frozenset()
+    requires_comparison: bool = False
+
+
+_INDICATORS = (
+    _IndicatorSpec(
+        "Cross-Table Integrity",
+        "cross_table_comparison",
+        ("new_value_count",),
+        "values",
+    ),
+    _IndicatorSpec(
+        "Fuzzy Variants", "cross_table_comparison", ("fuzzy_match_count",), "values"
+    ),
+    _IndicatorSpec(
+        "Inconsistency Clusters", "cluster_detection", ("cluster_count",), "clusters"
+    ),
+    _IndicatorSpec("Near-Match Typos", "levenshtein_match", ("pair_count",), "pairs"),
+    _IndicatorSpec(
+        "Whitespace Issues",
+        "data_pattern_anomaly",
+        ("WHITESPACE_PAD", "MULTI_SPACE"),
+        "findings",
+        frozenset(
+            {
+                "recorded_value",
+                "recorded_value_text",
+                "acceptance_criteria",
+                "condition",
+                "test_item",
+                "test_item_component",
+                "manufacturing_stage_node",
+                "manufacturing_site_name",
+                "formulation",
+            }
+        ),
+    ),
+    _IndicatorSpec(
+        "UOM Issues",
+        "data_pattern_anomaly",
+        ("UOM_FORMAT_VARIANT", "UOM_MISMATCH"),
+        "findings",
+        requires_comparison=True,
+    ),
+    _IndicatorSpec(
+        "Embedded UOM",
+        "data_pattern_anomaly",
+        ("EMBEDDED_UOM",),
+        "reported findings",
+        frozenset({"recorded_value"}),
+    ),
+    _IndicatorSpec(
+        "Special Characters",
+        "data_pattern_anomaly",
+        ("SPECIAL_CHAR",),
+        "findings",
+        frozenset(
+            {
+                "condition",
+                "acceptance_criteria",
+                "manufacturing_site_name",
+                "formulation",
+                "stability_protocol",
+                "specification_number",
+            }
+        ),
+    ),
+    _IndicatorSpec(
+        "Format Issues",
+        "data_pattern_anomaly",
+        ("CRITERIA_FORMAT", "CONDITION_FORMAT"),
+        "findings",
+        frozenset({"acceptance_criteria", "condition"}),
+    ),
+    _IndicatorSpec(
+        "Date Consistency",
+        "data_pattern_anomaly",
+        ("DATE_FORMAT_MIX", "DATE_SEPARATOR_MIX", "TIMESTAMP_PRECISION"),
+        "findings",
+        frozenset(
+            {
+                "recorded_value",
+                "recorded_value_text",
+                "acceptance_criteria",
+                "condition",
+                "stability_protocol",
+                "specification_number",
+                "template_name",
+                "method_number",
+                "created_on",
+                "approved_on",
+            }
+        ),
+    ),
+)
+
+
+@dataclass
+class _Indicator:
+    label: str
+    unit: str
+    count: int = 0
+    assessed: bool = False
+    incomplete: bool = False
+    checks: list[tuple[int, str]] = field(default_factory=list)
+
+    @property
+    def unit_label(self) -> str:
+        return (
+            self.unit[:-1] if self.count == 1 and self.unit.endswith("s") else self.unit
+        )
+
+    @property
+    def level(self) -> str:
+        if not self.assessed:
+            return "unavailable"
+        if self.count == 0:
+            return "clean"
+        if self.count <= 5:
+            return "attention"
+        if self.count <= 20:
+            return "moderate"
+        return "critical"
+
+
+@dataclass(frozen=True)
+class _Finding:
+    category: str
+    check_index: int
+    check_name: str
+    check_status: str
+    field: str
+    issue: str
+    value_a: str
+    value_b: str
+    detail: str
+    request_ids: str
+
+
+def _finding_rows(results: Sequence[CheckResult]) -> list[_Finding]:
+    findings: list[_Finding] = []
+    issue_categories = {
+        issue: spec.label
+        for spec in _INDICATORS
+        if spec.check_type == "data_pattern_anomaly"
+        for issue in spec.metrics
+    }
+
+    def text(item: Mapping[str, Any], key: str) -> str:
+        return _display_text(item[key]) if key in item else "Not reported"
+
+    def add(
+        index: int,
+        result: CheckResult,
+        category: str,
+        item: Mapping[str, Any],
+        *,
+        field: str,
+        issue: str,
+        value_a: str,
+        value_b: str,
+        detail: str,
+    ) -> None:
+        ids = item.get("request_ids")
+        findings.append(
+            _Finding(
+                category=category,
+                check_index=index,
+                check_name=result.check_name,
+                check_status=result.status,
+                field=field,
+                issue=issue,
+                value_a=value_a,
+                value_b=value_b,
+                detail=detail,
+                request_ids=", ".join(str(value) for value in ids)
+                if isinstance(ids, list) and ids
+                else "Not reported",
+            )
+        )
+
+    for index, result in enumerate(results, start=1):
+        metrics = result.metrics
+        check_type = _check_type(result)
+        if check_type == "cross_table_comparison":
+            fields = metrics.get("field_results")
+            if not isinstance(fields, list):
+                continue
+            for entry in fields:
+                if not isinstance(entry, dict):
+                    continue
+                details = entry.get("details")
+                if not isinstance(details, dict):
+                    continue
+                for key, category in (
+                    ("new", "Cross-Table Integrity"),
+                    ("fuzzy", "Fuzzy Variants"),
+                ):
+                    if key == "new" and not entry.get("no_match"):
+                        continue
+                    samples = details.get(key)
+                    if not isinstance(samples, list):
+                        continue
+                    for sample in samples:
+                        if not isinstance(sample, dict):
+                            continue
+                        is_fuzzy = key == "fuzzy"
+                        score = sample.get("score")
+                        detail = (
+                            f"Similarity: {score}%"
+                            if is_fuzzy and score is not None
+                            else text(sample, "diagnosis")
+                        )
+                        add(
+                            index,
+                            result,
+                            category,
+                            sample,
+                            field=text(entry, "field"),
+                            issue="Fuzzy match" if is_fuzzy else "Unmatched value",
+                            value_a=text(sample, "unapproved"),
+                            value_b=(
+                                "No match"
+                                if not is_fuzzy and sample.get("best_candidate") is None
+                                else text(
+                                    sample,
+                                    "approved_match" if is_fuzzy else "best_candidate",
+                                )
+                            ),
+                            detail=detail,
+                        )
+        elif check_type in ("cluster_detection", "levenshtein_match"):
+            is_cluster = check_type == "cluster_detection"
+            samples = metrics.get("clusters" if is_cluster else "pairs")
+            if not isinstance(samples, list):
+                continue
+            for sample in samples:
+                if not isinstance(sample, dict):
+                    continue
+                variants = sample.get("variants")
+                add(
+                    index,
+                    result,
+                    "Inconsistency Clusters" if is_cluster else "Near-Match Typos",
+                    sample,
+                    field=text(sample, "column" if is_cluster else "field"),
+                    issue="Cluster" if is_cluster else text(sample, "issue_type"),
+                    value_a=text(
+                        sample, "canonical_value" if is_cluster else "value_a"
+                    ),
+                    value_b=", ".join(str(value) for value in variants)
+                    if is_cluster and isinstance(variants, list)
+                    else ("Not reported" if is_cluster else text(sample, "value_b")),
+                    detail=(
+                        f"Variants: {text(sample, 'variant_count')} · Rows: {text(sample, 'total_rows')}"
+                        if is_cluster
+                        else f"Edit distance: {text(sample, 'edit_distance')} · Difference: {text(sample, 'pct_difference')}%"
+                    ),
+                )
+        elif check_type == "data_pattern_anomaly":
+            samples = metrics.get("issues")
+            if not isinstance(samples, list):
+                continue
+            for sample in samples:
+                if not isinstance(sample, dict):
+                    continue
+                issue = sample.get("issue")
+                if not isinstance(issue, str) or issue not in issue_categories:
+                    continue
+                add(
+                    index,
+                    result,
+                    issue_categories[issue],
+                    sample,
+                    field=text(sample, "field"),
+                    issue=issue,
+                    value_a=text(sample, "value"),
+                    value_b="Not reported",
+                    detail=text(sample, "detail"),
+                )
+    return findings
+
+
+def _health_indicators(results: Sequence[CheckResult]) -> list[_Indicator]:
+    indicators = []
+    for spec in _INDICATORS:
+        indicator = _Indicator(spec.label, spec.unit)
+        for index, result in enumerate(results, start=1):
+            if _check_type(result) != spec.check_type:
+                continue
+            indicator.checks.append((index, result.check_name))
+            metrics = result.metrics
+            if result.status == "ERROR":
+                indicator.incomplete = True
+                continue
+
+            if spec.check_type == "data_pattern_anomaly":
+                fields = metrics.get("target_fields_scanned")
+                counts = metrics.get("issue_counts")
+                if (
+                    metrics.get("domain_rule_scan") is not True
+                    or not isinstance(fields, list)
+                    or not isinstance(counts, dict)
+                ):
+                    indicator.incomplete = True
+                    continue
+                if spec.requires_comparison:
+                    comparison = metrics.get("baseline_check_status")
+                    supported = (
+                        isinstance(comparison, dict)
+                        and comparison.get("uom_comparison") == "ran"
+                    )
+                else:
+                    scanned_fields = {
+                        value for value in fields if isinstance(value, str)
+                    }
+                    supported = bool(spec.fields.intersection(scanned_fields))
+                    indicator.incomplete |= not spec.fields.issubset(scanned_fields)
+                if not supported:
+                    indicator.incomplete = True
+                    continue
+                values = [counts.get(key, 0) for key in spec.metrics]
+            else:
+                if spec.check_type == "cross_table_comparison":
+                    statuses = metrics.get("status_counts")
+                    if not isinstance(statuses, dict) or not any(
+                        isinstance(value, int)
+                        and not isinstance(value, bool)
+                        and value > 0
+                        for value in (
+                            statuses.get(status) for status in ("PASS", "WARN", "FAIL")
+                        )
+                    ):
+                        indicator.incomplete = True
+                        continue
+                    indicator.incomplete |= bool(statuses.get("SKIP"))
+                else:
+                    columns = metrics.get("columns_evaluated")
+                    if not isinstance(columns, list) or not columns:
+                        indicator.incomplete = True
+                        continue
+                    indicator.incomplete |= bool(
+                        metrics.get("columns_skipped") or metrics.get("skipped_columns")
+                    )
+                values = [metrics.get(key) for key in spec.metrics]
+
+            valid_values = [
+                value
+                for value in values
+                if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+            ]
+            if len(valid_values) != len(values):
+                indicator.incomplete = True
+                continue
+            indicator.count += sum(valid_values)
+            if spec.metrics == ("EMBEDDED_UOM",) and sum(valid_values) >= 20:
+                indicator.incomplete = True
+            indicator.assessed = True
+        indicators.append(indicator)
+    return indicators
 
 
 def _display_text(value: Any) -> str:
@@ -58,23 +438,17 @@ def render_inline_diff(
             parts_b.append(seg_b)
         elif tag == "replace":
             if seg_a:
-                parts_a.append(
-                    f'<mark class="bg-rose-500/30 text-rose-200 px-0.5 rounded">{seg_a}</mark>'
-                )
+                parts_a.append(f'<mark class="diff-removed">{seg_a}</mark>')
             if seg_b:
-                parts_b.append(
-                    f'<mark class="bg-emerald-500/30 text-emerald-200 px-0.5 rounded">{seg_b}</mark>'
-                )
+                parts_b.append(f'<mark class="diff-added">{seg_b}</mark>')
         elif tag == "delete":
             if seg_a:
                 parts_a.append(
-                    f'<mark class="bg-rose-500/30 text-rose-200 px-0.5 rounded line-through">{seg_a}</mark>'
+                    f'<mark class="diff-removed diff-deleted">{seg_a}</mark>'
                 )
         elif tag == "insert":
             if seg_b:
-                parts_b.append(
-                    f'<mark class="bg-emerald-500/30 text-emerald-200 px-0.5 rounded">{seg_b}</mark>'
-                )
+                parts_b.append(f'<mark class="diff-added">{seg_b}</mark>')
 
     return Markup("".join(parts_a)), Markup("".join(parts_b))
 
@@ -168,5 +542,7 @@ class HtmlReportGenerator:
             results=results,
             enriched_results=enriched_results,
             total_duration_ms=total_duration,
+            indicators=_health_indicators(results),
+            findings=_finding_rows(results),
             execution_timestamp=datetime.datetime.now(datetime.UTC).isoformat(),
         )
