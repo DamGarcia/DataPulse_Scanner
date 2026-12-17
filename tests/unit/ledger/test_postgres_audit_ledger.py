@@ -153,7 +153,17 @@ def test_explicit_schema_migration_executes_postgres_ddl_and_commits() -> None:
     assert any("CREATE TABLE IF NOT EXISTS validation_run" in sql for sql in sql_calls)
     assert any("append_schema_baseline" in sql for sql in sql_calls)
     assert any("active_scanner_profile" in sql for sql in sql_calls)
-    assert conn.commits == 2
+    assert any("ledger_identity" in sql for sql in sql_calls)
+    migration_scripts = [
+        sql for sql in sql_calls if sql.startswith("-- DataPulse audit ledger schema")
+    ]
+    assert len(migration_scripts) == 3
+    assert all(
+        f"version {version}" in script
+        for version, script in enumerate(migration_scripts, start=1)
+    )
+    assert "VALUES (3, 'stable shared-ledger identity marker')" in migration_scripts[2]
+    assert conn.commits == 3
 
 
 def test_active_profile_hash_is_loaded_from_postgres() -> None:

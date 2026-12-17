@@ -1,0 +1,4 @@
+ledger_id: local-testing
+host: localhost
+port: 5432
+database: datapulse_audit_ledger

@@ -6,7 +6,7 @@ import pytest
 from psycopg.conninfo import conninfo_to_dict
 
 from datapulse.core.check_exceptions import CheckConfigurationError
-from datapulse.ledger.postgres_config import resolve_postgres_dsn
+from datapulse.ledger.postgres_audit_ledger import resolve_postgres_dsn
 
 _ENV_KEYS = (
     "DATAPULSE_POSTGRES_DSN",

@@ -2,16 +2,21 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from dotenv import dotenv_values
+
 from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
 from datapulse.core.check_result import CheckResult, Run
 from datapulse.core.schema_baseline import DriftEvent, SchemaBaseline
 from datapulse.ledger.audit_ledger import BaselineConflictError
+
+_DB_SETTING_KEYS = ("DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_PORT")
 
 
 def _sanitize_json_value(value: Any) -> Any:
@@ -32,6 +37,59 @@ def _to_iso_timestamp(value: Any) -> str:
     if isinstance(value, str) and value.strip():
         return value.strip()
     return datetime.now(UTC).isoformat()
+
+
+def resolve_postgres_dsn(
+    postgres_dsn: str | None,
+    *,
+    env_file: Path = Path(".env"),
+) -> str | None:
+    """Resolve a DSN from an explicit value, process environment, or local env file."""
+    if postgres_dsn and postgres_dsn.strip():
+        return postgres_dsn.strip()
+
+    file_values = dotenv_values(env_file) if env_file.is_file() else {}
+    configured_dsn = (
+        os.environ.get("DATAPULSE_POSTGRES_DSN")
+        or file_values.get("DATAPULSE_POSTGRES_DSN")
+    )
+    if configured_dsn and configured_dsn.strip():
+        return configured_dsn.strip()
+
+    settings: dict[str, str] = {}
+    for key in _DB_SETTING_KEYS:
+        value = os.environ.get(key) or file_values.get(key)
+        if value:
+            settings[key] = value
+    if not settings:
+        return None
+
+    missing = [key for key in _DB_SETTING_KEYS if key not in settings]
+    if missing:
+        raise CheckConfigurationError(
+            "PostgreSQL connection settings are incomplete; missing "
+            + ", ".join(missing)
+            + "."
+        )
+
+    try:
+        port = int(settings["DB_PORT"] or "")
+    except ValueError as exc:
+        raise CheckConfigurationError(
+            "DB_PORT must be an integer from 1 to 65535."
+        ) from exc
+    if not 1 <= port <= 65535:
+        raise CheckConfigurationError("DB_PORT must be an integer from 1 to 65535.")
+
+    from psycopg.conninfo import make_conninfo
+
+    return make_conninfo(
+        host=settings["DB_HOST"],
+        dbname=settings["DB_NAME"],
+        user=settings["DB_USER"],
+        password=settings["DB_PASSWORD"],
+        port=port,
+    )
 
 
 class PostgresAuditLedgerRepository:
@@ -70,6 +128,7 @@ class PostgresAuditLedgerRepository:
         migration_paths = (
             Path(__file__).with_name("ledger_schema.sql"),
             Path(__file__).with_name("ledger_schema_v2.sql"),
+            Path(__file__).with_name("ledger_schema_v3.sql"),
         )
         try:
             with self._connect() as conn:
@@ -85,6 +144,67 @@ class PostgresAuditLedgerRepository:
             raise CheckExecutionError(
                 f"Failed to migrate PostgreSQL audit ledger: {exc}"
             ) from exc
+
+    def set_ledger_identity(self, ledger_id: str) -> None:
+        """Set the stable identity marker for this PostgreSQL ledger."""
+        if not ledger_id or not ledger_id.strip():
+            raise CheckConfigurationError("ledger_id must be non-empty.")
+        try:
+            with self._connect() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute(
+                        f"""
+                        INSERT INTO {self.schema_name}.ledger_identity
+                            (singleton, ledger_id)
+                        VALUES (TRUE, %s)
+                        ON CONFLICT (singleton)
+                        DO UPDATE SET ledger_id = EXCLUDED.ledger_id,
+                                      declared_at = now()
+                        """,
+                        (ledger_id.strip(),),
+                    )
+                    conn.commit()
+                finally:
+                    if hasattr(cur, "close"):
+                        cur.close()
+        except Exception as exc:
+            raise CheckExecutionError(
+                "Failed to set PostgreSQL ledger identity."
+            ) from exc
+
+    def ledger_identity(self) -> tuple[str, str, int | None]:
+        """Read the stable ledger marker and current server/database identity."""
+        try:
+            with self._connect() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute(
+                        f"""
+                        SELECT i.ledger_id,
+                               current_database(),
+                               inet_server_port()
+                        FROM {self.schema_name}.ledger_identity i
+                        WHERE i.singleton = TRUE
+                        """
+                    )
+                    row = cur.fetchone()
+                finally:
+                    if hasattr(cur, "close"):
+                        cur.close()
+        except Exception as exc:
+            raise CheckExecutionError(
+                "Failed to read PostgreSQL ledger identity."
+            ) from exc
+        if not row:
+            raise CheckExecutionError(
+                "PostgreSQL ledger identity marker is missing."
+            )
+        return (
+            str(row[0]).strip(),
+            str(row[1]).strip(),
+            int(row[2]) if row[2] is not None else None,
+        )
 
     def latest_baseline(
         self,
