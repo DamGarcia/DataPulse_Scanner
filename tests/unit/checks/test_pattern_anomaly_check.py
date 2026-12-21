@@ -38,7 +38,6 @@ from pydantic import TypeAdapter, ValidationError
 from datapulse.checks.pattern_anomaly import (
     PatternAnomalyCheck,
     _coerce_strict_int,
-    _domain_value_issues,
     _extract_single_row,
     _is_strict_int,
     _normalize_columns,
@@ -151,49 +150,6 @@ def _patch_catalog(monkeypatch: pytest.MonkeyPatch, names: Sequence[str]) -> Non
         "get_column_types",
         lambda self: {name: "VARCHAR" for name in names},
     )
-
-
-def test_domain_value_rules_match_reference_anomaly_families():
-    rows = [
-        {
-            "request_id": "r-1",
-            "recorded_value": "12 mg/ml",
-            "acceptance_criteria": "≥ 10 %",
-            "condition": "2 / 3 and 1/2",
-            "manufacturing_site_name": "North–Plant",
-            "recorded_value_text": "2025-01-01",
-            "test_item": "  item",
-            "created_on": "2025-01-01",
-            "approved_on": "2025-01-01 12:00:00",
-        },
-        {
-            "request_id": "r-2",
-            "recorded_value": "2025-01-02",
-            "acceptance_criteria": ">= 10%",
-            "condition": "1/2/2025",
-            "manufacturing_site_name": "North-Plant",
-            "recorded_value_text": "01/02/2025",
-            "test_item": "item",
-            "created_on": "2025-01-02 12:00:00",
-            "approved_on": "2025-01-02 12:00:00",
-        },
-    ]
-
-    issues = _domain_value_issues(rows, "target")
-    issue_types = {issue["issue"] for issue in issues}
-
-    assert {
-        "EMBEDDED_UOM",
-        "CRITERIA_FORMAT",
-        "CONDITION_FORMAT",
-        "SPECIAL_CHAR",
-        "MULTI_SPACE",
-        "DATE_FORMAT_MIX",
-        "TIMESTAMP_PRECISION",
-    }.issubset(issue_types)
-    assert next(issue for issue in issues if issue["issue"] == "EMBEDDED_UOM")[
-        "request_ids"
-    ] == ["r-1"]
 
 
 # ============================================================================
@@ -438,8 +394,8 @@ class TestSpecContract:
         with pytest.raises(ValidationError):
             _spec(columns=None, pattern=None, check_whitespace=False)
 
-    def test_domain_rules_must_be_selected_without_generic_options(self):
-        with pytest.raises(ValidationError, match="cannot be combined"):
+    def test_domain_options_are_not_part_of_generic_spec(self):
+        with pytest.raises(ValidationError):
             _spec(check_domain_rules=True)
 
 
@@ -1241,47 +1197,3 @@ class TestAgainstRealDuckDB:
         )
         assert result.metrics["columns_scanned"] == 3
         assert result.metrics["failing_columns"] == ["notes"]
-
-    def test_domain_rules_use_shared_approved_relation(self, con):
-        create_view(
-            con,
-            """
-            SELECT * FROM (VALUES
-                ('r-1', 'Test A', 'Part 1', 'm g', '12 mg/ml', '≥ 10 %',
-                 '2 / 3 and 1/2', 'North–Plant', '2025-01-01', '2025-01-01 12:00:00'),
-                ('r-2', 'Test A', 'Part 1', 'm g', 'plain', '>= 10%',
-                 '1/2', 'North-Plant', '2025-01-02 12:00:00', '2025-01-02 12:00:00')
-            ) AS t(request_id, test_item, test_item_component, uom, recorded_value,
-                   acceptance_criteria, condition, manufacturing_site_name,
-                   created_on, approved_on)
-            """,
-        )
-        con.execute(
-            "CREATE TABLE approved_units AS "
-            "SELECT 'Test A' AS test_item, 'Part 1' AS test_item_component, "
-            "'mg' AS uom"
-        )
-        con.execute(
-            "CREATE TABLE configured_units AS "
-            "SELECT 'Test A' AS test_item, 'Part 1' AS test_item_component, "
-            "'g' AS uom"
-        )
-        check = PatternAnomalyCheck(
-            columns=None,
-            pattern=None,
-            check_domain_rules=True,
-            uom_comparison_table="configured_units",
-            check_whitespace=False,
-            check_special_chars=False,
-        )
-
-        context = replace(duckdb_ctx(con), approved_relation="approved_units")
-        result = check.evaluate(context)
-
-        assert_check_outcome(
-            result,
-            status=CheckStatus.FAILED,
-            reason_code=ReasonCode.PATTERN_ANOMALIES_FOUND,
-        )
-        assert result.metrics["baseline_check_status"] == {"uom_comparison": "ran"}
-        assert "UOM_FORMAT_VARIANT" in result.metrics["issue_counts"]

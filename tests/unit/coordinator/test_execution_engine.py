@@ -35,6 +35,7 @@ from datapulse.spec.specifications import (
     DatabricksDatasetSpec,
     DatabricksFilter,
     DataPatternAnomalyCheckSpec,
+    DomainRuleScanCheckSpec,
     DuckDBDatasetSpec,
     LevenshteinNearMatchCheckSpec,
     NotNullCheckSpec,
@@ -503,6 +504,52 @@ class TestExecuteSuiteAndLedger:
         assert run.results[0].metrics["scan_relation"] == "approved_dataset"
         assert run.results[1].metrics["scan_relation"] == "view_target_dataset"
         assert run.overall_status is CheckStatus.PASSED
+
+    def test_domain_rules_scan_approved_and_target_relations(self, tmp_path) -> None:
+        target_path = tmp_path / "target_records.csv"
+        target_path.write_text(
+            "request_id,test_item,test_item_component,uom\nr-1,Test A,Part 1,g\n",
+            encoding="utf-8",
+        )
+        approved_path = tmp_path / "approved_records.csv"
+        approved_path.write_text(
+            "request_id,test_item,test_item_component,uom\nr-2,Test A,Part 1,mg\n",
+            encoding="utf-8",
+        )
+        target = CsvDatasetSpec(name="target_dataset", path=target_path, header=0)
+        approved = CsvDatasetSpec(
+            name="approved_dataset", path=approved_path, header=0
+        )
+        suite = SuiteSpec(
+            name="domain_scan_suite",
+            dataset=target,
+            checks=(
+                DomainRuleScanCheckSpec(
+                    name="domain_check",
+                    type="domain_rule_scan",
+                ),
+            ),
+        )
+
+        run = ExecutionEngine(baseline_csv_spec=approved).execute_suite(suite)
+
+        assert [result.check_name for result in run.results] == [
+            "domain_check__approved",
+            "domain_check",
+        ]
+        assert [result.check_type for result in run.results] == [
+            "DomainRuleScanCheck",
+            "DomainRuleScanCheck",
+        ]
+        assert [result.metrics["scan_relation_role"] for result in run.results] == [
+            "approved",
+            "unapproved_target",
+        ]
+        assert [result.status for result in run.results] == [
+            CheckStatus.PASSED,
+            CheckStatus.FAILED,
+        ]
+        assert run.results[1].metrics["issue_counts"] == {"UOM_MISMATCH": 1}
 
     def test_dataset_override_and_ledger_persistence(
         self, monkeypatch: pytest.MonkeyPatch

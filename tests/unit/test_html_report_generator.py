@@ -53,7 +53,7 @@ def test_indicators_use_reported_counts_and_show_incomplete_scans() -> None:
         ),
         _result(
             "patterns",
-            "data_pattern_anomaly",
+            "domain_rule_scan",
             {
                 "domain_rule_scan": True,
                 "target_fields_scanned": ["recorded_value", "condition"],
@@ -67,7 +67,7 @@ def test_indicators_use_reported_counts_and_show_incomplete_scans() -> None:
                 },
             },
         ),
-        _result("pattern_error", "data_pattern_anomaly", {}, status="ERROR"),
+        _result("pattern_error", "domain_rule_scan", {}, status="ERROR"),
     ]
     indicators = {item.label: item for item in _health_indicators(results)}
 
@@ -143,7 +143,7 @@ def test_comparison_and_near_match_indicators_use_available_data() -> None:
     results = [
         _result(
             "patterns",
-            "data_pattern_anomaly",
+            "domain_rule_scan",
             {
                 "domain_rule_scan": True,
                 "target_fields_scanned": ["recorded_value"],
@@ -252,7 +252,7 @@ def test_report_displays_categorized_samples_and_preserves_escaping() -> None:
         ),
         _result(
             "patterns",
-            "data_pattern_anomaly",
+            "domain_rule_scan",
             {
                 "issues": [
                     {

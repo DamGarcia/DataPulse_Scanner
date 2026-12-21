@@ -29,7 +29,7 @@ from datapulse.spec.dataset_loader import (
 from datapulse.spec.specifications import (
     ClusterDetectionCheckSpec,
     CrossTableComparisonCheckSpec,
-    DataPatternAnomalyCheckSpec,
+    DomainRuleScanCheckSpec,
     DuckDBDatasetSpec,
     LevenshteinNearMatchCheckSpec,
     NotNullCheckSpec,
@@ -198,10 +198,9 @@ class TestDuckDBConnectionAndRegistryIntegration:
                 LevenshteinNearMatchCheckSpec(
                     name="near_match", type="levenshtein_match", columns=("vendor",)
                 ),
-                DataPatternAnomalyCheckSpec(
-                    name="pattern",
-                    type="data_pattern_anomaly",
-                    columns=("vendor",),
+                DomainRuleScanCheckSpec(
+                    name="domain_rule_scan",
+                    type="domain_rule_scan",
                     uom_comparison_table=f"{catalog}.main.{table}",
                 ),
             ),
@@ -214,8 +213,8 @@ class TestDuckDBConnectionAndRegistryIntegration:
             ("cluster", CheckStatus.PASSED, None),
             ("near_match__approved", baseline_status, baseline_reason),
             ("near_match", CheckStatus.PASSED, None),
-            ("pattern__approved", baseline_status, baseline_reason),
-            ("pattern", CheckStatus.PASSED, None),
+            ("domain_rule_scan__approved", baseline_status, baseline_reason),
+            ("domain_rule_scan", CheckStatus.PASSED, None),
         ]
 
     def test_execute_suite_rejects_sql_before_external_database_access(
