@@ -156,12 +156,6 @@ def create_local_scanner_app(
         )
 
     return create_scanner_app(
-        env_catalog_map={
-            "DEV": "LOCAL",
-            "TEST": "LOCAL",
-            "UAT": "LOCAL",
-            "PROD": "LOCAL",
-        },
         coordinator_factory=coordinator_factory,
         suite_builder=suite_builder,
         postgres_dsn=postgres_dsn,
@@ -341,10 +335,6 @@ def create_databricks_scanner_app(
         )
 
     return create_scanner_app(
-        env_catalog_map={
-            environment: environment_profile.target.catalog
-            for environment, environment_profile in profile.environments.items()
-        },
         coordinator_factory=coordinator_factory,
         suite_builder=suite_builder,
         source_systems_provider=source_systems_provider,

@@ -14,26 +14,6 @@ _UI_FIXTURE_DIR = Path(__file__).parents[2] / "fixtures" / "ui"
 _REPO_ROOT = Path(__file__).parents[3]
 
 
-class _Cursor:
-    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
-        self.rows = rows
-
-    def fetchall(self) -> list[tuple[Any, ...]]:
-        return self.rows
-
-
-class _Engine:
-    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
-        self.rows = rows
-        self.closed = False
-
-    def execute(self, _query: str) -> _Cursor:
-        return _Cursor(self.rows)
-
-    def close(self) -> None:
-        self.closed = True
-
-
 class _MemoryLedger:
     def __init__(self) -> None:
         self.runs: list[Any] = []
@@ -53,9 +33,7 @@ class _MemoryLedger:
 
 
 def test_run_rejects_source_system_not_returned_by_environment_lookup() -> None:
-    engine = _Engine([("CRM",)])
     app = create_scanner_app(
-        env_catalog_map={"DEV": "sdcp_dcmc_dev"},
         audit_ledger_repository=_MemoryLedger(),
         coordinator_factory=lambda _env, _ledger: (_ for _ in ()).throw(
             AssertionError("coordinator must not run")
@@ -63,7 +41,7 @@ def test_run_rejects_source_system_not_returned_by_environment_lookup() -> None:
         suite_builder=lambda _validated: (_ for _ in ()).throw(
             AssertionError("suite must not build")
         ),
-        sql_engine_factory=lambda _env: engine,
+        source_systems_provider=lambda _env, _mkv: ["CRM"],
     )
 
     client = TestClient(app)
@@ -100,25 +78,21 @@ def test_local_ui_lists_source_systems_for_selected_mkv() -> None:
 
 
 def test_source_systems_are_canonicalized_at_the_fastapi_seam() -> None:
-    engine = _Engine(
-        [
-            (" ERP ",),
-            ("crm",),
-            ("CRM",),
-            ("",),
-            (None,),
-            ("  ",),
-        ]
-    )
     app = create_scanner_app(
-        env_catalog_map={"DEV": "sdcp_dcmc_dev"},
         coordinator_factory=lambda _env, _ledger: (_ for _ in ()).throw(
             AssertionError("coordinator must not run")
         ),
         suite_builder=lambda _validated: (_ for _ in ()).throw(
             AssertionError("suite must not build")
         ),
-        sql_engine_factory=lambda _env: engine,
+        source_systems_provider=lambda _env, _mkv: [
+            " ERP ",
+            "crm",
+            "CRM",
+            "",
+            None,
+            "  ",
+        ],
     )
 
     with TestClient(app) as client:
@@ -133,13 +107,13 @@ def test_source_systems_are_canonicalized_at_the_fastapi_seam() -> None:
 
 def test_scan_requires_audit_ledger_configuration() -> None:
     app = create_scanner_app(
-        env_catalog_map={"DEV": "LOCAL"},
         coordinator_factory=lambda _env, _ledger: (_ for _ in ()).throw(
             AssertionError("coordinator must not run")
         ),
         suite_builder=lambda _validated: (_ for _ in ()).throw(
             AssertionError("suite must not build")
         ),
+        source_systems_provider=lambda _env, _mkv: ["CRM"],
     )
 
     with TestClient(app) as client:

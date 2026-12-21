@@ -56,6 +56,25 @@ class _ProfileReader:
         return self.active_hash
 
 
+class _Cursor:
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        self.rows = rows
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return self.rows
+
+
+class _Engine:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def execute(self, _query: str) -> _Cursor:
+        return _Cursor([("ERP",), ("CRM",)])
+
+    def close(self) -> None:
+        self.closed = True
+
+
 def test_databricks_suite_uses_profile_relations_and_scoped_filters(
     tmp_path: Path,
 ) -> None:
@@ -81,6 +100,30 @@ def test_databricks_suite_uses_profile_relations_and_scoped_filters(
         "source_system_name",
     ]
     assert suite.checks[1].baseline_table == "stability_result"
+
+
+def test_databricks_source_lookup_uses_profile_adapter(tmp_path: Path) -> None:
+    path = tmp_path / "scanner-profile.yml"
+    path.write_text(_PROFILE, encoding="utf-8")
+    _, local_hash = load_scanner_profile(path)
+    engine = _Engine()
+    app = create_databricks_scanner_app(
+        profile_path=path,
+        postgres_dsn=None,
+        audit_ledger_repository=_Ledger(),
+        profile_revision_reader=_ProfileReader(local_hash),
+        databricks_engine_factory=lambda: engine,
+    )
+
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/source-systems",
+            params={"environment": "DEV", "mkv_number": "MKV-1042"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["source_systems"] == ["CRM", "ERP"]
+    assert engine.closed
 
 
 def test_databricks_scan_blocks_when_profile_is_stale(tmp_path: Path) -> None:

@@ -9,9 +9,6 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict
 
-from datapulse.context.sources.databricks_target_scope import (
-    build_distinct_source_systems_query,
-)
 from datapulse.coordinator.runner_coordinator import SuiteRunCoordinator
 from datapulse.coordinator.scan_validation import (
     VALID_ENVIRONMENTS,
@@ -250,11 +247,9 @@ def canonicalize_source_systems(values: Iterable[object]) -> tuple[str, ...]:
 
 def create_scanner_app(
     *,
-    env_catalog_map: dict[str, str],
     coordinator_factory: Callable[[str, AuditLedgerRepository], SuiteRunCoordinator],
     suite_builder: Callable[..., SuiteSpec],
-    sql_engine_factory: Callable[[str], Any] | None = None,
-    source_systems_provider: Callable[[str, str | None], Sequence[str]] | None = None,
+    source_systems_provider: Callable[[str, str | None], Sequence[str]],
     profile_validator: Callable[[], None] | None = None,
     postgres_dsn: str | None = None,
     postgres_schema_name: str = "datapulse_audit",
@@ -294,50 +289,20 @@ def create_scanner_app(
         mkv_number: str | None,
     ) -> tuple[str, ...]:
         env_key = environment.strip().upper()
-        if env_key not in VALID_ENVIRONMENTS or env_key not in env_catalog_map:
+        if env_key not in VALID_ENVIRONMENTS:
             raise HTTPException(
                 status_code=400, detail="Unsupported environment selected."
             )
-        if source_systems_provider is not None:
-            try:
-                values = source_systems_provider(env_key, mkv_number)
-            except CheckValidationError:
-                raise
-            except Exception as exc:
-                raise HTTPException(
-                    status_code=502,
-                    detail="Unable to query distinct source systems for the selected environment.",
-                ) from exc
-            return canonicalize_source_systems(values)
-        if sql_engine_factory is None:
-            raise HTTPException(
-                status_code=503,
-                detail="SQL connection engine factory is not configured for source lookup.",
-            )
-
-        catalog = env_catalog_map[env_key]
-        query = build_distinct_source_systems_query(
-            catalog=catalog,
-            mkv_number=mkv_number,
-        )
-        engine = sql_engine_factory(env_key)
         try:
-            cursor = engine.execute(query)
-            rows = cursor.fetchall() if hasattr(cursor, "fetchall") else []
-        except CheckValidationError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            values = source_systems_provider(env_key, mkv_number)
+        except CheckValidationError:
+            raise
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
                 detail="Unable to query distinct source systems for the selected environment.",
             ) from exc
-        finally:
-            if hasattr(engine, "close"):
-                engine.close()
-
-        return canonicalize_source_systems(
-            row[0] for row in rows if row
-        )
+        return canonicalize_source_systems(values)
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:

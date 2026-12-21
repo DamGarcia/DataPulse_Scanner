@@ -46,9 +46,9 @@ def _create_app(
     ledger_policy_path: Path | None = None,
 ) -> FastAPI:
     return create_scanner_app(
-        env_catalog_map={"DEV": "LOCAL"},
         coordinator_factory=_unused_coordinator_factory,
         suite_builder=_unused_suite_builder,
+        source_systems_provider=lambda _env, _mkv: ["CRM"],
         postgres_dsn=postgres_dsn,
         audit_ledger_repository=audit_ledger_repository,
         ledger_policy_path=ledger_policy_path,
