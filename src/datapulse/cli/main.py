@@ -30,8 +30,8 @@ from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecut
 from datapulse.core.check_result import CheckResult, Run
 from datapulse.core.common import CheckStatus, ExitCode
 from datapulse.ledger.ledger_target import (
-    load_ledger_target_policy,
-    verify_ledger_target,
+    approve_ledger_target,
+    migrate_approved_ledger,
 )
 from datapulse.ledger.postgres_audit_ledger import (
     PostgresAuditLedgerRepository,
@@ -220,16 +220,8 @@ def migrate_ledger(
         )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR))
     try:
-        policy = load_ledger_target_policy(ledger_policy)
         ledger = PostgresAuditLedgerRepository(postgres_dsn)
-        verify_ledger_target(
-            postgres_dsn,
-            policy,
-            ledger.ledger_identity_state,
-            allow_uninitialized=True,
-        )
-        ledger.migrate_schema()
-        ledger.set_ledger_identity(policy.ledger_id)
+        migrate_approved_ledger(ledger, ledger_policy)
         console.print("[green]✓[/green] PostgreSQL audit ledger migrated.")
     except Exception as exc:
         err_console.print(
@@ -283,12 +275,9 @@ def activate_profile(
             raise CheckConfigurationError(
                 "Ledger target policy is required to activate a scanner profile."
             )
-        ledger = PostgresAuditLedgerRepository(postgres_dsn)
-        policy = load_ledger_target_policy(ledger_policy)
-        verify_ledger_target(
-            postgres_dsn,
-            policy,
-            ledger.ledger_identity,
+        ledger = approve_ledger_target(
+            PostgresAuditLedgerRepository(postgres_dsn),
+            ledger_policy,
         )
         profile, content_sha256 = load_scanner_profile(profile_path)
         ledger.activate_scanner_profile(
@@ -422,12 +411,9 @@ def run(
             raise ValueError(
                 "Ledger target policy is required: provide --ledger-policy."
             )
-        ledger = PostgresAuditLedgerRepository(postgres_dsn)
-        policy = load_ledger_target_policy(ledger_policy)
-        verify_ledger_target(
-            postgres_dsn,
-            policy,
-            ledger.ledger_identity,
+        ledger = approve_ledger_target(
+            PostgresAuditLedgerRepository(postgres_dsn),
+            ledger_policy,
         )
 
         primary_database = (

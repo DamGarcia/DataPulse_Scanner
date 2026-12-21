@@ -22,7 +22,12 @@ def _unused_suite_builder(_validated: object) -> NoReturn:
 
 
 class _PostgresIdentityLedger(PostgresAuditLedgerRepository):
-    def __init__(self, identity: tuple[str, str, int | None]) -> None:
+    def __init__(
+        self,
+        identity: tuple[str, str, int | None],
+        dsn: str = "postgresql://scanner@ledger.example.com:5432/datapulse",
+    ) -> None:
+        super().__init__(dsn)
         self.identity = identity
 
     def ledger_identity(self) -> tuple[str, str, int | None]:
@@ -96,5 +101,36 @@ def test_fastapi_app_rejects_unapproved_postgres_identity(
         _create_app(
             postgres_dsn="postgresql://scanner@ledger.example.com:5432/datapulse",
             audit_ledger_repository=_PostgresIdentityLedger(identity),
+            ledger_policy_path=policy_path,
+        )
+
+
+@pytest.mark.parametrize(
+    "configured_dsn,repository_dsn",
+    [
+        (
+            "postgresql://scanner@ledger.example.com:5432/datapulse",
+            "postgresql://scanner@other.example.com:5432/datapulse",
+        ),
+        (
+            "postgresql://scanner@other.example.com:5432/datapulse",
+            "postgresql://scanner@ledger.example.com:5432/datapulse",
+        ),
+    ],
+)
+def test_fastapi_app_rejects_unapproved_dsn(
+    tmp_path: Path,
+    configured_dsn: str,
+    repository_dsn: str,
+) -> None:
+    policy_path = tmp_path / "ledger-target.yml"
+    _write_policy(policy_path)
+
+    with pytest.raises(CheckConfigurationError, match="does not match"):
+        _create_app(
+            postgres_dsn=configured_dsn,
+            audit_ledger_repository=_PostgresIdentityLedger(
+                ("shared-prod", "datapulse", 5432), repository_dsn
+            ),
             ledger_policy_path=policy_path,
         )

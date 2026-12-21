@@ -20,10 +20,7 @@ from datapulse.core.check_exceptions import (
     CheckValidationError,
 )
 from datapulse.ledger.audit_ledger import AuditLedgerRepository
-from datapulse.ledger.ledger_target import (
-    load_ledger_target_policy,
-    verify_ledger_target,
-)
+from datapulse.ledger.ledger_target import approve_ledger_target
 from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
 from datapulse.presentation.html_report_generator import HtmlReportGenerator
 from datapulse.spec.specifications import SuiteSpec
@@ -276,11 +273,10 @@ def create_scanner_app(
             raise ValueError(
                 "A PostgreSQL ledger and DSN are required for ledger target verification."
             )
-        policy = load_ledger_target_policy(ledger_policy_path)
-        verify_ledger_target(
-            postgres_dsn,
-            policy,
-            audit_ledger.ledger_identity,
+        audit_ledger = approve_ledger_target(
+            audit_ledger,
+            ledger_policy_path,
+            configured_dsn=postgres_dsn,
         )
 
     def _load_distinct_source_systems(

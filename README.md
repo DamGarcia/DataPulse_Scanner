@@ -67,8 +67,8 @@ install the development dependencies, apply the schema once, and start the UI:
 
 ```powershell
 python -m pip install -e ".[dev]"
-datapulse ledger migrate --env-file .env
-datapulse-ui --env-file .env --target-csv stability_data.csv --baseline-csv stability_result.csv --request-id-column test_id
+datapulse ledger migrate --ledger-policy .\ledger_target.yml --env-file .env
+datapulse-ui --ledger-policy .\ledger_target.yml --env-file .env --target-csv stability_data.csv --baseline-csv stability_result.csv --request-id-column test_id
 ```
 
 The default env file is `.env`. It may contain either `DATAPULSE_POSTGRES_DSN`
@@ -92,8 +92,8 @@ browser. The scan API no longer accepts `html_report_path`; CLI report export vi
 
 ## Shared ledger target policy
 
-Normal UI and CLI entrypoints may be given `--ledger-policy` with a reviewed,
-credential-free YAML file:
+The UI, ledger commands, and non-dry-run CLI scans require `--ledger-policy`
+with a reviewed, credential-free YAML file:
 
 ```yaml
 ledger_id: shared-production
@@ -105,7 +105,7 @@ database: datapulse
 The migration command writes this identity marker to the shared ledger:
 
 ```powershell
-datapulse ledger migrate --ledger-policy .\ledger-target.yml --env-file .env
+datapulse ledger migrate --ledger-policy .\ledger_target.yml --env-file .env
 ```
 
 The policy file must contain exactly the four shown keys, with non-empty string
@@ -116,9 +116,9 @@ The UI, `datapulse run`, and profile activation commands verify the resolved DSN
 and ledger identity marker before use:
 
 ```powershell
-datapulse-ui --ledger-policy .\ledger-target.yml --env-file .env --profile .\scanner-profile.yml
-datapulse run config.yaml --ledger-policy .\ledger-target.yml --env-file .env
-datapulse ledger activate-profile .\scanner-profile.yml --revision <approved-commit> --ledger-policy .\ledger-target.yml --env-file .env
+datapulse-ui --ledger-policy .\ledger_target.yml --env-file .env --profile .\scanner-profile.yml
+datapulse run config.yaml --ledger-policy .\ledger_target.yml --env-file .env
+datapulse ledger activate-profile .\scanner-profile.yml --revision <approved-commit> --ledger-policy .\ledger_target.yml --env-file .env
 ```
 
 ## Local FastAPI UI with Databricks
@@ -151,9 +151,9 @@ must be supplied by the organization's database/authentication owners:
 
 ```powershell
 python -m pip install -e ".[databricks]"
-datapulse ledger migrate --env-file .env
-datapulse ledger activate-profile .\scanner-profile.yml --revision <approved-commit> --env-file .env
-datapulse-ui --profile .\scanner-profile.yml --env-file .env --request-id-column request_id
+datapulse ledger migrate --ledger-policy .\ledger_target.yml --env-file .env
+datapulse ledger activate-profile .\scanner-profile.yml --revision <approved-commit> --ledger-policy .\ledger_target.yml --env-file .env
+datapulse-ui --profile .\scanner-profile.yml --ledger-policy .\ledger_target.yml --env-file .env --request-id-column request_id
 ```
 
 The activation command is intended for a trusted release job using the

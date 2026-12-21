@@ -10,6 +10,7 @@ from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
 
 from datapulse.core.check_exceptions import CheckConfigurationError
+from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
 
 LedgerIdentity: TypeAlias = tuple[str | None, str, int | None]
 LedgerIdentityReader: TypeAlias = Callable[[], LedgerIdentity]
@@ -83,13 +84,7 @@ def load_ledger_target_policy(path: Path) -> LedgerTargetPolicy:
     )
 
 
-def verify_ledger_target(
-    dsn: str,
-    policy: LedgerTargetPolicy,
-    read_ledger_identity: LedgerIdentityReader,
-    *,
-    allow_uninitialized: bool = False,
-) -> None:
+def _verify_dsn_target(dsn: str, policy: LedgerTargetPolicy) -> None:
     try:
         conninfo = conninfo_to_dict(dsn)
     except ProgrammingError as exc:
@@ -111,6 +106,15 @@ def verify_ledger_target(
             "PostgreSQL DSN does not match the approved shared-ledger target."
         )
 
+
+def verify_ledger_target(
+    dsn: str,
+    policy: LedgerTargetPolicy,
+    read_ledger_identity: LedgerIdentityReader,
+    *,
+    allow_uninitialized: bool = False,
+) -> None:
+    _verify_dsn_target(dsn, policy)
     ledger_id, current_database, server_port = read_ledger_identity()
     if current_database != policy.database:
         raise CheckConfigurationError(
@@ -134,3 +138,33 @@ def verify_ledger_target(
         raise CheckConfigurationError(
             "PostgreSQL ledger identity does not match the approved shared ledger."
         )
+
+
+def approve_ledger_target(
+    ledger: PostgresAuditLedgerRepository,
+    policy_path: Path,
+    *,
+    configured_dsn: str | None = None,
+) -> PostgresAuditLedgerRepository:
+    """Approve the actual repository target before it is used."""
+    policy = load_ledger_target_policy(policy_path)
+    if configured_dsn is not None:
+        _verify_dsn_target(configured_dsn, policy)
+    verify_ledger_target(ledger.dsn, policy, ledger.ledger_identity)
+    return ledger
+
+
+def migrate_approved_ledger(
+    ledger: PostgresAuditLedgerRepository,
+    policy_path: Path,
+) -> None:
+    """Preflight the target before migrating and claiming its identity."""
+    policy = load_ledger_target_policy(policy_path)
+    verify_ledger_target(
+        ledger.dsn,
+        policy,
+        ledger.ledger_identity_state,
+        allow_uninitialized=True,
+    )
+    ledger.migrate_schema()
+    ledger.set_ledger_identity(policy.ledger_id)

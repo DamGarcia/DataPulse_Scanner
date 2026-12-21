@@ -4,10 +4,12 @@ import importlib
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import typer
 from rich.console import Console
+from typer.testing import CliRunner
 
 from datapulse.coordinator.runner_coordinator import (
     ArtifactWriteSummary,
@@ -28,8 +30,13 @@ class _Ledger:
     ) -> None:
         self.events = events
         self.identity = identity
+        self.dsn = _DSN
 
     def ledger_identity_state(self) -> tuple[str | None, str, int | None]:
+        self.events.append("identity")
+        return self.identity
+
+    def ledger_identity(self) -> tuple[str | None, str, int | None]:
         self.events.append("identity")
         return self.identity
 
@@ -38,6 +45,11 @@ class _Ledger:
 
     def set_ledger_identity(self, ledger_id: str) -> None:
         self.events.append(f"set:{ledger_id}")
+
+    def activate_scanner_profile(
+        self, _name: str, _digest: str, _revision: str
+    ) -> None:
+        self.events.append("activate")
 
 
 def _write_policy(path: Path) -> None:
@@ -72,15 +84,25 @@ def _run_migration(
     return events
 
 
+@pytest.mark.parametrize(
+    "identity",
+    [
+        ("other-ledger", "datapulse", 5432),
+        ("shared-prod", "other", 5432),
+        ("shared-prod", "datapulse", None),
+        ("shared-prod", "datapulse", 5433),
+    ],
+)
 def test_migration_rejects_conflicting_identity_before_schema_changes(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    identity: tuple[str | None, str, int | None],
 ) -> None:
     events: list[str] = []
     monkeypatch.setattr(
         cli_main,
         "PostgresAuditLedgerRepository",
-        lambda _dsn: _Ledger(events, ("other-ledger", "datapulse", 5432)),
+        lambda _dsn: _Ledger(events, identity),
     )
     policy_path = tmp_path / "ledger-target.yml"
     _write_policy(policy_path)
@@ -95,11 +117,34 @@ def test_migration_rejects_conflicting_identity_before_schema_changes(
     assert events == ["identity"]
 
 
-def test_migration_preflights_before_migrating_then_claims_identity(
+def test_migration_rejects_wrong_dsn_before_connecting(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    events = _run_migration(monkeypatch, tmp_path, (None, "datapulse", 5432))
+    events: list[str] = []
+    ledger = _Ledger(events, (None, "datapulse", 5432))
+    ledger.dsn = "postgresql://scanner@other.example.com:5432/datapulse"
+    monkeypatch.setattr(cli_main, "PostgresAuditLedgerRepository", lambda _dsn: ledger)
+    policy_path = tmp_path / "ledger-target.yml"
+    _write_policy(policy_path)
+
+    with pytest.raises(typer.Exit):
+        cli_main.migrate_ledger(
+            postgres_dsn=ledger.dsn,
+            env_file=tmp_path / ".env",
+            ledger_policy=policy_path,
+        )
+
+    assert events == []
+
+
+@pytest.mark.parametrize("ledger_id", [None, "unassigned"])
+def test_migration_preflights_before_migrating_then_claims_identity(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    ledger_id: str | None,
+) -> None:
+    events = _run_migration(monkeypatch, tmp_path, (ledger_id, "datapulse", 5432))
 
     assert events == ["identity", "migrate", "set:shared-prod"]
 
@@ -115,6 +160,101 @@ def test_migration_is_idempotent_for_the_approved_identity(
     )
 
     assert events == ["identity", "migrate", "set:shared-prod"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["run", "activate-profile"],
+)
+@pytest.mark.parametrize("ledger_id", ["other-ledger", "unassigned"])
+def test_unapproved_target_blocks_cli_operations(
+    command: str,
+    ledger_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    events: list[str] = []
+    monkeypatch.setattr(
+        cli_main,
+        "PostgresAuditLedgerRepository",
+        lambda _dsn: _Ledger(events, (ledger_id, "datapulse", 5432)),
+    )
+    monkeypatch.setattr(cli_main, "load_suite", lambda _path: object())
+    policy_path = tmp_path / "ledger-target.yml"
+    _write_policy(policy_path)
+    input_path = tmp_path / "input.yml"
+    input_path.write_text("placeholder", encoding="utf-8")
+    args = (
+        ["run", str(input_path)]
+        if command == "run"
+        else ["ledger", "activate-profile", str(input_path), "--revision", "test"]
+    )
+    result = CliRunner().invoke(
+        cli_main.app,
+        [*args, "--postgres-dsn", _DSN, "--ledger-policy", str(policy_path)],
+    )
+
+    assert result.exit_code != 0
+    assert "identity does not match" in " ".join(result.output.split())
+    assert events == ["identity"]
+
+
+def test_profile_activation_uses_approved_ledger(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    events: list[str] = []
+    monkeypatch.setattr(
+        cli_main,
+        "PostgresAuditLedgerRepository",
+        lambda _dsn: _Ledger(events, ("shared-prod", "datapulse", 5432)),
+    )
+    monkeypatch.setattr(
+        cli_main,
+        "load_scanner_profile",
+        lambda _path: (SimpleNamespace(profile_name="scanner"), "a" * 64),
+    )
+    policy_path = tmp_path / "ledger-target.yml"
+    _write_policy(policy_path)
+    profile_path = tmp_path / "profile.yml"
+    profile_path.write_text("placeholder", encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli_main.app,
+        [
+            "ledger",
+            "activate-profile",
+            str(profile_path),
+            "--revision",
+            "test",
+            "--postgres-dsn",
+            _DSN,
+            "--ledger-policy",
+            str(policy_path),
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert events == ["identity", "activate"]
+
+
+def test_dry_run_does_not_require_ledger_approval(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(
+        cli_main,
+        "load_suite",
+        lambda _path: SimpleNamespace(
+            name="test", checks=(), dataset=SimpleNamespace(name="data")
+        ),
+    )
+    input_path = tmp_path / "input.yml"
+    input_path.write_text("placeholder", encoding="utf-8")
+
+    result = CliRunner().invoke(cli_main.app, ["run", str(input_path), "--dry-run"])
+
+    assert result.exit_code == 0
 
 
 def test_render_run_groups_within_table_scans_under_main_check(
