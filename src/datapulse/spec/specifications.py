@@ -373,14 +373,12 @@ class LevenshteinNearMatchCheckSpec(_CheckSpecBase):
 
 
 class DataPatternAnomalyCheckSpec(_CheckSpecBase):
-    """Detect configured structural and domain-specific pattern anomalies."""
+    """Detect configured structural pattern anomalies."""
 
     type: Literal["data_pattern_anomaly"]
     severity: Severity = Severity.WARNING
     columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)] | None = None
     pattern: str | None = None
-    check_domain_rules: bool = False
-    uom_comparison_table: QualifiedTableName | None = None
     check_whitespace: bool = True
     check_special_chars: bool = False
     check_embedded_uom: bool = False
@@ -400,9 +398,9 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
 
     @model_validator(mode="after")
     def _validate_active_rules(self) -> Self:
-        """Ensure at least one pattern or structural rule is active for evaluation."""
+        """Require at least one pattern or structural rule."""
         has_pattern = self.pattern is not None and bool(self.pattern.strip())
-        generic_rules = any(
+        has_rule = any(
             (
                 has_pattern,
                 self.check_whitespace,
@@ -412,29 +410,20 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
                 self.audit_date_formats,
             )
         )
-        if self.check_domain_rules and (self.columns is not None or generic_rules):
+        if not has_rule:
             raise ValueError(
-                "check_domain_rules cannot be combined with columns, pattern, or "
-                "generic structural rules."
-            )
-        has_flag = any(
-            (
-                self.check_whitespace,
-                self.check_special_chars,
-                self.check_embedded_uom,
-                self.check_missing_uom_space,
-                self.audit_date_formats,
-                self.check_domain_rules,
-            )
-        )
-        if not has_pattern and not has_flag:
-            raise ValueError(
-                "DataPatternAnomalyCheckSpec requires a non-empty 'pattern' or at least one "
-                "enabled rule ('check_whitespace', 'check_special_chars', "
-                "'check_embedded_uom', 'check_missing_uom_space', 'audit_date_formats', "
-                "or 'check_domain_rules')."
+                "DataPatternAnomalyCheckSpec requires a non-empty 'pattern' or "
+                "at least one enabled structural rule."
             )
         return self
+
+
+class DomainRuleScanCheckSpec(_CheckSpecBase):
+    """Detect domain-specific value anomalies against recognized rule families."""
+
+    type: Literal["domain_rule_scan"]
+    severity: Severity = Severity.WARNING
+    uom_comparison_table: QualifiedTableName | None = None
 
 
 class PluginCheckSpec(_CheckSpecBase):
@@ -455,6 +444,7 @@ BUILTIN_CHECK_TYPES: frozenset[str] = frozenset(
         "cluster_detection",
         "levenshtein_match",
         "data_pattern_anomaly",
+        "domain_rule_scan",
     }
 )
 
@@ -477,6 +467,7 @@ CheckSpec = Annotated[
     | Annotated[ClusterDetectionCheckSpec, Tag("cluster_detection")]
     | Annotated[LevenshteinNearMatchCheckSpec, Tag("levenshtein_match")]
     | Annotated[DataPatternAnomalyCheckSpec, Tag("data_pattern_anomaly")]
+    | Annotated[DomainRuleScanCheckSpec, Tag("domain_rule_scan")]
     | Annotated[PluginCheckSpec, Tag("plugin")],
     Discriminator(discriminator=_check_spec_tag),
 ]

@@ -53,6 +53,7 @@ from datapulse.spec.specifications import (
     CsvDatasetSpec,
     DatabricksDatasetSpec,
     DataPatternAnomalyCheckSpec,
+    DomainRuleScanCheckSpec,
     DriftCheckSpec,
     DuckDBDatasetSpec,
     LevenshteinNearMatchCheckSpec,
@@ -68,6 +69,7 @@ _WITHIN_TABLE_SCAN_TYPES = (
     ClusterDetectionCheckSpec,
     LevenshteinNearMatchCheckSpec,
     DataPatternAnomalyCheckSpec,
+    DomainRuleScanCheckSpec,
 )
 
 
@@ -316,7 +318,7 @@ class ExecutionEngine:
             if isinstance(check, CrossTableComparisonCheckSpec):
                 configured_relations.add(check.baseline_table)
             elif (
-                isinstance(check, DataPatternAnomalyCheckSpec)
+                isinstance(check, DomainRuleScanCheckSpec)
                 and check.uom_comparison_table is not None
             ):
                 configured_relations.add(check.uom_comparison_table)
