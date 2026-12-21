@@ -1,5 +1,5 @@
 ---
-name: sample_csv_all_checks_suite
+name: sample_all_checks_suite
 
 dataset:
   kind: "duckdb"
@@ -140,15 +140,7 @@ checks:
     max_pct_difference: 30.0
     max_distinct_threshold: 500
 
-  - name: check_data_pattern_anomaly
-    type: data_pattern_anomaly
+  - name: check_domain_rule_scan
+    type: domain_rule_scan
     severity: WARNING
-    pattern: null
-    check_domain_rules: true
     uom_comparison_table: DuckDB_TestDB.main.stability_results
-    check_whitespace: false
-    check_special_chars: false
-    check_embedded_uom: false
-    check_missing_uom_space: false
-    audit_date_formats: false
-    max_anomaly_ratio: 0.0

@@ -22,6 +22,7 @@ _CHECK_TYPE_ALIASES = {
     "NormalizationClusterCheck": "cluster_detection",
     "LevenshteinNearMatchCheck": "levenshtein_match",
     "PatternAnomalyCheck": "data_pattern_anomaly",
+    "DomainRuleScanCheck": "domain_rule_scan",
 }
 
 
@@ -55,7 +56,7 @@ _INDICATORS = (
     _IndicatorSpec("Near-Match Typos", "levenshtein_match", ("pair_count",), "pairs"),
     _IndicatorSpec(
         "Whitespace Issues",
-        "data_pattern_anomaly",
+        "domain_rule_scan",
         ("WHITESPACE_PAD", "MULTI_SPACE"),
         "findings",
         frozenset(
@@ -74,21 +75,21 @@ _INDICATORS = (
     ),
     _IndicatorSpec(
         "UOM Issues",
-        "data_pattern_anomaly",
+        "domain_rule_scan",
         ("UOM_FORMAT_VARIANT", "UOM_MISMATCH"),
         "findings",
         requires_comparison=True,
     ),
     _IndicatorSpec(
         "Embedded UOM",
-        "data_pattern_anomaly",
+        "domain_rule_scan",
         ("EMBEDDED_UOM",),
         "reported findings",
         frozenset({"recorded_value"}),
     ),
     _IndicatorSpec(
         "Special Characters",
-        "data_pattern_anomaly",
+        "domain_rule_scan",
         ("SPECIAL_CHAR",),
         "findings",
         frozenset(
@@ -104,14 +105,14 @@ _INDICATORS = (
     ),
     _IndicatorSpec(
         "Format Issues",
-        "data_pattern_anomaly",
+        "domain_rule_scan",
         ("CRITERIA_FORMAT", "CONDITION_FORMAT"),
         "findings",
         frozenset({"acceptance_criteria", "condition"}),
     ),
     _IndicatorSpec(
         "Date Consistency",
-        "data_pattern_anomaly",
+        "domain_rule_scan",
         ("DATE_FORMAT_MIX", "DATE_SEPARATOR_MIX", "TIMESTAMP_PRECISION"),
         "findings",
         frozenset(
@@ -179,7 +180,7 @@ def _finding_rows(results: Sequence[CheckResult]) -> list[_Finding]:
     issue_categories = {
         issue: spec.label
         for spec in _INDICATORS
-        if spec.check_type == "data_pattern_anomaly"
+        if spec.check_type == "domain_rule_scan"
         for issue in spec.metrics
     }
 
@@ -294,7 +295,7 @@ def _finding_rows(results: Sequence[CheckResult]) -> list[_Finding]:
                         else f"Edit distance: {text(sample, 'edit_distance')} · Difference: {text(sample, 'pct_difference')}%"
                     ),
                 )
-        elif check_type == "data_pattern_anomaly":
+        elif check_type == "domain_rule_scan":
             samples = metrics.get("issues")
             if not isinstance(samples, list):
                 continue
@@ -331,7 +332,7 @@ def _health_indicators(results: Sequence[CheckResult]) -> list[_Indicator]:
                 indicator.incomplete = True
                 continue
 
-            if spec.check_type == "data_pattern_anomaly":
+            if spec.check_type == "domain_rule_scan":
                 fields = metrics.get("target_fields_scanned")
                 counts = metrics.get("issue_counts")
                 if (

@@ -38,3 +38,11 @@ _Avoid_: per-user ledger, local ledger
 
 **Shared Ledger Target**:
 The centrally approved destination and identity for the **Audit Ledger**, established before a scan or profile activation begins.
+
+**Pattern Compliance**:
+The evaluation of configured structural or expression patterns against a **Target Dataset**.
+_Avoid_: domain-rule scanning
+
+**Domain Rule Scan**:
+The evaluation of recognized domain-value rules and relationship comparisons against a **Target Dataset**.
+_Avoid_: pattern compliance
