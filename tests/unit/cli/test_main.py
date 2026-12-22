@@ -353,6 +353,144 @@ def test_dry_run_resolves_plugin_without_constructing_or_evaluating_it(
     assert events == ["load"]
 
 
+def test_run_reports_missing_results_without_claiming_fail_fast_on_setup_error(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    recorded: list[Run] = []
+
+    class Ledger:
+        def record_validation_run(
+            self, run: Run, *, new_baseline: object = None
+        ) -> None:
+            assert new_baseline is None
+            recorded.append(run)
+
+    ledger = Ledger()
+    monkeypatch.setattr(cli_main, "PostgresAuditLedgerRepository", lambda _dsn: ledger)
+    monkeypatch.setattr(cli_main, "approve_ledger_target", lambda repo, _path: repo)
+    monkeypatch.setattr(
+        "datapulse.core.registry.importlib.metadata.entry_points",
+        lambda: SimpleNamespace(select=lambda *, group: ()),
+    )
+    output = StringIO()
+    monkeypatch.setattr(
+        cli_main,
+        "console",
+        Console(file=output, force_terminal=False, width=180),
+    )
+    input_path = tmp_path / "suite.yml"
+    input_path.write_text(
+        "name: example\n"
+        "dataset:\n"
+        "  kind: csv\n"
+        "  name: data\n"
+        "  path: missing.csv\n"
+        "  header: true\n"
+        "checks:\n"
+        "  - name: unknown\n"
+        "    type: missing_plugin\n"
+        "  - name: count\n"
+        "    type: row_count\n"
+        "    min_rows: 1\n",
+        encoding="utf-8",
+    )
+    policy_path = tmp_path / "ledger.yml"
+    policy_path.write_text("placeholder", encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli_main.app,
+        [
+            "run",
+            str(input_path),
+            "--postgres-dsn",
+            _DSN,
+            "--ledger-policy",
+            str(policy_path),
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert len(recorded) == 1, result.output
+    rendered = output.getvalue()
+    assert "UNKNOWN_CHECK_TYPE" in rendered
+    assert "1 of 2 checks have no result" in rendered
+    assert "fail-fast stopped the run" not in rendered
+
+
+def test_run_counts_grouped_scan_results_as_one_check(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    now = datetime(2026, 12, 17, 14, 0, tzinfo=UTC)
+    results = tuple(
+        CheckResult(
+            check_name=name,
+            check_type="cluster_detection",
+            severity=Severity.WARNING,
+            status=CheckStatus.ERROR,
+            reason_code=ReasonCode.CONFIGURATION_INVALID,
+            message="Invalid configuration.",
+            metrics={"scan_relation_role": role},
+            duration_ms=0,
+        )
+        for name, role in (
+            ("cluster__approved", "approved"),
+            ("cluster", "unapproved_target"),
+        )
+    )
+    run = Run.from_results(
+        suite_name="example",
+        dataset_name="data",
+        environment="DEV",
+        catalog="LOCAL",
+        spec_sha256="a" * 64,
+        started_at=now,
+        finished_at=now,
+        results=results,
+    )
+    outcome = CoordinatedRunResult(run=run, artifacts=ArtifactWriteSummary())
+    monkeypatch.setattr(
+        cli_main,
+        "load_suite",
+        lambda _path: SimpleNamespace(
+            checks=(object(), object()), dataset=SimpleNamespace()
+        ),
+    )
+    monkeypatch.setattr(cli_main, "PostgresAuditLedgerRepository", lambda _dsn: object())
+    monkeypatch.setattr(cli_main, "approve_ledger_target", lambda repo, _path: repo)
+    monkeypatch.setattr(
+        cli_main,
+        "SuiteRunCoordinator",
+        lambda **_kwargs: SimpleNamespace(execute_and_persist=lambda *a, **kw: outcome),
+    )
+    output = StringIO()
+    monkeypatch.setattr(
+        cli_main,
+        "console",
+        Console(file=output, force_terminal=False, width=180),
+    )
+    input_path = tmp_path / "suite.yml"
+    input_path.write_text("placeholder", encoding="utf-8")
+    policy_path = tmp_path / "ledger.yml"
+    policy_path.write_text("placeholder", encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli_main.app,
+        [
+            "run",
+            str(input_path),
+            "--postgres-dsn",
+            _DSN,
+            "--ledger-policy",
+            str(policy_path),
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert "1 of 2 checks have no result" in output.getvalue()
+
+
 def test_render_run_groups_within_table_scans_under_main_check(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
