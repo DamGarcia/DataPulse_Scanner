@@ -260,6 +260,43 @@ def test_dry_run_does_not_require_ledger_approval(
     assert result.exit_code == 0
 
 
+def test_dry_run_reports_check_type_collisions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    metadata = tmp_path / "conflicting_check-1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: conflicting-check\nVersion: 1.0\n",
+        encoding="utf-8",
+    )
+    (metadata / "entry_points.txt").write_text(
+        "[datapulse.checks]\n"
+        "row_count = datapulse.checks.builtin_checks:RowCountCheck\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    suite = tmp_path / "suite.yml"
+    suite.write_text(
+        "name: example\n"
+        "dataset:\n"
+        "  kind: csv\n"
+        "  name: data\n"
+        "  path: missing.csv\n"
+        "  header: 0\n"
+        "checks:\n"
+        "  - name: count\n"
+        "    type: row_count\n",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(cli_main.app, ["run", str(suite), "--dry-run"])
+
+    assert result.exit_code == 2
+    assert "row_count" in result.output
+    assert "conflicting-check" in result.output
+    assert "RowCountCheck" in result.output
+
+
 def test_dry_run_reports_all_check_type_resolution_failures(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

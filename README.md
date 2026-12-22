@@ -109,8 +109,11 @@ check's evaluation. If some checks have no result, the CLI reports their count
 without assuming whether setup or fail-fast stopped the run.
 
 Plugin authors register a `BaseCheck` subclass in the `datapulse.checks` entry
-point group under the configured check type. Built-in type names take precedence.
-Unknown types report `UNKNOWN_CHECK_TYPE`; referenced plugin loading, discovery,
+point group under the configured check type. Each type must be unique: a conflict
+between built-in and plugin checks or between plugins stops check registry
+initialization and identifies both sources. Rename or remove the conflicting
+entry point before running DataPulse. Unknown types report `UNKNOWN_CHECK_TYPE`;
+referenced plugin loading, discovery,
 or registration failures report `PLUGIN_LOAD_FAILED`. Raise
 `CheckConfigurationError` from `from_spec` for invalid plugin configuration to
 report `CONFIGURATION_INVALID`; other plugin construction failures report

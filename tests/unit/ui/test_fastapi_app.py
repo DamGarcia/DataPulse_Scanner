@@ -3,15 +3,78 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from pytest import MonkeyPatch
+from typer.testing import CliRunner
 
 from datapulse.presentation.html_report_generator import HtmlReportGenerator
 from datapulse.ui.fastapi_app import create_scanner_app
+from datapulse.ui.ui_launcher import app as launcher_app
 from datapulse.ui.ui_launcher import create_local_scanner_app
 
 _UI_FIXTURE_DIR = Path(__file__).parents[2] / "fixtures" / "ui"
 _REPO_ROOT = Path(__file__).parents[3]
+
+
+def test_local_ui_startup_reports_check_type_collisions(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    metadata = tmp_path / "conflicting_check-1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: conflicting-check\nVersion: 1.0\n",
+        encoding="utf-8",
+    )
+    (metadata / "entry_points.txt").write_text(
+        "[datapulse.checks]\n"
+        "row_count = datapulse.checks.builtin_checks:RowCountCheck\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    with pytest.raises(ValueError) as error:
+        create_local_scanner_app(
+            target_csv=_UI_FIXTURE_DIR / "target.csv",
+            baseline_csv=_UI_FIXTURE_DIR / "baseline.csv",
+            postgres_dsn=None,
+        )
+
+    assert "row_count" in str(error.value)
+    assert "conflicting-check" in str(error.value)
+    assert "RowCountCheck" in str(error.value)
+
+
+def test_ui_launcher_reports_check_type_collisions(
+    monkeypatch: MonkeyPatch, tmp_path: Path
+) -> None:
+    metadata = tmp_path / "conflicting_check-1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: conflicting-check\nVersion: 1.0\n",
+        encoding="utf-8",
+    )
+    (metadata / "entry_points.txt").write_text(
+        "[datapulse.checks]\n"
+        "row_count = datapulse.checks.builtin_checks:RowCountCheck\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    result = CliRunner().invoke(
+        launcher_app,
+        [
+            "--postgres-dsn", "postgresql://localhost/datapulse",
+            "--ledger-policy", str(tmp_path / "policy.yml"),
+            "--target-csv", str(_UI_FIXTURE_DIR / "target.csv"),
+            "--baseline-csv", str(_UI_FIXTURE_DIR / "baseline.csv"),
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert "row_count" in result.output
+    assert "conflicting-check" in result.output
+    assert "RowCountCheck" in result.output
 
 
 class _MemoryLedger:

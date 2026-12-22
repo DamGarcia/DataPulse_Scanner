@@ -75,6 +75,36 @@ class _Engine:
         self.closed = True
 
 
+def test_databricks_ui_startup_reports_check_type_collisions(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    metadata = tmp_path / "conflicting_check-1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: conflicting-check\nVersion: 1.0\n",
+        encoding="utf-8",
+    )
+    (metadata / "entry_points.txt").write_text(
+        "[datapulse.checks]\n"
+        "row_count = datapulse.checks.builtin_checks:RowCountCheck\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    path = tmp_path / "scanner-profile.yml"
+    path.write_text(_PROFILE, encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        create_databricks_scanner_app(
+            profile_path=path,
+            postgres_dsn=None,
+            profile_revision_reader=_ProfileReader(None),
+        )
+
+    assert "row_count" in str(error.value)
+    assert "conflicting-check" in str(error.value)
+    assert "RowCountCheck" in str(error.value)
+
+
 def test_databricks_suite_uses_profile_relations_and_scoped_filters(
     tmp_path: Path,
 ) -> None:

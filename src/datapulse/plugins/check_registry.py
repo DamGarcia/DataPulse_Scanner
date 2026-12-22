@@ -15,7 +15,7 @@ from datapulse.checks.schema_regression import SchemaRegressionCheck
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_telemetry import sanitize_text
 from datapulse.core.common import ReasonCode
-from datapulse.core.registry import BaseRegistry
+from datapulse.core.registry import BaseRegistry, DuplicateRegistrationError
 from datapulse.spec.specifications import BUILTIN_CHECK_TYPES, CheckSpec
 
 ENTRY_POINT_GROUP = "datapulse.checks"
@@ -38,7 +38,25 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
         """Initialize the registry and register built-in checks."""
         super().__init__(namespace="checks")
         self._register_builtins()
-        self._discover_plugins(ENTRY_POINT_GROUP)
+        self._discover_plugins(ENTRY_POINT_GROUP, reject_duplicates=True)
+
+    def register(
+        self, key: str, handler: type[BaseCheck], *, allow_override: bool = False
+    ) -> None:
+        """Register a check without replacing an existing type."""
+        if key in self._registry:
+            existing = self._registry[key]
+            default_source = (
+                f"built-in {existing!r}"
+                if key in BUILTIN_CHECK_TYPES
+                else f"registered check {existing!r}"
+            )
+            source = self._registration_sources.get(key, default_source)
+            raise DuplicateRegistrationError(
+                f"[checks] Duplicate registration for {key!r}: "
+                f"{source} conflicts with check {handler!r}."
+            )
+        super().register(key, handler, allow_override=allow_override)
 
     def validate_specs(
         self, specs: Iterable[CheckSpec]

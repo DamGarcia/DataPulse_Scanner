@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -104,37 +105,94 @@ def test_unrelated_plugin_failure_does_not_block_builtin_specs(
 
 
 def test_duplicate_custom_entry_points_are_reported(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for package in ("first-plugin", "second-plugin"):
+        metadata = tmp_path / f"{package.replace('-', '_')}-1.0.dist-info"
+        metadata.mkdir()
+        (metadata / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: {package}\nVersion: 1.0\n",
+            encoding="utf-8",
+        )
+        (metadata / "entry_points.txt").write_text(
+            "[datapulse.checks]\n"
+            "duplicate_plugin = datapulse.checks.builtin_checks:RowCountCheck\n",
+            encoding="utf-8",
+        )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    with pytest.raises(ValueError) as error:
+        CheckRegistry()
+
+    message = str(error.value)
+    assert "duplicate_plugin" in message
+    assert "first-plugin" in message
+    assert "second-plugin" in message
+
+
+def test_builtin_and_plugin_type_collision_fails_registry_initialization(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    metadata = tmp_path / "collision_example-1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: collision-example\nVersion: 1.0\n",
+        encoding="utf-8",
+    )
+    (metadata / "entry_points.txt").write_text(
+        "[datapulse.checks]\n"
+        "row_count = datapulse.checks.builtin_checks:UniqueCountCheck\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    with pytest.raises(ValueError) as error:
+        CheckRegistry()
+
+    message = str(error.value)
+    assert "row_count" in message
+    assert "RowCountCheck" in message
+    assert "collision-example" in message
+    assert "datapulse.checks" in message
+    assert "UniqueCountCheck" in message
+
+
+def test_builtin_check_cannot_be_overridden_by_direct_registration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    entry_points = (
-        SimpleNamespace(name="duplicate_plugin", load=lambda: object),
-        SimpleNamespace(name="duplicate_plugin", load=lambda: str),
-    )
-    _install_entry_points(monkeypatch, entry_points)
+    _install_entry_points(monkeypatch, ())
     registry = CheckRegistry()
 
-    issues = registry.validate_specs(
-        (PluginCheckSpec(name="duplicate_check", type="duplicate_plugin"),)
-    )
+    with pytest.raises(ValueError) as error:
+        registry.register("row_count", UniqueCountCheck, allow_override=True)
 
-    assert len(issues) == 1
-    assert issues[0].reason_code is ReasonCode.PLUGIN_LOAD_FAILED
-    assert "Multiple plugin entry points" in issues[0].message
-
-
-def test_builtin_registration_takes_precedence_over_plugin_collision(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    entry_point = SimpleNamespace(name="row_count", load=lambda: UniqueCountCheck)
-    _install_entry_points(monkeypatch, (entry_point,))
-    registry = CheckRegistry()
-
-    issues = registry.validate_specs(
-        (RowCountCheckSpec(name="row_count_check", type="row_count"),)
-    )
-
-    assert issues == ()
     assert registry.resolve("row_count") is RowCountCheck
+    assert "RowCountCheck" in str(error.value)
+    assert "UniqueCountCheck" in str(error.value)
+
+
+def test_direct_duplicate_names_the_original_plugin_distribution(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    metadata = tmp_path / "first_plugin-1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: first-plugin\nVersion: 1.0\n",
+        encoding="utf-8",
+    )
+    (metadata / "entry_points.txt").write_text(
+        "[datapulse.checks]\n"
+        "custom_check = datapulse.checks.builtin_checks:RowCountCheck\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    registry = CheckRegistry()
+
+    with pytest.raises(ValueError) as error:
+        registry.register("custom_check", UniqueCountCheck)
+
+    assert "first-plugin" in str(error.value)
+    assert "UniqueCountCheck" in str(error.value)
 
 
 def test_entry_point_discovery_failure_is_reported_for_custom_type(

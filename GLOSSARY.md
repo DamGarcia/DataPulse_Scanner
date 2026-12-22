@@ -159,4 +159,5 @@ _Avoid_: domain rule scan when referring to recognized domain-value rules.
 **Plugin Check**
 
 An evaluator registered for a custom check type through the `datapulse.checks`
-entry-point group. Built-in check types take precedence over plugin registration.
+entry-point group. A type-name collision with a built-in or another plugin prevents
+check registry initialization.

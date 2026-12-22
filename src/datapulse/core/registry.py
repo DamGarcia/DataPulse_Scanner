@@ -17,6 +17,10 @@ K = TypeVar("K")  # Registry lookup key (e.g., str or type[BaseDatasetSpec])
 V = TypeVar("V")  # Registered handler or adapter class
 
 
+class DuplicateRegistrationError(ValueError):
+    """Raised when distinct sources declare the same registry key."""
+
+
 @dataclass(frozen=True)
 class PluginRegistrationFailure:
     """A plugin entry point that could not be discovered or registered."""
@@ -33,6 +37,7 @@ class BaseRegistry(Generic[K, V]):
     def __init__(self, namespace: str, entry_point_group: str | None = None) -> None:
         self._namespace = namespace
         self._registry: dict[K, V] = {}
+        self._registration_sources: dict[str, str] = {}
         self._plugin_failures: dict[str, list[PluginRegistrationFailure]] = {}
         self._plugin_discovery_failures: dict[str, PluginRegistrationFailure] = {}
         if entry_point_group:
@@ -55,13 +60,32 @@ class BaseRegistry(Generic[K, V]):
             raise KeyError(f"[{self._namespace}] No handler registered for '{key}'.")
         return self._registry[key]
 
-    def _discover_plugins(self, group: str) -> None:
+    def _discover_plugins(self, group: str, *, reject_duplicates: bool = False) -> None:
         """Dynamically load external extensions registered via package entry points."""
         try:
             discovered = importlib.metadata.entry_points().select(group=group)
             discovered_names: set[str] = set()
+            sources = {
+                str(key): f"built-in {handler!r}"
+                for key, handler in self._registry.items()
+            } if reject_duplicates else {}
             for entry_point in discovered:
                 key = entry_point.name
+                if reject_duplicates:
+                    distribution = getattr(entry_point, "dist", None)
+                    package = (
+                        distribution.metadata["Name"]
+                        if distribution is not None
+                        else "unknown distribution"
+                    )
+                    target = getattr(entry_point, "value", entry_point.name)
+                    source = f"plugin {package} ({group}:{key} = {target})"
+                    if key in sources:
+                        raise DuplicateRegistrationError(
+                            f"[{self._namespace}] Duplicate registration for "
+                            f"{key!r}: {sources[key]} conflicts with {source}."
+                        )
+                    sources[key] = source
                 if key in discovered_names:
                     err_type = "DuplicateEntryPointError"
                     message = f"Multiple plugin entry points declare '{key}'."
@@ -80,6 +104,8 @@ class BaseRegistry(Generic[K, V]):
                 try:
                     # Cast/register plugin under its declared entry-point name
                     self.register(entry_point.name, entry_point.load())  # type: ignore[arg-type]
+                    if reject_duplicates:
+                        self._registration_sources[key] = source
                 except Exception as err:
                     self._record_plugin_failure(
                         key,
@@ -94,6 +120,8 @@ class BaseRegistry(Generic[K, V]):
                         group,
                         err,
                     )
+        except DuplicateRegistrationError:
+            raise
         except Exception as err:
             self._plugin_discovery_failures[group] = PluginRegistrationFailure(
                 key=None,

@@ -30,6 +30,7 @@ from datapulse.coordinator.runner_coordinator import (
 from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
 from datapulse.core.check_result import CheckResult, Run
 from datapulse.core.common import CheckStatus, ExitCode
+from datapulse.core.registry import DuplicateRegistrationError
 from datapulse.ledger.ledger_target import (
     approve_ledger_target,
     migrate_approved_ledger,
@@ -392,7 +393,11 @@ def run(
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
     if dry_run:
-        resolution_issues = CheckRegistry().validate_specs(suite.checks)
+        try:
+            resolution_issues = CheckRegistry().validate_specs(suite.checks)
+        except DuplicateRegistrationError as exc:
+            err_console.print("Suite preflight failed:", str(exc), markup=False)
+            raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
         if resolution_issues:
             err_console.print(
                 f"[bold red]Suite preflight failed:[/bold red] {config_path.name}"

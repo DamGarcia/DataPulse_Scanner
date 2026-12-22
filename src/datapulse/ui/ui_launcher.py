@@ -16,11 +16,13 @@ from datapulse.context.sources.databricks_target_scope import (
 )
 from datapulse.coordinator.scan_validation import ValidatedScanParameters
 from datapulse.core.check_exceptions import CheckConfigurationError
+from datapulse.core.registry import DuplicateRegistrationError
 from datapulse.ledger.audit_ledger import AuditLedgerRepository
 from datapulse.ledger.postgres_audit_ledger import (
     PostgresAuditLedgerRepository,
     resolve_postgres_dsn,
 )
+from datapulse.plugins.check_registry import CheckRegistry
 from datapulse.spec.specifications import (
     CrossTableComparisonCheckSpec,
     CsvDatasetSpec,
@@ -134,6 +136,8 @@ def create_local_scanner_app(
             "request_id_column must be a valid SQL column identifier."
         ) from exc
 
+    CheckRegistry()
+
     def suite_builder(validated: ValidatedScanParameters) -> SuiteSpec:
         return _build_local_suite(validated, target_csv, request_id_column)
 
@@ -245,6 +249,8 @@ def create_databricks_scanner_app(
         raise ValueError(
             "request_id_column must be a valid SQL column identifier."
         ) from exc
+
+    CheckRegistry()
 
     profile, profile_sha256 = load_scanner_profile(profile_path)
     ledger = audit_ledger_repository
@@ -428,12 +434,15 @@ def serve(
         raise typer.BadParameter(str(exc)) from exc
 
     if profile_path is not None:
-        fastapi_app = create_databricks_scanner_app(
-            profile_path=profile_path,
-            postgres_dsn=postgres_dsn,
-            request_id_column=request_id_column,
-            ledger_policy_path=ledger_policy,
-        )
+        try:
+            fastapi_app = create_databricks_scanner_app(
+                profile_path=profile_path,
+                postgres_dsn=postgres_dsn,
+                request_id_column=request_id_column,
+                ledger_policy_path=ledger_policy,
+            )
+        except DuplicateRegistrationError as exc:
+            raise typer.BadParameter(str(exc)) from exc
     else:
         if not target_csv.is_file():
             raise typer.BadParameter(
@@ -445,13 +454,16 @@ def serve(
                 f"Comparison CSV does not exist: {baseline_csv}",
                 param_hint="--baseline-csv",
             )
-        fastapi_app = create_local_scanner_app(
-            target_csv=target_csv,
-            baseline_csv=baseline_csv,
-            postgres_dsn=postgres_dsn,
-            request_id_column=request_id_column,
-            ledger_policy_path=ledger_policy,
-        )
+        try:
+            fastapi_app = create_local_scanner_app(
+                target_csv=target_csv,
+                baseline_csv=baseline_csv,
+                postgres_dsn=postgres_dsn,
+                request_id_column=request_id_column,
+                ledger_policy_path=ledger_policy,
+            )
+        except DuplicateRegistrationError as exc:
+            raise typer.BadParameter(str(exc)) from exc
     uvicorn.run(fastapi_app, host=str(parsed_host), port=port)
 
 
