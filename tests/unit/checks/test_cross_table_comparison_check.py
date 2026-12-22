@@ -183,6 +183,41 @@ class TestSpecification:
 
 
 class TestPreCheck:
+    def test_missing_target_columns_fail_before_comparison(self, con, make_check):
+        _two_views(
+            con,
+            "SELECT 'present' AS val",
+            "SELECT 1 AS id, 'present' AS val",
+        )
+
+        result = make_check(
+            dedup_key_fields=("id",), metadata_fields=("val", "missing")
+        ).evaluate(duckdb_ctx(con))
+
+        assert_check_outcome(
+            result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
+        )
+        assert result.metrics["error_details"]["missing_columns"] == ["id", "missing"]
+        assert result.metrics["error_details"]["available_columns"] == ["val"]
+        assert result.metrics["failed_stage"] == "pre_check"
+
+    def test_missing_baseline_columns_fail_before_comparison(self, con, make_check):
+        _two_views(
+            con,
+            "SELECT 1 AS id, 'present' AS val",
+            "SELECT 'present' AS val",
+        )
+
+        result = make_check().evaluate(duckdb_ctx(con))
+
+        assert_check_outcome(
+            result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
+        )
+        assert result.metrics["error_details"]["missing_columns"] == ["id"]
+        assert result.metrics["error_details"]["available_columns"] == ["val"]
+        assert result.metrics["error_details"]["relation"] == BASELINE_VIEW
+        assert result.metrics["failed_stage"] == "pre_check"
+
     def test_requires_existing_baseline(self, con, make_check):
         create_view(con, "SELECT 1 AS id, 'value' AS val")
 
@@ -190,7 +225,7 @@ class TestPreCheck:
             make_check(baseline_table="missing_baseline").pre_check(duckdb_ctx(con))
 
     def test_uses_resolved_duckdb_catalog_relation(self, make_check):
-        connection = MockConnection(describe_rows=[("vendor",)])
+        connection = MockConnection(describe_rows=[("dedup_key",), ("vendor",)])
         context = build_runtime_context(connection)
         context = type(context)(
             engine=context.engine,

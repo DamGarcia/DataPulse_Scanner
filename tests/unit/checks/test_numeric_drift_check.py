@@ -598,7 +598,8 @@ class TestPreCheck:
             make_check(columns=["score", "missing_col"]).pre_check(ctx)
         assert (
             str(exc.value)
-            == "COLUMN_MISSING: Column 'missing_col' does not exist in dataset view 'target_view'."
+            == "COLUMN_MISSING: Column 'missing_col' does not exist in dataset view "
+            "'target_view'. Available columns: ['score']."
         )
 
     def test_unsafe_column_identifier_rejected(self, con, make_check):
@@ -1371,6 +1372,21 @@ class TestRunCheckDriverContract:
 #   evaluate() lifecycle, telemetry, and severity/exit behavior
 # ============================================================================
 class TestEvaluateOutcomes:
+    def test_missing_columns_report_complete_schema(self, con, make_check):
+        create_view(con, "SELECT 100.0 AS score")
+        ctx = duckdb_ctx(con)
+
+        result = make_check(columns=["missing_a", "score", "missing_b"]).evaluate(ctx)
+
+        assert_check_outcome(
+            result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
+        )
+        assert result.metrics["error_details"]["missing_columns"] == [
+            "missing_a",
+            "missing_b",
+        ]
+        assert result.metrics["error_details"]["available_columns"] == ["score"]
+
     def test_pass_outcome(self, con, make_check, severity):
         create_view(con, "SELECT 100.0 AS score")
         ctx = duckdb_ctx(con)

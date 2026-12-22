@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from difflib import SequenceMatcher
 from typing import Any, Self, cast
 
@@ -193,6 +194,7 @@ class CrossTableComparisonCheck(BaseCheck):
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         self._validate_config()
         context.format_relation()
+        context.require_columns((*self.dedup_key_fields, *self.compare_columns))
         baseline_targets = self._resolve_baseline_targets(context)
 
         for _, relation_name in baseline_targets:
@@ -219,6 +221,10 @@ class CrossTableComparisonCheck(BaseCheck):
                 raise CheckConfigurationError(
                     f"Baseline relation '{relation_name}' does not exist or has no columns."
                 )
+            replace(context, virtual_table_identifier=relation_name).require_columns(
+                (*self.dedup_key_fields, *self.compare_columns),
+                available_columns=baseline_columns,
+            )
 
     def _load_distinct_values(
         self,

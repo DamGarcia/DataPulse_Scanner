@@ -11,7 +11,6 @@ from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
-    CheckValidationError,
 )
 from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.schema_baseline import SchemaBaseline
@@ -124,15 +123,10 @@ class NumericBaselineDriftCheck(BaseCheck):
 
         context.format_relation()
         quote_char = quote_char_for_dialect(context.dialect)
-        existing_columns = context.get_table_columns()
         for column_name in self.columns:
             validate_sql_identifier(column_name)
             quote_column(column_name, quote_char=quote_char)
-            if column_name not in existing_columns:
-                raise CheckValidationError(
-                    f"{ReasonCode.COLUMN_MISSING}: Column '{column_name}' "
-                    f"does not exist in dataset view '{context.view_name}'."
-                )
+        context.require_columns(self.columns)
 
         # After the dataset-structure checks so a missing column still surfaces as
         # COLUMN_MISSING rather than being masked by a baseline problem.
