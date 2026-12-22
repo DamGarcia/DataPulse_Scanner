@@ -16,7 +16,10 @@ from datapulse.core.check_exceptions import (
     CheckExecutionError,
 )
 from datapulse.core.check_telemetry import sanitize_text
-from datapulse.core.check_validation import validate_non_negative_int
+from datapulse.core.check_validation import (
+    normalize_column_selection,
+    validate_non_negative_int,
+)
 from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.events import ClusterLogField, NormalizationClusterEvent
 from datapulse.core.sql_utils import (
@@ -67,18 +70,20 @@ class NormalizationClusterCheck(BaseCheck):
 
     def __init__(
         self,
-        columns: ColumnName | Sequence[ColumnName],
+        columns: ColumnName | Sequence[ColumnName] | None = None,
         name: str = "cluster_detection",
         severity: Severity = Severity.CRITICAL,
         include_cluster_values: bool = True,
         max_offending_values: int = DEFAULT_MAX_OFFENDING_VALUES,
         min_similarity_ratio: float = DEFAULT_MIN_SIMILARITY_RATIO,
         max_distinct_threshold: int | None = None,
+        exclude_columns: Sequence[ColumnName] = (),
     ) -> None:
         super().__init__(name=name, severity=severity)
 
         try:
-            self.columns: tuple[str, ...] = _normalize_columns(columns)
+            self.columns = None if columns is None else _normalize_columns(columns)
+            self.exclude_columns = normalize_column_selection(exclude_columns)
         except CheckConfigurationError:
             self.logger.error(NormalizationClusterEvent.CONFIGURATION_INVALID.value)
             raise
@@ -97,12 +102,14 @@ class NormalizationClusterCheck(BaseCheck):
     def _validate_configuration(self, quote_char: str = '"') -> None:
         """Validate column identifiers and check-specific configuration."""
         try:
-            self.columns = _normalize_columns(self.columns)
+            if self.columns is not None:
+                self.columns = _normalize_columns(self.columns)
+            self.exclude_columns = normalize_column_selection(self.exclude_columns)
         except CheckConfigurationError:
             self.logger.error(NormalizationClusterEvent.CONFIGURATION_INVALID.value)
             raise
 
-        for col in self.columns:
+        for col in self.columns or ():
             try:
                 quote_column(col, strict_naming=False, quote_char=quote_char)
             except Exception:
@@ -165,6 +172,7 @@ class NormalizationClusterCheck(BaseCheck):
             name=spec.name,
             severity=spec.severity,
             columns=spec.columns,
+            exclude_columns=spec.exclude_columns,
             include_cluster_values=spec.include_cluster_values,
             max_offending_values=spec.max_offending_values,
             min_similarity_ratio=spec.min_similarity_ratio,
@@ -179,10 +187,26 @@ class NormalizationClusterCheck(BaseCheck):
 
         available_columns = context.get_table_columns()
         self._log_missing_columns(available_columns)
+        self._selected_columns(context, available_columns)
+
+    def _selected_columns(
+        self, context: QualityGateExecutionContext, available_columns: Collection[str]
+    ) -> tuple[str, ...]:
+        configured = self.columns if self.columns is not None else sorted(available_columns)
+        excluded = CLUSTER_EXCLUDE_FIELDS | set(self.exclude_columns)
+        selected = tuple(column for column in configured if column not in excluded)
+        if not selected:
+            raise CheckConfigurationError("No columns remain after exclusions.")
+        context.require_columns(selected, available_columns=available_columns)
+        return selected
 
     def _log_missing_columns(self, available_columns: Collection[str]) -> None:
-        for column in self.columns:
-            if column not in available_columns:
+        for column in self.columns or ():
+            if (
+                column not in available_columns
+                and column not in CLUSTER_EXCLUDE_FIELDS
+                and column not in self.exclude_columns
+            ):
                 self.logger.warning(
                     NormalizationClusterEvent.COLUMN_NOT_FOUND.value,
                     extra={ClusterLogField.COLUMN.value: column},
@@ -392,11 +416,7 @@ class NormalizationClusterCheck(BaseCheck):
 
         available_columns = context.get_table_columns()
         self._log_missing_columns(available_columns)
-        columns_to_check = tuple(
-            column
-            for column in self.columns
-            if column in available_columns and column not in CLUSTER_EXCLUDE_FIELDS
-        )
+        columns_to_check = self._selected_columns(context, available_columns)
         columns_label = ",".join(columns_to_check)
 
         self.logger.debug(
@@ -426,10 +446,10 @@ class NormalizationClusterCheck(BaseCheck):
             "columns_skipped": {
                 column: (
                     "excluded_by_check_policy"
-                    if column in CLUSTER_EXCLUDE_FIELDS
+                    if column in CLUSTER_EXCLUDE_FIELDS or column in self.exclude_columns
                     else "column_not_found"
                 )
-                for column in self.columns
+                for column in self.columns or ()
                 if column not in columns_to_check
             },
             "unique_values_inspected": total_unique_inspected,

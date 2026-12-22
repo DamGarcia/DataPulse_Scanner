@@ -160,7 +160,7 @@ class TestPreCheck:
         self, make_check, dialect: EngineDialect
     ) -> None:
         ctx, _ = _mock_ctx(columns=("present_col",), dialect=dialect)
-        with pytest.raises(CheckValidationError, match="No configured"):
+        with pytest.raises(CheckValidationError, match="missing_col"):
             make_check(columns=("missing_col",)).pre_check(ctx)
 
     @pytest.mark.parametrize("bad_distance", [0, -1, True, "1", 1.5])
@@ -310,6 +310,44 @@ class TestRunCheckErrors:
 
 
 class TestEvaluateOutcomes:
+    def test_all_columns_mode_honors_exclusions(self) -> None:
+        ctx, _ = _mock_ctx(columns=("name", "excluded"), values=["alpha"])
+        spec = LevenshteinNearMatchCheckSpec(
+            name="near_match_all",
+            type="levenshtein_match",
+            exclude_columns=("excluded",),
+        )
+
+        result = LevenshteinNearMatchCheck.from_spec(spec).evaluate(ctx)
+
+        assert result.metrics["columns_evaluated"] == ["name"]
+
+    def test_excluding_all_columns_is_configuration_error(self) -> None:
+        ctx, _ = _mock_ctx(columns=("name",))
+        check = LevenshteinNearMatchCheck(exclude_columns=("name",))
+
+        result = check.evaluate(ctx)
+
+        assert_check_outcome(
+            result, status=CheckStatus.ERROR, reason_code=ReasonCode.CONFIGURATION_INVALID
+        )
+
+    def test_missing_configured_columns_fail_before_data_query(self, make_check) -> None:
+        ctx, con = _mock_ctx(columns=("name",), values=["alpha"])
+
+        result = make_check(columns=("name", "missing_a", "missing_b")).evaluate(ctx)
+
+        assert_check_outcome(
+            result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
+        )
+        assert result.metrics["error_details"]["missing_columns"] == [
+            "missing_a",
+            "missing_b",
+        ]
+        assert result.metrics["error_details"]["available_columns"] == ["name"]
+        assert len(con.executed_queries) == 1
+        assert con.executed_queries[0].startswith("PRAGMA")
+
     def test_maps_execution_error_to_engine_error(self, make_check) -> None:
         ctx, _ = _mock_ctx(
             columns=("name",), run_error=RuntimeError("Database connection failed")

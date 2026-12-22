@@ -52,8 +52,9 @@ from datapulse.context.sources.duckdb_source import (
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
+    CheckValidationError,
 )
-from datapulse.core.common import CheckStatus
+from datapulse.core.common import CheckStatus, ReasonCode
 from datapulse.core.events import (
     ClusterLogField,
     NormalizationClusterEvent,
@@ -1216,7 +1217,8 @@ class TestStandardEventLogging:
         check = NormalizationClusterCheck(columns=("missing_column",))
 
         with caplog.at_level(logging.DEBUG):
-            check.pre_check(context)
+            with pytest.raises(CheckValidationError, match="missing_column"):
+                check.pre_check(context)
 
         records = event_records(
             caplog,
@@ -1225,9 +1227,6 @@ class TestStandardEventLogging:
 
         assert records
         assert structured_field(records[0], ClusterLogField.COLUMN) == "missing_column"
-        _, _, _, metrics = check.run_check(context)
-        assert metrics["columns_evaluated"] == []
-        assert metrics["columns_skipped"] == {"missing_column": "column_not_found"}
 
     def test_oversized_value_event_contains_original_length(
         self,
@@ -1335,6 +1334,48 @@ class TestStandardEventLogging:
 
 
 class TestCheckLifecycle:
+    def test_all_columns_mode_honors_exclusions(self, con, dataset_spec):
+        create_source_table(
+            con,
+            columns=("company_name", "excluded"),
+            rows=[("Acme", "ignore"), ("ACME", "ignore")],
+        )
+        context = build_context(con, dataset=dataset_spec)
+        spec = ClusterDetectionCheckSpec(
+            name="cluster_all",
+            type="cluster_detection",
+            exclude_columns=("excluded",),
+        )
+
+        result = NormalizationClusterCheck.from_spec(spec).evaluate(context)
+
+        assert result.metrics["columns_evaluated"] == ["company_name"]
+
+    def test_excluding_all_columns_is_configuration_error(self, populated_context):
+        check = NormalizationClusterCheck(exclude_columns=("company_name",))
+
+        result = check.evaluate(populated_context)
+
+        assert result.status == CheckStatus.ERROR
+        assert result.reason_code == ReasonCode.CONFIGURATION_INVALID
+
+    def test_missing_configured_columns_fail_with_available_schema(
+        self, populated_context
+    ):
+        check = NormalizationClusterCheck(
+            columns=("company_name", "missing_a", "missing_b")
+        )
+
+        result = check.evaluate(populated_context)
+
+        assert result.status == CheckStatus.FAILED
+        assert result.reason_code == ReasonCode.COLUMN_MISSING
+        assert result.metrics["error_details"]["missing_columns"] == [
+            "missing_a",
+            "missing_b",
+        ]
+        assert "company_name" in result.metrics["error_details"]["available_columns"]
+
     def test_pre_check_accepts_registered_dataset(
         self,
         check,

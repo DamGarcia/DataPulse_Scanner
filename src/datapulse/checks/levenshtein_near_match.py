@@ -16,7 +16,10 @@ from datapulse.core.check_exceptions import (
     CheckValidationError,
 )
 from datapulse.core.check_telemetry import sanitize_text
-from datapulse.core.check_validation import validate_non_negative_int
+from datapulse.core.check_validation import (
+    normalize_column_selection,
+    validate_non_negative_int,
+)
 from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.events import LevenshteinNearMatchEvent
 from datapulse.core.sql_utils import (
@@ -137,16 +140,18 @@ class LevenshteinNearMatchCheck(BaseCheck):
 
     def __init__(
         self,
-        columns: ColumnName | Sequence[ColumnName],
+        columns: ColumnName | Sequence[ColumnName] | None = None,
         name: str = "levenshtein_near_match_check",
         severity: Severity = Severity.CRITICAL,
         max_distance: int = 3,
         max_pct_difference: float = 30.0,
         max_distinct_threshold: int = 500,
+        exclude_columns: Sequence[ColumnName] = (),
     ) -> None:
         super().__init__(name=name, severity=severity)
         try:
-            self.columns = _normalize_columns(columns)
+            self.columns = None if columns is None else _normalize_columns(columns)
+            self.exclude_columns = normalize_column_selection(exclude_columns)
         except CheckConfigurationError:
             self._log_configuration_error("columns", columns)
             raise
@@ -166,11 +171,13 @@ class LevenshteinNearMatchCheck(BaseCheck):
 
     def _validate_configuration(self, quote_char: str = '"') -> None:
         try:
-            self.columns = _normalize_columns(self.columns)
+            if self.columns is not None:
+                self.columns = _normalize_columns(self.columns)
+            self.exclude_columns = normalize_column_selection(self.exclude_columns)
         except CheckConfigurationError:
             self._log_configuration_error("columns", self.columns)
             raise
-        for column in self.columns:
+        for column in self.columns or ():
             quote_column(column, strict_naming=False, quote_char=quote_char)
 
         if (
@@ -224,6 +231,7 @@ class LevenshteinNearMatchCheck(BaseCheck):
             name=spec.name,
             severity=spec.severity,
             columns=spec.columns,
+            exclude_columns=spec.exclude_columns,
             max_distance=spec.max_distance,
             max_pct_difference=spec.max_pct_difference,
             max_distinct_threshold=spec.max_distinct_threshold,
@@ -236,8 +244,9 @@ class LevenshteinNearMatchCheck(BaseCheck):
         columns_to_check: list[str] = []
         skipped_columns: dict[str, str] = {}
 
-        for column in self.columns:
-            if column in LEV_EXCLUDE_FIELDS:
+        configured = self.columns if self.columns is not None else sorted(available)
+        for column in configured:
+            if column in LEV_EXCLUDE_FIELDS or column in self.exclude_columns:
                 skipped_columns[column] = "excluded_by_check_policy"
             elif column not in available:
                 skipped_columns[column] = "column_not_found"
@@ -261,10 +270,16 @@ class LevenshteinNearMatchCheck(BaseCheck):
                     extra={"check_name": self.name, "column": column},
                 )
 
+        context.require_columns(
+            tuple(
+                column
+                for column in self.columns or ()
+                if column not in LEV_EXCLUDE_FIELDS and column not in self.exclude_columns
+            ),
+            available_columns=available_columns,
+        )
         if not columns_to_check:
-            raise CheckValidationError(
-                "No configured Levenshtein columns are available for evaluation."
-            )
+            raise CheckConfigurationError("No columns remain after exclusions.")
 
     def run_check(
         self, context: QualityGateExecutionContext
