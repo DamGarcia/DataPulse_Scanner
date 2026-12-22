@@ -4,6 +4,7 @@ import hashlib
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -28,6 +29,7 @@ from datapulse.core.schema_baseline import (
 from datapulse.ledger.audit_ledger import (
     BaselineConflictError,
 )
+from datapulse.plugins.check_registry import CheckResolutionIssue
 from datapulse.spec.specifications import (
     ClusterDetectionCheckSpec,
     CrossTableComparisonCheckSpec,
@@ -81,6 +83,15 @@ def _make_check_cls(
             recorded["kwargs"] = kwargs
             return cls(name="chk_ok", severity=Severity.CRITICAL)
 
+        def pre_check(self, context: Any) -> None:
+            del context
+
+        def run_check(
+            self, context: Any
+        ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+            del context
+            return CheckStatus.PASSED, None, "ok", {}
+
         def evaluate(self, context: Any) -> CheckResult:
             recorded["evaluated"] = True
             if behavior is not None:
@@ -107,6 +118,18 @@ class _DictRegistry:
         if check_type not in self._handlers:
             raise KeyError(check_type)
         return self._handlers[check_type]
+
+    def validate_specs(self, specs: tuple[Any, ...]) -> tuple[CheckResolutionIssue, ...]:
+        return tuple(
+            CheckResolutionIssue(
+                check_name=spec.name,
+                check_type=spec.type,
+                reason_code=ReasonCode.UNKNOWN_CHECK_TYPE,
+                message=f"No check evaluator registered for type {spec.type!r}.",
+            )
+            for spec in specs
+            if spec.type not in self._handlers
+        )
 
 
 def _make_suite(
@@ -264,7 +287,7 @@ class TestDatabricksSnapshotExecution:
         monkeypatch.setattr(
             engine,
             "_run_checks_once",
-            MagicMock(return_value=(now, now, [result])),
+            MagicMock(return_value=(now, now, [result], False)),
         )
 
         run = engine.execute_suite(suite)
@@ -413,6 +436,146 @@ class TestPoliciesAndEvaluateSpec:
 
 
 class TestExecuteSuiteAndLedger:
+    def test_unresolved_type_persists_error_run_before_dataset_setup(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "datapulse.core.registry.importlib.metadata.entry_points",
+            lambda: SimpleNamespace(select=lambda *, group: ()),
+        )
+        ledger = MagicMock()
+        engine = ExecutionEngine(audit_ledger=ledger)
+
+        def unexpected_dataset_setup(*args: Any, **kwargs: Any) -> None:
+            pytest.fail("unresolved check types must fail before dataset setup")
+
+        monkeypatch.setattr(
+            engine, "_open_initialized_connection", unexpected_dataset_setup
+        )
+        suite = _make_suite(
+            checks=(PluginCheckSpec(name="missing_check", type="missing_plugin"),)
+        )
+
+        run = engine.execute_suite(suite)
+
+        assert run.exit_code is ExitCode.RUN_ERROR
+        assert len(run.results) == 1
+        assert run.results[0].reason_code is ReasonCode.UNKNOWN_CHECK_TYPE
+        assert run.results[0].check_name == "missing_check"
+        ledger.latest_baseline.assert_not_called()
+        ledger.record_validation_run.assert_called_once()
+        persisted_args, persisted_kwargs = ledger.record_validation_run.call_args
+        assert persisted_args[0] is run
+        assert persisted_kwargs["new_baseline"] is None
+
+    def test_all_evaluators_construct_before_any_evaluation(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        events: list[str] = []
+
+        class FirstPlugin(BaseCheck):
+            @classmethod
+            def from_spec(
+                cls, spec: Any, **kwargs: Any
+            ) -> FirstPlugin:
+                del kwargs
+                events.append("construct_first")
+                return cls(name=spec.name, severity=spec.severity)
+
+            def pre_check(self, context: Any) -> None:
+                del context
+                events.append("evaluate_first")
+
+            def run_check(
+                self, context: Any
+            ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+                del context
+                return CheckStatus.PASSED, None, "ok", {}
+
+        class InvalidPlugin(BaseCheck):
+            @classmethod
+            def from_spec(cls, spec: Any, **kwargs: Any) -> InvalidPlugin:
+                del spec, kwargs
+                events.append("construct_invalid")
+                raise CheckConfigurationError("invalid plugin parameters")
+
+            def pre_check(self, context: Any) -> None:
+                del context
+
+            def run_check(
+                self, context: Any
+            ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+                del context
+                return CheckStatus.PASSED, None, "unreachable", {}
+
+        class UnavailablePlugin(BaseCheck):
+            @classmethod
+            def from_spec(cls, spec: Any, **kwargs: Any) -> UnavailablePlugin:
+                del spec, kwargs
+                events.append("construct_unavailable")
+                raise ImportError("plugin dependency unavailable")
+
+            def pre_check(self, context: Any) -> None:
+                del context
+
+            def run_check(
+                self, context: Any
+            ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+                del context
+                return CheckStatus.PASSED, None, "unreachable", {}
+
+        entry_points = (
+            SimpleNamespace(name="first_plugin", load=lambda: FirstPlugin),
+            SimpleNamespace(name="invalid_plugin", load=lambda: InvalidPlugin),
+            SimpleNamespace(name="unavailable_plugin", load=lambda: UnavailablePlugin),
+        )
+        monkeypatch.setattr(
+            "datapulse.core.registry.importlib.metadata.entry_points",
+            lambda: SimpleNamespace(
+                select=lambda *, group: (
+                    entry_points if group == "datapulse.checks" else ()
+                )
+            ),
+        )
+        ledger = MagicMock()
+        engine = ExecutionEngine(
+            loader_registry=cast(Any, MagicMock()),
+            audit_ledger=ledger,
+        )
+        candidate = _make_baseline()
+        monkeypatch.setattr(
+            engine,
+            "_open_initialized_connection",
+            lambda *args, **kwargs: (MagicMock(), SimpleNamespace(dialect="databricks")),
+        )
+        monkeypatch.setattr(
+            engine, "_resolve_baseline", lambda *args, **kwargs: (candidate, True)
+        )
+        suite = _make_suite(
+            checks=(
+                PluginCheckSpec(name="first_check", type="first_plugin"),
+                PluginCheckSpec(name="invalid_check", type="invalid_plugin"),
+                PluginCheckSpec(name="unavailable_check", type="unavailable_plugin"),
+            )
+        )
+
+        run = engine.execute_suite(suite, fail_fast=True)
+
+        assert events == [
+            "construct_first",
+            "construct_invalid",
+            "construct_unavailable",
+        ]
+        assert run.exit_code is ExitCode.RUN_ERROR
+        assert len(run.results) == 2
+        assert run.results[0].reason_code is ReasonCode.CONFIGURATION_INVALID
+        assert run.results[0].check_name == "invalid_check"
+        assert run.results[1].reason_code is ReasonCode.PLUGIN_LOAD_FAILED
+        assert run.results[1].check_name == "unavailable_check"
+        ledger.record_validation_run.assert_called_once()
+        _, persisted_kwargs = ledger.record_validation_run.call_args
+        assert persisted_kwargs["new_baseline"] is None
+
     def test_within_table_checks_require_approved_relation(self) -> None:
         suite = _make_suite(
             checks=(
@@ -627,7 +790,7 @@ class TestExecuteSuiteAndLedger:
             audit_ledger=ledger_none,
         )
         with pytest.raises(BaselineConflictError):
-            eng_none.execute_suite(_make_suite())
+            eng_none.execute_suite(cmp_suite)
 
         # 3. Exhausts _MAX_BASELINE_CONFLICT_RETRIES
         ledger_exp = MagicMock()
@@ -639,7 +802,7 @@ class TestExecuteSuiteAndLedger:
             audit_ledger=ledger_exp,
         )
         with pytest.raises(BaselineConflictError):
-            eng_exp.execute_suite(_make_suite())
+            eng_exp.execute_suite(cmp_suite)
         assert ledger_exp.record_validation_run.call_count == _MAX_BASELINE_CONFLICT_RETRIES
 
     def test_timestamps_and_spec_sha256_on_run(

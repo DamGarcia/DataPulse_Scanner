@@ -348,7 +348,10 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
             loader_registry=loader_reg,
             max_execution_seconds=0.5,
         )
-        _, _, ff_results = eng_ff._run_checks_once(suite, suite.dataset, None, fail_fast=True)
+        _, _, ff_results, setup_failed = eng_ff._run_checks_once(
+            suite, suite.dataset, None, fail_fast=True
+        )
+        assert setup_failed is False
         assert len(ff_results) == 1
         assert ff_results[0].status is CheckStatus.ERROR
         assert ff_results[0].reason_code == ReasonCode.ENGINE_ERROR
@@ -386,9 +389,10 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
             loader_registry=loader_reg,
             max_execution_seconds=0.5,
         )
-        _, _, cont_results = eng_cont._run_checks_once(
+        _, _, cont_results, setup_failed = eng_cont._run_checks_once(
             suite, suite.dataset, None, fail_fast=False
         )
+        assert setup_failed is False
         assert len(cont_results) == 2
         assert cont_results[0].status is CheckStatus.ERROR
         assert cont_results[1].status is CheckStatus.PASSED
