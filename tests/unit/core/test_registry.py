@@ -156,6 +156,33 @@ class TestPluginDiscoveryAndFailureHandling:
         with pytest.raises(KeyError):
             reg.resolve("broken_plugin")
         assert any("broken_plugin" in rec.message for rec in caplog.records)
+        failure = reg._plugin_failures_for("broken_plugin")
+        assert len(failure) == 1
+        assert failure[0].exception_type == "RuntimeError"
+        assert failure[0].message == "import boom"
+
+    def test_duplicate_plugin_entry_points_are_retained_as_failure(self) -> None:
+        first_handler = type("FirstPlugin", (), {})
+        second_handler = type("SecondPlugin", (), {})
+        eps = [
+            SimpleNamespace(name="duplicate_plugin", load=lambda: first_handler),
+            SimpleNamespace(name="duplicate_plugin", load=lambda: second_handler),
+        ]
+        mock_eps = MagicMock(
+            return_value=SimpleNamespace(select=MagicMock(return_value=eps))
+        )
+
+        with patch("datapulse.core.registry.importlib.metadata.entry_points", mock_eps):
+            reg: BaseRegistry[str, type] = BaseRegistry(
+                namespace="checks",
+                entry_point_group="datapulse.checks",
+            )
+
+        assert reg.resolve("duplicate_plugin") is first_handler
+        failure = reg._plugin_failures_for("duplicate_plugin")
+        assert len(failure) == 1
+        assert failure[0].exception_type == "DuplicateEntryPointError"
+        assert "Multiple plugin entry points" in failure[0].message
 
     def test_plugin_collision_during_discovery_is_caught_and_logged(
         self, caplog: pytest.LogCaptureFixture
@@ -199,6 +226,10 @@ class TestPluginDiscoveryAndFailureHandling:
 
         assert reg._registry == {}
         assert any("datapulse.checks" in rec.message for rec in caplog.records)
+        failure = reg._plugin_discovery_failure_for("datapulse.checks")
+        assert failure is not None
+        assert failure.exception_type == "OSError"
+        assert failure.message == "metadata unreadable"
 
 
 class TestLightweightGenericInstantiation:
