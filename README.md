@@ -90,6 +90,33 @@ still apply. Use **Download HTML report** to save a standalone copy through your
 browser. The scan API no longer accepts `html_report_path`; CLI report export via
 `--html-report` remains available.
 
+## Check suite preflight and execution
+
+Use `datapulse run config.yaml --dry-run` to validate a YAML or JSON suite and
+resolve its check types. Preflight reports all type-resolution errors and exits
+with code 2 if any are found. It does not open the dataset, construct or evaluate
+checks, or persist a Validation Run. Plugin discovery imports installed plugin
+modules, so their module-level code may run even during preflight. Preflight does
+not validate plugin constructor parameters or dataset-dependent prerequisites.
+
+A normal run requires an approved ledger target. It resolves every check type
+before opening the dataset, then prepares the dataset and baseline and constructs
+all evaluators before evaluating any check. Type-resolution or evaluator
+construction errors prevent all evaluations and are recorded as error results;
+a newly profiled baseline candidate is not saved. `--fail-fast` applies only
+during evaluation. Dataset-dependent `pre_check` validation remains part of each
+check's evaluation. If some checks have no result, the CLI reports their count
+without assuming whether setup or fail-fast stopped the run.
+
+Plugin authors register a `BaseCheck` subclass in the `datapulse.checks` entry
+point group under the configured check type. Built-in type names take precedence.
+Unknown types report `UNKNOWN_CHECK_TYPE`; referenced plugin loading, discovery,
+or registration failures report `PLUGIN_LOAD_FAILED`. Raise
+`CheckConfigurationError` from `from_spec` for invalid plugin configuration to
+report `CONFIGURATION_INVALID`; other plugin construction failures report
+`PLUGIN_LOAD_FAILED`. Constructor validation runs during a normal run, not
+preflight.
+
 ## Shared ledger target policy
 
 The UI, ledger commands, and non-dry-run CLI scans require `--ledger-policy`
