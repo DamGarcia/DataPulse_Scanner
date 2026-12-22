@@ -34,6 +34,7 @@ from datapulse.core.baseline_store import BaselineStore
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.core.check_result import CheckResult, Run
+from datapulse.core.check_telemetry import sanitize_text
 from datapulse.core.common import CheckStatus, ReasonCode
 from datapulse.core.events import AuditLedgerEvent
 from datapulse.core.events import AuditLedgerLogField as LogField
@@ -43,7 +44,7 @@ from datapulse.core.schema_baseline import (
     SchemaBaseline,
 )
 from datapulse.ledger.audit_ledger import AuditLedgerRepository, BaselineConflictError
-from datapulse.plugins.check_registry import CheckRegistry
+from datapulse.plugins.check_registry import CheckRegistry, CheckResolutionIssue
 from datapulse.spec.dataset_loader import DatasetLoaderRegistry
 from datapulse.spec.specifications import (
     BaseDatasetSpec,
@@ -234,6 +235,75 @@ class ExecutionEngine:
         spec_dict: dict[str, Any] = suite.model_dump(mode="json")
         encoded_spec: bytes = json.dumps(spec_dict, sort_keys=True).encode("utf-8")
         return hashlib.sha256(encoded_spec).hexdigest()
+
+    @staticmethod
+    def _resolution_issue_results(
+        suite: SuiteSpec,
+        issues: tuple[CheckResolutionIssue, ...],
+    ) -> list[CheckResult]:
+        """Convert check-type resolution issues into Validation Run errors."""
+        specs_by_name = {spec.name: spec for spec in suite.checks}
+        return [
+            CheckResult(
+                check_name=issue.check_name,
+                check_type=issue.check_type,
+                severity=specs_by_name[issue.check_name].severity,
+                status=CheckStatus.ERROR,
+                reason_code=issue.reason_code,
+                message=issue.message,
+                duration_ms=0,
+            )
+            for issue in issues
+        ]
+
+    def _record_setup_error_run(
+        self,
+        suite: SuiteSpec,
+        target_spec: BaseDatasetSpec,
+        results: list[CheckResult],
+        *,
+        started_at: datetime,
+    ) -> Run:
+        """Persist setup errors without attaching a newly created baseline candidate."""
+        source_relation: str | None = None
+        source_version: int | None = None
+        comparison_relation: str | None = None
+        comparison_version: int | None = None
+        if isinstance(target_spec, DatabricksDatasetSpec):
+            source_relation = (
+                f"{target_spec.catalog}.{target_spec.schema_name}.{target_spec.table_name}"
+            )
+            source_version = target_spec.version
+            if self.baseline_databricks_spec is not None:
+                comparison_relation = (
+                    f"{self.baseline_databricks_spec.catalog}."
+                    f"{self.baseline_databricks_spec.schema_name}."
+                    f"{self.baseline_databricks_spec.table_name}"
+                )
+                comparison_version = self.baseline_databricks_spec.version
+
+        run = Run.from_results(
+            suite_name=suite.name,
+            dataset_name=target_spec.name,
+            environment=self.environment,  # type: ignore[arg-type]
+            catalog=self.catalog,
+            source_relation=source_relation,
+            source_version=source_version,
+            comparison_relation=comparison_relation,
+            comparison_version=comparison_version,
+            run_actor=self.run_actor if source_relation is not None else None,
+            profile_name=self.profile_name if source_relation is not None else None,
+            profile_sha256=(
+                self.profile_sha256 if source_relation is not None else None
+            ),
+            spec_sha256=self._calculate_spec_hash(suite),
+            started_at=started_at,
+            finished_at=datetime.now(UTC),
+            results=results,
+        )
+        if self.audit_ledger is not None:
+            self.audit_ledger.record_validation_run(run, new_baseline=None)
+        return run
 
     @staticmethod
     def _extract_drift_events(
@@ -507,22 +577,44 @@ class ExecutionEngine:
         check_spec: CheckSpec,
         context: QualityGateExecutionContext,
         active_baseline: SchemaBaseline | None = None,
+        *,
+        check_cls: type[BaseCheck] | None = None,
     ) -> CheckResult:
         """Resolve, instantiate via `from_spec`, and execute one check lifecycle."""
-        try:
-            check_cls = self.registry.resolve(check_spec.type)
-        except KeyError as exc:
-            return CheckResult(
-                check_name=check_spec.name,
-                check_type=check_spec.type,
-                severity=check_spec.severity,
-                status=CheckStatus.ERROR,
-                reason_code=ReasonCode.UNKNOWN_CHECK_TYPE,
-                message=f"No check evaluator registered for type {check_spec.type!r}: {exc}",
-                metrics={"exception_type": type(exc).__name__},
-                duration_ms=0,
-            )
+        if check_cls is None:
+            try:
+                check_cls = self.registry.resolve(check_spec.type)
+            except KeyError as exc:
+                return CheckResult(
+                    check_name=check_spec.name,
+                    check_type=check_spec.type,
+                    severity=check_spec.severity,
+                    status=CheckStatus.ERROR,
+                    reason_code=ReasonCode.UNKNOWN_CHECK_TYPE,
+                    message=f"No check evaluator registered for type {check_spec.type!r}: {exc}",
+                    metrics={"exception_type": type(exc).__name__},
+                    duration_ms=0,
+                )
 
+        evaluator_or_error = self._instantiate_spec(
+            check_spec,
+            check_cls,
+            active_baseline,
+            check_name=check_spec.name,
+        )
+        if isinstance(evaluator_or_error, CheckResult):
+            return evaluator_or_error
+        return evaluator_or_error.evaluate(context)
+
+    def _instantiate_spec(
+        self,
+        check_spec: CheckSpec,
+        check_cls: type[BaseCheck],
+        active_baseline: SchemaBaseline | None,
+        *,
+        check_name: str,
+    ) -> BaseCheck | CheckResult:
+        """Build one evaluator and convert construction failures to error results."""
         try:
             if not isinstance(check_cls, type) or not issubclass(check_cls, BaseCheck):
                 raise TypeError(
@@ -530,28 +622,30 @@ class ExecutionEngine:
                     f"got {check_cls!r}."
                 )
 
-            evaluator = check_cls.from_spec(
+            return check_cls.from_spec(
                 check_spec,
                 **self._build_runtime_deps(check_spec, active_baseline=active_baseline),
             )
         except Exception as exc:
-            reason = (
-                ReasonCode.PLUGIN_LOAD_FAILED
-                if isinstance(check_spec, PluginCheckSpec)
-                else ReasonCode.ENGINE_ERROR
-            )
+            if isinstance(exc, CheckConfigurationError):
+                reason = ReasonCode.CONFIGURATION_INVALID
+            elif isinstance(check_spec, PluginCheckSpec):
+                reason = ReasonCode.PLUGIN_LOAD_FAILED
+            else:
+                reason = ReasonCode.ENGINE_ERROR
+
             return CheckResult(
-                check_name=check_spec.name,
+                check_name=check_name,
                 check_type=check_spec.type,
                 severity=check_spec.severity,
                 status=CheckStatus.ERROR,
                 reason_code=reason,
-                message=f"Failed to instantiate check {check_spec.name!r}: {exc}",
+                message=sanitize_text(
+                    f"Failed to instantiate check {check_name!r}: {exc}"
+                ),
                 metrics={"exception_type": type(exc).__name__},
                 duration_ms=0,
             )
-
-        return evaluator.evaluate(context)
 
     def _run_checks_once(
         self,
@@ -560,9 +654,13 @@ class ExecutionEngine:
         active_baseline: SchemaBaseline | None,
         *,
         fail_fast: bool,
-    ) -> tuple[datetime, datetime, list[CheckResult]]:
-        """Run a single evaluation pass over the target view and return timings + results."""
+        resolved_check_classes: tuple[type[BaseCheck], ...] | None = None,
+    ) -> tuple[datetime, datetime, list[CheckResult], bool]:
+        """Construct all evaluators, then evaluate them; return whether setup failed."""
         started_at: datetime = datetime.now(UTC)
+        check_classes = resolved_check_classes or tuple(
+            self.registry.resolve(spec.type) for spec in suite.checks
+        )
         view_name: str = f"view_{target_spec.name}"
         results: list[CheckResult] = []
         connection, context = self._open_initialized_connection(
@@ -570,6 +668,35 @@ class ExecutionEngine:
         )
 
         try:
+            evaluators_by_check: list[list[BaseCheck]] = []
+            construction_errors: list[CheckResult] = []
+            for idx, spec in enumerate(suite.checks):
+                evaluators: list[BaseCheck] = []
+                for _, scan_name, scan_role, relation in self._scan_contexts(
+                    spec, context
+                ):
+                    evaluator_or_error = self._instantiate_spec(
+                        spec,
+                        check_classes[idx],
+                        active_baseline,
+                        check_name=scan_name,
+                    )
+                    if isinstance(evaluator_or_error, CheckResult):
+                        construction_errors.append(
+                            self._label_scan_result(
+                                evaluator_or_error,
+                                check_name=scan_name,
+                                scan_role=scan_role,
+                                relation=relation,
+                            )
+                        )
+                    else:
+                        evaluators.append(evaluator_or_error)
+                evaluators_by_check.append(evaluators)
+
+            if construction_errors:
+                return started_at, datetime.now(UTC), construction_errors, True
+
             interrupt_exceptions: tuple[type[Exception], ...] = ()
             if context.dialect == "duckdb":
                 import duckdb
@@ -579,9 +706,14 @@ class ExecutionEngine:
             for idx, spec in enumerate(suite.checks):
                 was_interrupted = False
                 should_stop = False
-                for scan_context, scan_name, scan_role, relation in self._scan_contexts(
-                    spec, context
-                ):
+                scan_contexts = self._scan_contexts(spec, context)
+                for scan_idx, (
+                    scan_context,
+                    scan_name,
+                    scan_role,
+                    relation,
+                ) in enumerate(scan_contexts):
+                    evaluator = evaluators_by_check[idx][scan_idx]
                     check_start = time.monotonic()
                     try:
                         if context.dialect == "duckdb":
@@ -589,11 +721,7 @@ class ExecutionEngine:
                             def evaluate_check(
                                 _connection: duckdb.DuckDBPyConnection,
                             ) -> CheckResult:
-                                return self._evaluate_spec(
-                                    spec,
-                                    scan_context,
-                                    active_baseline=active_baseline,
-                                )
+                                return evaluator.evaluate(scan_context)
 
                             result = execute_with_timeout(
                                 connection,
@@ -601,11 +729,7 @@ class ExecutionEngine:
                                 max_execution_seconds=self.max_execution_seconds,
                             )
                         else:
-                            result = self._evaluate_spec(
-                                spec,
-                                scan_context,
-                                active_baseline=active_baseline,
-                            )
+                            result = evaluator.evaluate(scan_context)
                     except interrupt_exceptions as exc:
                         elapsed_ms = int((time.monotonic() - check_start) * 1000)
                         result = CheckResult(
@@ -656,7 +780,7 @@ class ExecutionEngine:
         finally:
             self._close_engine(connection)
 
-        return started_at, datetime.now(UTC), results
+        return started_at, datetime.now(UTC), results, False
 
     def execute_suite(
         self,
@@ -669,6 +793,18 @@ class ExecutionEngine:
         target_spec: BaseDatasetSpec = (
             dataset_spec if dataset_spec is not None else suite.dataset
         )
+        resolution_issues = self.registry.validate_specs(suite.checks)
+        if resolution_issues:
+            return self._record_setup_error_run(
+                suite,
+                target_spec,
+                self._resolution_issue_results(suite, resolution_issues),
+                started_at=datetime.now(UTC),
+            )
+        resolved_check_classes = tuple(
+            self.registry.resolve(spec.type) for spec in suite.checks
+        )
+
         if isinstance(target_spec, DatabricksDatasetSpec):
             if not self.profile_name or not self.profile_sha256:
                 raise CheckConfigurationError(
@@ -762,12 +898,21 @@ class ExecutionEngine:
             self._close_engine(init_con)
 
         for attempt in range(_MAX_BASELINE_CONFLICT_RETRIES):
-            started_at, finished_at, results = self._run_checks_once(
+            started_at, finished_at, results, setup_failed = self._run_checks_once(
                 suite,
                 target_spec,
                 active_baseline,
                 fail_fast=fail_fast,
+                resolved_check_classes=resolved_check_classes,
             )
+            if setup_failed:
+                return self._record_setup_error_run(
+                    suite,
+                    target_spec,
+                    results,
+                    started_at=init_started_at,
+                )
+
             run_record = Run.from_results(
                 suite_name=suite.name,
                 dataset_name=target_spec.name,
