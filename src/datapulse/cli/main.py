@@ -1,7 +1,8 @@
 """DataPulse CLI: thin presentation layer over SuiteRunCoordinator.
 
-Flow: load_suite -> SuiteRunCoordinator.execute_and_persist -> render Run -> exit with
-the POSIX integer derived from the domain ExitCode.
+Flow: load_suite -> dry-run CheckRegistry preflight -> exit, or
+SuiteRunCoordinator.execute_and_persist -> render Run -> exit with the POSIX integer
+derived from the domain ExitCode.
 """
 
 from collections.abc import Mapping
@@ -37,6 +38,7 @@ from datapulse.ledger.postgres_audit_ledger import (
     PostgresAuditLedgerRepository,
     resolve_postgres_dsn,
 )
+from datapulse.plugins.check_registry import CheckRegistry
 from datapulse.spec.dataset_loader import DatasetLoaderRegistry, DuckDBDatasetLoader
 from datapulse.spec.specifications import DuckDBDatasetSpec
 from datapulse.spec.yaml_loader import load_suite
@@ -314,7 +316,7 @@ def run(
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
-        help="Validate the suite configuration without executing any checks.",
+        help="Validate the suite and resolve check types without executing checks.",
     ),
     baseline_update: bool = typer.Option(
         False,
@@ -391,6 +393,19 @@ def run(
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
     if dry_run:
+        resolution_issues = CheckRegistry().validate_specs(suite.checks)
+        if resolution_issues:
+            err_console.print(
+                f"[bold red]Suite preflight failed:[/bold red] {config_path.name}"
+            )
+            for issue in resolution_issues:
+                err_console.print(
+                    f"  checks[{issue.check_name!r}].type "
+                    f"({issue.check_type!r}): {issue.reason_code.value} - "
+                    f"{issue.message}"
+                )
+            raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR))
+
         exit_code = _to_posix(ExitCode.OK)
         console.print(
             f"[green]✓[/green] Suite [bold]{suite.name}[/bold] is valid: "

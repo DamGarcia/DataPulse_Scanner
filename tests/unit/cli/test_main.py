@@ -17,6 +17,7 @@ from datapulse.coordinator.runner_coordinator import (
 )
 from datapulse.core.check_result import CheckResult, Run
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.spec.specifications import PluginCheckSpec
 
 cli_main = importlib.import_module("datapulse.cli.main")
 _DSN = "postgresql://scanner@ledger.example.com:5432/datapulse"
@@ -255,6 +256,89 @@ def test_dry_run_does_not_require_ledger_approval(
     result = CliRunner().invoke(cli_main.app, ["run", str(input_path), "--dry-run"])
 
     assert result.exit_code == 0
+
+
+def test_dry_run_reports_all_check_type_resolution_failures(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def broken_load() -> type:
+        raise ImportError("optional dependency unavailable")
+
+    entry_points = (SimpleNamespace(name="broken_plugin", load=broken_load),)
+    monkeypatch.setattr(
+        "datapulse.core.registry.importlib.metadata.entry_points",
+        lambda: SimpleNamespace(select=lambda *, group: entry_points),
+    )
+    suite = SimpleNamespace(
+        name="test",
+        checks=(
+            PluginCheckSpec(name="missing_check", type="missing_plugin"),
+            PluginCheckSpec(name="broken_check", type="broken_plugin"),
+        ),
+        dataset=SimpleNamespace(name="data"),
+    )
+    monkeypatch.setattr(cli_main, "load_suite", lambda _path: suite)
+    coordinator_calls: list[object] = []
+    monkeypatch.setattr(
+        cli_main,
+        "SuiteRunCoordinator",
+        lambda *args, **kwargs: coordinator_calls.append((args, kwargs)),
+    )
+    input_path = tmp_path / "input.yml"
+    input_path.write_text("placeholder", encoding="utf-8")
+
+    result = CliRunner().invoke(cli_main.app, ["run", str(input_path), "--dry-run"])
+
+    assert result.exit_code == 2
+    assert "input.yml" in result.output
+    assert "missing_check" in result.output
+    assert "checks['missing_check'].type" in result.output
+    assert "missing_plugin" in result.output
+    assert "UNKNOWN_CHECK_TYPE" in result.output
+    assert "broken_check" in result.output
+    assert "checks['broken_check'].type" in result.output
+    assert "broken_plugin" in result.output
+    assert "PLUGIN_LOAD_FAILED" in result.output
+    assert "optional dependency unavailable" in result.output
+    assert coordinator_calls == []
+
+
+def test_dry_run_resolves_plugin_without_constructing_or_evaluating_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    events: list[str] = []
+
+    class PluginEvaluator:
+        def __init__(self) -> None:
+            events.append("construct")
+
+        def evaluate(self) -> None:
+            events.append("evaluate")
+
+    def load_plugin() -> type[PluginEvaluator]:
+        events.append("load")
+        return PluginEvaluator
+
+    entry_points = (SimpleNamespace(name="valid_plugin", load=load_plugin),)
+    monkeypatch.setattr(
+        "datapulse.core.registry.importlib.metadata.entry_points",
+        lambda: SimpleNamespace(select=lambda *, group: entry_points),
+    )
+    suite = SimpleNamespace(
+        name="test",
+        checks=(PluginCheckSpec(name="custom_check", type="valid_plugin"),),
+        dataset=SimpleNamespace(name="data"),
+    )
+    monkeypatch.setattr(cli_main, "load_suite", lambda _path: suite)
+    input_path = tmp_path / "input.yml"
+    input_path.write_text("placeholder", encoding="utf-8")
+
+    result = CliRunner().invoke(cli_main.app, ["run", str(input_path), "--dry-run"])
+
+    assert result.exit_code == 0
+    assert events == ["load"]
 
 
 def test_render_run_groups_within_table_scans_under_main_check(
