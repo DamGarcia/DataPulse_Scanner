@@ -69,7 +69,7 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
                 continue
 
             try:
-                self.resolve(spec.type)
+                check_cls = self.resolve(spec.type)
             except KeyError:
                 discovery_failure = self._plugin_discovery_failure_for(
                     ENTRY_POINT_GROUP
@@ -97,6 +97,21 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
                         message=f"No check evaluator registered for type {spec.type!r}.",
                     )
                 )
+            else:
+                if not isinstance(check_cls, type) or not issubclass(
+                    check_cls, BaseCheck
+                ):
+                    issues.append(
+                        CheckResolutionIssue(
+                            check_name=spec.name,
+                            check_type=spec.type,
+                            reason_code=ReasonCode.PLUGIN_LOAD_FAILED,
+                            message=sanitize_text(
+                                f"Registered handler for type {spec.type!r} must be "
+                                f"a BaseCheck subclass, got {check_cls!r}."
+                            ),
+                        )
+                    )
 
         return tuple(issues)
 

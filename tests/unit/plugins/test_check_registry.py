@@ -70,6 +70,22 @@ def test_resolvable_custom_plugin_type_has_no_issue(
     assert registry.resolve("custom_plugin") is RowCountCheck
 
 
+def test_registered_non_check_class_is_plugin_load_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry_point = SimpleNamespace(name="invalid_plugin", load=lambda: object)
+    _install_entry_points(monkeypatch, (entry_point,))
+    registry = CheckRegistry()
+
+    issues = registry.validate_specs(
+        (PluginCheckSpec(name="invalid_check", type="invalid_plugin"),)
+    )
+
+    assert len(issues) == 1
+    assert issues[0].reason_code is ReasonCode.PLUGIN_LOAD_FAILED
+    assert "must be a BaseCheck subclass" in issues[0].message
+
+
 def test_unrelated_plugin_failure_does_not_block_builtin_specs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 import typer
@@ -15,6 +16,7 @@ from datapulse.coordinator.runner_coordinator import (
     ArtifactWriteSummary,
     CoordinatedRunResult,
 )
+from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_result import CheckResult, Run
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
 from datapulse.spec.specifications import PluginCheckSpec
@@ -310,12 +312,22 @@ def test_dry_run_resolves_plugin_without_constructing_or_evaluating_it(
 ) -> None:
     events: list[str] = []
 
-    class PluginEvaluator:
-        def __init__(self) -> None:
+    class PluginEvaluator(BaseCheck):
+        @classmethod
+        def from_spec(cls, spec: Any, **kwargs: Any) -> PluginEvaluator:
+            del kwargs
             events.append("construct")
+            return cls(name=spec.name, severity=spec.severity)
 
-        def evaluate(self) -> None:
+        def pre_check(self, context: Any) -> None:
+            del context
             events.append("evaluate")
+
+        def run_check(
+            self, context: Any
+        ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+            del context
+            return CheckStatus.PASSED, None, "ok", {}
 
     def load_plugin() -> type[PluginEvaluator]:
         events.append("load")
