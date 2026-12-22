@@ -12,7 +12,6 @@ from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
-    CheckValidationError,
 )
 from datapulse.core.check_telemetry import sanitize_text, to_json_value
 from datapulse.core.check_validation import validate_non_negative_int
@@ -110,17 +109,7 @@ class SqlUniqueCheck(BaseCheck):
                     columns=missing_columns,
                 ),
             )
-            raise CheckValidationError(
-                sanitize_text(
-                    f"Target column(s) {missing_columns} not found in relation "
-                    f"'{context.virtual_table_identifier}'."
-                ),
-                details={
-                    UniqueConstraintLogField.COLUMNS.value: list(missing_columns),
-                    UniqueConstraintLogField.RELATION.value: context.virtual_table_identifier,
-                    UniqueConstraintLogField.DIALECT.value: context.dialect,
-                },
-            )
+        context.require_columns(self.columns, available_columns=available_columns)
 
     def run_check(
         self,

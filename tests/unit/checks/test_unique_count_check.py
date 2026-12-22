@@ -340,6 +340,25 @@ class TestRunCheckErrors:
 # ============================================================================
 class TestEvaluateOutcomes:
     @pytest.mark.parametrize("dialect", DIALECTS)
+    def test_missing_columns_report_complete_schema_before_data_query(
+        self, make_check, dialect
+    ):
+        ctx, conn = _mock_ctx(columns=("id", "name"), dialect=dialect)
+
+        result = make_check(columns=("missing_a", "id", "missing_b")).evaluate(ctx)
+
+        assert_check_outcome(
+            result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
+        )
+        assert result.metrics["error_details"]["missing_columns"] == [
+            "missing_a",
+            "missing_b",
+        ]
+        assert result.metrics["error_details"]["available_columns"] == ["id", "name"]
+        assert len(conn.executed_queries) == 1
+        assert conn.executed_queries[0].startswith(("PRAGMA", "DESCRIBE"))
+
+    @pytest.mark.parametrize("dialect", DIALECTS)
     @pytest.mark.parametrize(
         (
             "max_allowed_duplicates",

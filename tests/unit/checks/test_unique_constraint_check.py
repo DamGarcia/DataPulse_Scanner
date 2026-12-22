@@ -378,7 +378,7 @@ class TestPreCheck:
     ):
         caplog.set_level(logging.WARNING)
         conn = MockConnection(describe_rows=[("id", "BIGINT")])
-        with pytest.raises(CheckValidationError, match="not found in relation"):
+        with pytest.raises(CheckValidationError, match="does not exist"):
             make_check(columns=["id", "email"]).pre_check(_duckdb_ctx(conn))
         assert UniqueConstraintEvent.COLUMN_NOT_FOUND.value in _events_from_caplog(
             caplog
@@ -766,6 +766,25 @@ class TestEvaluateOutcomes:
             reason_code=ReasonCode.COLUMN_MISSING,
         )
         assert result.metrics["failed_stage"] == "pre_check"
+
+    def test_missing_columns_include_available_columns(
+        self, make_check: Callable[..., SqlUniqueCheck]
+    ):
+        conn = MockConnection(describe_rows=[("id", "BIGINT")])
+
+        result = make_check(columns=["missing_a", "id", "missing_b"]).evaluate(
+            _duckdb_ctx(conn)
+        )
+
+        assert_check_outcome(
+            result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
+        )
+        assert result.metrics["error_details"]["missing_columns"] == [
+            "missing_a",
+            "missing_b",
+        ]
+        assert result.metrics["error_details"]["available_columns"] == ["id"]
+        assert len(conn.executed_queries) == 1
 
     def test_empty_relation_maps_to_dataset_not_found(
         self, make_check: Callable[..., SqlUniqueCheck]

@@ -9,7 +9,6 @@ from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
-    CheckValidationError,
 )
 from datapulse.core.check_result import CheckResult
 from datapulse.core.check_validation import (
@@ -111,21 +110,12 @@ class UniqueCountCheck(BaseCheck):
         except ValueError as exc:
             raise CheckConfigurationError(str(exc)) from exc
 
-        relation_sql = context.format_relation()
+        context.format_relation()
         quote_char = quote_char_for_dialect(context.dialect)
 
         columns = self._validated_columns(quote_char)
 
-        # Ensure the target relation can be inspected.
-        _ = relation_sql
-        available_columns = context.get_table_columns()
-
-        for col in columns:
-            if col not in available_columns:
-                raise CheckValidationError(
-                    f"{ReasonCode.COLUMN_MISSING}: Column '{col}' "
-                    f"does not exist in dataset view '{context.view_name}'."
-                )
+        context.require_columns(columns)
 
     def run_check(
         self,
