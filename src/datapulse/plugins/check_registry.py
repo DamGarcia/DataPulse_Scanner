@@ -56,6 +56,8 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
                 f"[checks] Duplicate registration for {key!r}: "
                 f"{source} conflicts with check {handler!r}."
             )
+        if isinstance(handler, type) and issubclass(handler, BaseCheck):
+            BaseCheck.validate_lifecycle(handler)
         super().register(key, handler, allow_override=allow_override)
 
     def validate_specs(

@@ -109,7 +109,12 @@ check's evaluation. If some checks have no result, the CLI reports their count
 without assuming whether setup or fail-fast stopped the run.
 
 Plugin authors register a `BaseCheck` subclass in the `datapulse.checks` entry
-point group under the configured check type. Each type must be unique: a conflict
+point group under the configured check type. Implement `pre_check` and
+`run_check`, and optionally `post_check`; do not override or replace `evaluate`.
+The shared lifecycle runs these hooks in order and skips execution and post-check
+when `pre_check` fails. Existing plugins that override `evaluate` must move that
+logic into the hooks. A custom `from_spec` must return an instance of its check
+class. Each type must be unique: a conflict
 between built-in and plugin checks or between plugins stops check registry
 initialization and identifies both sources. Rename or remove the conflicting
 entry point before running DataPulse. Unknown types report `UNKNOWN_CHECK_TYPE`;

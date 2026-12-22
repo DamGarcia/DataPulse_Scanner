@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -72,10 +71,7 @@ def _make_baseline(
     )
 
 
-def _make_check_cls(
-    recorded: dict[str, Any],
-    behavior: Callable[[Any], CheckResult] | None = None,
-) -> type[BaseCheck]:
+def _make_check_cls(recorded: dict[str, Any]) -> type[BaseCheck]:
     class _Check(BaseCheck):
         @classmethod
         def from_spec(cls, spec: Any, **kwargs: Any):
@@ -90,22 +86,8 @@ def _make_check_cls(
             self, context: Any
         ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
             del context
-            return CheckStatus.PASSED, None, "ok", {}
-
-        def evaluate(self, context: Any) -> CheckResult:
             recorded["evaluated"] = True
-            if behavior is not None:
-                return behavior(context)
-            return CheckResult(
-                check_name="chk_ok",
-                check_type="not_null",
-                severity=Severity.CRITICAL,
-                status=CheckStatus.PASSED,
-                reason_code=None,
-                message="ok",
-                metrics={},
-                duration_ms=1,
-            )
+            return CheckStatus.PASSED, None, "ok", {}
 
     return _Check
 
@@ -407,7 +389,12 @@ class TestPoliciesAndEvaluateSpec:
             def from_spec(cls, spec: Any, **kwargs: Any):
                 raise RuntimeError("boom")
 
-            def evaluate(self, context: Any) -> CheckResult:
+            def pre_check(self, context: Any) -> None:
+                raise AssertionError("unreachable")
+
+            def run_check(
+                self, context: Any
+            ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
                 raise AssertionError("unreachable")
 
         engine = ExecutionEngine(

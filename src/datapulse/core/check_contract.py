@@ -9,7 +9,7 @@ import logging
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from typing import Any, Self
+from typing import Any, Self, final
 
 from pydantic import TypeAdapter
 
@@ -260,6 +260,16 @@ class BaseCheck(ABC):
         """Enrich the validation result before publication."""
         return result
 
+    @staticmethod
+    def validate_lifecycle(check_type: type[BaseCheck]) -> None:
+        """Reject checks that replace the shared lifecycle."""
+        if check_type.evaluate is not BaseCheck.evaluate:
+            raise TypeError(
+                f"{check_type.__name__} must not override BaseCheck.evaluate; "
+                "implement pre_check, run_check, and post_check instead."
+            )
+
+    @final
     def evaluate(
         self,
         context: QualityGateExecutionContext,

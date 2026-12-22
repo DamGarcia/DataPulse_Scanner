@@ -604,7 +604,7 @@ class ExecutionEngine:
         )
         if isinstance(evaluator_or_error, CheckResult):
             return evaluator_or_error
-        return evaluator_or_error.evaluate(context)
+        return BaseCheck.evaluate(evaluator_or_error, context)
 
     def _instantiate_spec(
         self,
@@ -622,10 +622,23 @@ class ExecutionEngine:
                     f"got {check_cls!r}."
                 )
 
-            return check_cls.from_spec(
+            BaseCheck.validate_lifecycle(check_cls)
+            check = check_cls.from_spec(
                 check_spec,
                 **self._build_runtime_deps(check_spec, active_baseline=active_baseline),
             )
+            if not isinstance(check, check_cls):
+                raise TypeError(
+                    f"{check_cls.__name__}.from_spec() must return an instance of "
+                    f"{check_cls.__name__}, got {type(check).__name__}."
+                )
+            BaseCheck.validate_lifecycle(type(check))
+            if getattr(check.evaluate, "__func__", None) is not BaseCheck.evaluate:
+                raise TypeError(
+                    f"{type(check).__name__} must not replace BaseCheck.evaluate on "
+                    "an instance."
+                )
+            return check
         except Exception as exc:
             if isinstance(exc, CheckConfigurationError):
                 reason = ReasonCode.CONFIGURATION_INVALID
@@ -721,7 +734,7 @@ class ExecutionEngine:
                             def evaluate_check(
                                 _connection: duckdb.DuckDBPyConnection,
                             ) -> CheckResult:
-                                return evaluator.evaluate(scan_context)
+                                return BaseCheck.evaluate(evaluator, scan_context)
 
                             result = execute_with_timeout(
                                 connection,
@@ -729,7 +742,7 @@ class ExecutionEngine:
                                 max_execution_seconds=self.max_execution_seconds,
                             )
                         else:
-                            result = evaluator.evaluate(scan_context)
+                            result = BaseCheck.evaluate(evaluator, scan_context)
                     except interrupt_exceptions as exc:
                         elapsed_ms = int((time.monotonic() - check_start) * 1000)
                         result = CheckResult(

@@ -19,8 +19,10 @@ from datapulse.context.sources.duckdb_source import (
 from datapulse.coordinator import execution_engine as ee_mod
 from datapulse.coordinator.execution_engine import ExecutionEngine
 from datapulse.core.check_contract import BaseCheck
+from datapulse.core.check_exceptions import CheckValidationError
 from datapulse.core.check_result import CheckResult
 from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.plugins.check_registry import CheckRegistry
 from datapulse.spec.dataset_loader import (
     BaseDatasetLoader,
     DatasetLoaderRegistry,
@@ -29,10 +31,13 @@ from datapulse.spec.dataset_loader import (
 from datapulse.spec.specifications import (
     ClusterDetectionCheckSpec,
     CrossTableComparisonCheckSpec,
+    CsvDatasetSpec,
+    DatabricksDatasetSpec,
     DomainRuleScanCheckSpec,
     DuckDBDatasetSpec,
     LevenshteinNearMatchCheckSpec,
     NotNullCheckSpec,
+    PluginCheckSpec,
     SuiteSpec,
 )
 
@@ -82,6 +87,243 @@ def _patch_ctx(monkeypatch: pytest.MonkeyPatch) -> None:
         "initialize_context",
         staticmethod(MagicMock),
     )
+
+
+def test_plugin_factory_cannot_return_a_check_with_overridden_lifecycle(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+
+    class PluginCheck(BaseCheck):
+        @classmethod
+        def from_spec(cls, spec: Any, **kwargs: Any) -> BaseCheck:
+            return OverridingCheck(name=spec.name, severity=spec.severity)
+
+        def pre_check(self, context: Any) -> None:
+            calls.append("pre_check")
+
+        def run_check(
+            self, context: Any
+        ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+            calls.append("run_check")
+            return CheckStatus.PASSED, None, "ok", {}
+
+    class OverridingCheck(PluginCheck):
+        def evaluate(self, context: Any) -> CheckResult:
+            calls.append("override")
+            return CheckResult(
+                check_name=self.name,
+                check_type="OverridingCheck",
+                severity=self.severity,
+                status=CheckStatus.PASSED,
+                reason_code=None,
+                message="ok",
+                metrics={},
+                duration_ms=0,
+            )
+
+    csv_path = tmp_path / "input.csv"
+    csv_path.write_text("id\n1\n", encoding="utf-8")
+    suite = SuiteSpec(
+        name="plugin_suite",
+        dataset=CsvDatasetSpec(name="data", path=csv_path, header=True),
+        checks=(PluginCheckSpec(name="plugin", type="custom_plugin"),),
+    )
+    registry = CheckRegistry()
+    registry.register("custom_plugin", PluginCheck)
+
+    run = ExecutionEngine(registry=registry).execute_suite(suite)
+
+    assert calls == []
+    assert run.results[0].reason_code is ReasonCode.PLUGIN_LOAD_FAILED
+    assert "evaluate" in run.results[0].message
+
+
+def test_plugin_factory_must_return_a_check_instance(tmp_path: Path) -> None:
+    class PluginCheck(BaseCheck):
+        @classmethod
+        def from_spec(cls, spec: Any, **kwargs: Any) -> Any:
+            return object()
+
+        def pre_check(self, context: Any) -> None:
+            pass
+
+        def run_check(
+            self, context: Any
+        ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+            return CheckStatus.PASSED, None, "ok", {}
+
+    csv_path = tmp_path / "input.csv"
+    csv_path.write_text("id\n1\n", encoding="utf-8")
+    suite = SuiteSpec(
+        name="plugin_suite",
+        dataset=CsvDatasetSpec(name="data", path=csv_path, header=True),
+        checks=(PluginCheckSpec(name="plugin", type="custom_plugin"),),
+    )
+    registry = CheckRegistry()
+    registry.register("custom_plugin", PluginCheck)
+
+    run = ExecutionEngine(registry=registry).execute_suite(suite)
+
+    assert run.results[0].reason_code is ReasonCode.PLUGIN_LOAD_FAILED
+    assert "must return an instance" in run.results[0].message
+
+
+def test_plugin_instance_cannot_replace_the_lifecycle(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    class PluginCheck(BaseCheck):
+        def __init__(self, name: str, severity: Severity) -> None:
+            super().__init__(name, severity)
+            setattr(self, "evaluate", lambda context: calls.append("override"))
+
+        def pre_check(self, context: Any) -> None:
+            calls.append("pre_check")
+
+        def run_check(
+            self, context: Any
+        ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+            calls.append("run_check")
+            return CheckStatus.PASSED, None, "ok", {}
+
+    csv_path = tmp_path / "input.csv"
+    csv_path.write_text("id\n1\n", encoding="utf-8")
+    suite = SuiteSpec(
+        name="plugin_suite",
+        dataset=CsvDatasetSpec(name="data", path=csv_path, header=True),
+        checks=(PluginCheckSpec(name="plugin", type="custom_plugin"),),
+    )
+    registry = CheckRegistry()
+    registry.register("custom_plugin", PluginCheck)
+
+    run = ExecutionEngine(registry=registry).execute_suite(suite)
+
+    assert calls == []
+    assert run.results[0].reason_code is ReasonCode.PLUGIN_LOAD_FAILED
+    assert "evaluate" in run.results[0].message
+
+
+@pytest.mark.parametrize(
+    ("fail_pre_check", "expected_status", "expected_calls"),
+    [
+        (False, CheckStatus.PASSED, ["pre_check", "run_check", "post_check"]),
+        (True, CheckStatus.FAILED, ["pre_check"]),
+    ],
+)
+@pytest.mark.parametrize("dialect", ["duckdb", "databricks"])
+def test_engine_uses_base_lifecycle_after_all_checks_are_constructed(
+    tmp_path: Path,
+    fail_pre_check: bool,
+    expected_status: CheckStatus,
+    expected_calls: list[str],
+    dialect: str,
+) -> None:
+    calls: list[str] = []
+    constructed: list[BaseCheck] = []
+
+    class FirstCheck(BaseCheck):
+        def __init__(self, name: str, severity: Severity) -> None:
+            super().__init__(name, severity)
+            constructed.append(self)
+
+        def pre_check(self, context: Any) -> None:
+            calls.append("pre_check")
+            if fail_pre_check:
+                raise CheckValidationError("missing prerequisite")
+
+        def run_check(
+            self, context: Any
+        ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+            calls.append("run_check")
+            return CheckStatus.PASSED, None, "ok", {}
+
+        def post_check(self, context: Any, result: CheckResult) -> CheckResult:
+            calls.append("post_check")
+            return result
+
+    class SecondCheck(BaseCheck):
+        def __init__(self, name: str, severity: Severity) -> None:
+            super().__init__(name, severity)
+
+            def replacement(context: Any) -> CheckResult:
+                calls.append("override")
+                return CheckResult(
+                    check_name="first",
+                    check_type="FirstCheck",
+                    severity=Severity.CRITICAL,
+                    status=CheckStatus.PASSED,
+                    reason_code=None,
+                    message="ok",
+                    metrics={},
+                    duration_ms=0,
+                )
+
+            setattr(constructed[0], "evaluate", replacement)
+
+        def pre_check(self, context: Any) -> None:
+            pass
+
+        def run_check(
+            self, context: Any
+        ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+            return CheckStatus.PASSED, None, "ok", {}
+
+    class Cursor:
+        def __init__(self, row: tuple[Any, ...] | None = None) -> None:
+            self.row = row
+
+        def fetchone(self) -> tuple[Any, ...] | None:
+            return self.row
+
+    class Warehouse:
+        def execute(self, query: str) -> Cursor:
+            if query.startswith("DESCRIBE DETAIL"):
+                return Cursor(("delta",))
+            if query.startswith("DESCRIBE HISTORY"):
+                return Cursor((1,))
+            if query == "SELECT session_user()":
+                return Cursor(("test_user",))
+            if query.startswith("CREATE OR REPLACE TEMPORARY VIEW"):
+                return Cursor()
+            raise AssertionError(f"Unexpected query: {query}")
+
+        def close(self) -> None:
+            pass
+
+    dataset: CsvDatasetSpec | DatabricksDatasetSpec
+    if dialect == "duckdb":
+        csv_path = tmp_path / "input.csv"
+        csv_path.write_text("id\n1\n", encoding="utf-8")
+        dataset = CsvDatasetSpec(name="data", path=csv_path, header=True)
+    else:
+        dataset = DatabricksDatasetSpec(
+            name="data", catalog="main", schema="quality", table_name="records"
+        )
+    suite = SuiteSpec(
+        name="plugin_suite",
+        dataset=dataset,
+        checks=(
+            PluginCheckSpec(name="first", type="first_plugin"),
+            PluginCheckSpec(name="second", type="second_plugin"),
+        ),
+    )
+    registry = CheckRegistry()
+    registry.register("first_plugin", FirstCheck)
+    registry.register("second_plugin", SecondCheck)
+
+    engine = ExecutionEngine(
+        registry=registry,
+        databricks_engine_factory=Warehouse if dialect == "databricks" else None,
+        profile_name="test_profile",
+        profile_sha256="a" * 64,
+    )
+    run = engine.execute_suite(suite)
+
+    assert [result.status for result in run.results] == [
+        expected_status,
+        CheckStatus.PASSED,
+    ]
+    assert calls == expected_calls
 
 
 class TestDuckDBConnectionAndRegistryIntegration:
@@ -316,18 +558,6 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
 
             def run_check(self, context: Any) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
                 return (CheckStatus.PASSED, None, "ok", {})
-
-            def evaluate(self, context: Any) -> CheckResult:
-                return CheckResult(
-                    check_name="ok_chk",
-                    check_type="not_null",
-                    severity=Severity.CRITICAL,
-                    status=CheckStatus.PASSED,
-                    reason_code=None,
-                    message="ok",
-                    metrics={},
-                    duration_ms=1,
-                )
 
         class _FakeReg:
             def resolve(self, check_type: str) -> Any:

@@ -104,6 +104,65 @@ def test_unrelated_plugin_failure_does_not_block_builtin_specs(
     assert issues == ()
 
 
+def test_direct_registration_rejects_lifecycle_override() -> None:
+    class OverridingCheck(RowCountCheck):
+        def evaluate(self, context: object) -> object:
+            raise AssertionError("lifecycle override should not run")
+
+    registry = CheckRegistry()
+
+    with pytest.raises(TypeError, match="must not override BaseCheck.evaluate"):
+        registry.register("overriding", OverridingCheck)
+
+
+@pytest.mark.parametrize("inherited", [False, True])
+def test_plugin_that_overrides_lifecycle_is_reported_as_load_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, inherited: bool
+) -> None:
+    module_name = f"overriding_plugin_{int(inherited)}"
+    override = (
+        "class OverrideMixin:\n    def evaluate(self, context): pass\n"
+        if inherited
+        else ""
+    )
+    bases = "OverrideMixin, BaseCheck" if inherited else "BaseCheck"
+    method = "" if inherited else "    def evaluate(self, context): pass\n"
+    (tmp_path / f"{module_name}.py").write_text(
+        "from datapulse.core.check_contract import BaseCheck\n"
+        f"{override}"
+        f"class OverridingCheck({bases}):\n"
+        "    def pre_check(self, context): pass\n"
+        "    def run_check(self, context): pass\n"
+        f"{method}",
+        encoding="utf-8",
+    )
+    metadata = tmp_path / "overriding_plugin-1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: overriding-plugin\nVersion: 1.0\n",
+        encoding="utf-8",
+    )
+    (metadata / "entry_points.txt").write_text(
+        f"[datapulse.checks]\noverriding = {module_name}:OverridingCheck\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    registry = CheckRegistry()
+    issues = registry.validate_specs(
+        (PluginCheckSpec(name="custom_check", type="overriding"),)
+    )
+
+    assert len(issues) == 1
+    assert issues[0].reason_code is ReasonCode.PLUGIN_LOAD_FAILED
+    assert "overriding" in issues[0].message
+    assert "evaluate" in issues[0].message
+    assert (
+        registry.validate_specs((RowCountCheckSpec(name="rows", type="row_count"),))
+        == ()
+    )
+
+
 def test_duplicate_custom_entry_points_are_reported(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -297,6 +297,50 @@ def test_dry_run_reports_check_type_collisions(
     assert "RowCountCheck" in result.output
 
 
+def test_dry_run_reports_plugin_lifecycle_overrides(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "overriding_plugin_cli.py").write_text(
+        "from datapulse.core.check_contract import BaseCheck\n"
+        "class OverridingCheck(BaseCheck):\n"
+        "    def pre_check(self, context): pass\n"
+        "    def run_check(self, context): pass\n"
+        "    def evaluate(self, context): pass\n",
+        encoding="utf-8",
+    )
+    metadata = tmp_path / "overriding_plugin_cli-1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: overriding-plugin-cli\nVersion: 1.0\n",
+        encoding="utf-8",
+    )
+    (metadata / "entry_points.txt").write_text(
+        "[datapulse.checks]\noverriding = overriding_plugin_cli:OverridingCheck\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    suite = tmp_path / "suite.yml"
+    suite.write_text(
+        "name: example\n"
+        "dataset:\n"
+        "  kind: csv\n"
+        "  name: data\n"
+        "  path: missing.csv\n"
+        "  header: 0\n"
+        "checks:\n"
+        "  - name: plugin\n"
+        "    type: overriding\n",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(cli_main.app, ["run", str(suite), "--dry-run"])
+
+    assert result.exit_code == 2
+    assert "overriding" in result.output
+    assert "PLUGIN_LOAD_FAILED" in result.output
+    assert "evaluate" in result.output
+
+
 def test_dry_run_reports_all_check_type_resolution_failures(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
