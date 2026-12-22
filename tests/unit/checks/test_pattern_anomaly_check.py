@@ -466,7 +466,7 @@ class TestPreCheck:
 
     def test_missing_column_raises_validation_error(self, con, make_check):
         create_view(con, "SELECT 'ABC' AS other")
-        with pytest.raises(CheckValidationError, match="do not exist"):
+        with pytest.raises(CheckValidationError, match="does not exist"):
             make_check().pre_check(duckdb_ctx(con))
 
     def test_reports_only_the_missing_subset_of_explicit_columns(self, con, make_check):
@@ -988,6 +988,59 @@ class TestQueryShapeAndBatching:
 #   evaluate lifecycle, telemetry, and severity/exit behavior
 # ============================================================================
 class TestEvaluateOutcomes:
+    def test_all_columns_mode_can_exclude_columns(self, con, make_check):
+        create_view(con, "SELECT 'clean' AS included, ' dirty' AS excluded")
+        spec = DataPatternAnomalyCheckSpec(
+            name="pattern_exclusions",
+            type="data_pattern_anomaly",
+            exclude_columns=("excluded",),
+        )
+
+        result = PatternAnomalyCheck.from_spec(spec).evaluate(duckdb_ctx(con))
+
+        assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
+        assert "excluded" not in result.metrics["failing_columns"]
+
+    def test_excluding_all_columns_is_configuration_error(self, con):
+        create_view(con, "SELECT 'clean' AS only_column")
+        spec = DataPatternAnomalyCheckSpec(
+            name="pattern_exclusions",
+            type="data_pattern_anomaly",
+            exclude_columns=("only_column",),
+        )
+
+        result = PatternAnomalyCheck.from_spec(spec).evaluate(duckdb_ctx(con))
+
+        assert_check_outcome(
+            result, status=CheckStatus.ERROR, reason_code=ReasonCode.CONFIGURATION_INVALID
+        )
+        assert "No columns remain" in result.message
+
+    def test_excluded_missing_column_is_not_required(self, con):
+        create_view(con, "SELECT 'clean' AS included")
+        spec = DataPatternAnomalyCheckSpec(
+            name="pattern_exclusions",
+            type="data_pattern_anomaly",
+            columns=("included", "excluded"),
+            exclude_columns=("excluded",),
+        )
+
+        result = PatternAnomalyCheck.from_spec(spec).evaluate(duckdb_ctx(con))
+
+        assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
+
+    def test_missing_columns_include_complete_names_and_schema(self, con, make_check):
+        create_view(con, "SELECT 'ABC' AS code")
+        missing = tuple(f"missing_{index}" for index in range(7))
+
+        result = make_check(columns=missing).evaluate(duckdb_ctx(con))
+
+        assert_check_outcome(
+            result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
+        )
+        assert result.metrics["error_details"]["missing_columns"] == list(missing)
+        assert result.metrics["error_details"]["available_columns"] == ["code"]
+
     def test_pass_outcome(self, con, make_check, severity):
         create_view(con, "SELECT 'ABC' AS code")
         result = make_check().evaluate(duckdb_ctx(con))

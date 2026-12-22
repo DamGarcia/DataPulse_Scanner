@@ -14,8 +14,8 @@ from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
-    CheckValidationError,
 )
+from datapulse.core.check_validation import normalize_column_selection
 from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.domain_patterns import (
     EMBEDDED_UOM_PATTERN,
@@ -157,6 +157,7 @@ class PatternAnomalyCheck(BaseCheck):
         severity: Severity = Severity.WARNING,
         *,
         columns: Sequence[ColumnName] | None = None,
+        exclude_columns: Sequence[ColumnName] = (),
         pattern: str | None = None,
         check_whitespace: bool = True,
         check_special_chars: bool = False,
@@ -168,6 +169,7 @@ class PatternAnomalyCheck(BaseCheck):
     ) -> None:
         super().__init__(name=name, severity=severity)
         self.columns: tuple[str, ...] | None = _normalize_columns(columns)
+        self.exclude_columns = normalize_column_selection(exclude_columns)
         self.pattern = pattern
         self.check_whitespace = bool(check_whitespace)
         self.check_special_chars = bool(check_special_chars)
@@ -181,6 +183,7 @@ class PatternAnomalyCheck(BaseCheck):
     def _validate_configuration(self, quote_char: str = '"') -> None:
         # Explicit columns are validated here; in all-columns mode the names come from
         # the engine catalog and are quoted at query-build time.
+        self.exclude_columns = normalize_column_selection(self.exclude_columns)
         for column in self.columns or ():
             if not isinstance(column, str):
                 raise CheckConfigurationError(
@@ -233,6 +236,7 @@ class PatternAnomalyCheck(BaseCheck):
             name=spec.name,
             severity=spec.severity,
             columns=spec.columns,
+            exclude_columns=spec.exclude_columns,
             pattern=spec.pattern,
             check_whitespace=spec.check_whitespace,
             check_special_chars=spec.check_special_chars,
@@ -263,22 +267,26 @@ class PatternAnomalyCheck(BaseCheck):
         """Return target columns and catalog types, validating explicit names."""
         col_types = self._inspect_catalog_types(context)
         available = tuple(col_types.keys())
+        excluded = set(self.exclude_columns)
 
         if self.columns is None:
-            return available, col_types
+            targets = tuple(column for column in available if column not in excluded)
+            if not targets:
+                raise CheckConfigurationError("No columns remain after exclusions.")
+            return targets, col_types
 
+        targets = tuple(column for column in self.columns if column not in excluded)
+        if not targets:
+            raise CheckConfigurationError("No columns remain after exclusions.")
         available_set = set(available)
-        missing = [c for c in self.columns if c not in available_set]
+        missing = [c for c in targets if c not in available_set]
         if missing:
             self.logger.warning(
                 PatternComplianceEvent.COLUMN_NOT_FOUND,
                 extra={"check_name": self.name, "column_count": len(missing)},
             )
-            raise CheckValidationError(
-                f"Column(s) {_summarize_names(missing)} do not exist in target "
-                f"relation '{context.view_name}'."
-            )
-        return self.columns, col_types
+        context.require_columns(targets, available_columns=available_set)
+        return targets, col_types
 
     def _resolve_target_columns(
         self, context: QualityGateExecutionContext
@@ -504,7 +512,11 @@ class PatternAnomalyCheck(BaseCheck):
         # Explicit columns were already verified against the catalog in pre_check, so
         # skip a second metadata round-trip. Only all-columns mode must discover them.
         if self.columns is not None:
-            targets = self.columns
+            targets = tuple(
+                column for column in self.columns if column not in self.exclude_columns
+            )
+            if not targets:
+                raise CheckConfigurationError("No columns remain after exclusions.")
             column_types: dict[str, str] = (
                 self._inspect_catalog_types(context)
                 if self.check_numeric_pattern
