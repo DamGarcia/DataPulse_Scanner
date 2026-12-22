@@ -8,6 +8,13 @@ The DataPulse context evaluates data quality and records the outcomes of each va
 The dataset whose records are evaluated by a **Validation Run**.
 _Avoid_: target table when referring to the logical dataset
 
+**Check Suite**:
+A named set of data-quality checks configured to evaluate a **Target Dataset** within a **Validation Run**.
+
+**Suite Preflight**:
+A readiness assessment of a **Check Suite** before a **Validation Run**; it establishes whether the suite can start without asserting a data-quality outcome.
+_Avoid_: Validation Run
+
 **Databricks Relation**:
 The fully qualified catalog, schema, and table address of a physical Databricks table that supplies a **Target Dataset** or **Comparison Baseline**.
 _Avoid_: relation when the intended meaning is a relationship between datasets
