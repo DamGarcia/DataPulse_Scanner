@@ -265,7 +265,8 @@ class NotNullCheckSpec(_CheckSpecBase):
     """Check that target columns contain no nulls, or at most a permitted null ratio."""
 
     type: Literal["not_null"]
-    columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
+    columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)] | None = None
+    exclude_columns: tuple[ColumnName, ...] = ()
     max_null_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.0
 
 
@@ -353,7 +354,8 @@ class ClusterDetectionCheckSpec(_CheckSpecBase):
     """Detect formatting/spelling clusters across categorical string columns."""
 
     type: Literal["cluster_detection"]
-    columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
+    columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)] | None = None
+    exclude_columns: tuple[ColumnName, ...] = ()
     include_cluster_values: bool = True
     max_offending_values: Annotated[int, Field(ge=1, le=100)] = (
         DEFAULT_MAX_OFFENDING_VALUES
@@ -366,7 +368,8 @@ class LevenshteinNearMatchCheckSpec(_CheckSpecBase):
     """Identify near-match pairs among observed values using edit distance."""
 
     type: Literal["levenshtein_match"]
-    columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
+    columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)] | None = None
+    exclude_columns: tuple[ColumnName, ...] = ()
     max_distance: Annotated[int, Field(ge=1)] = 3
     max_pct_difference: Annotated[float, Field(ge=0.0, le=100.0)] = 30.0
     max_distinct_threshold: Annotated[int, Field(ge=2)] = 500
@@ -378,6 +381,7 @@ class DataPatternAnomalyCheckSpec(_CheckSpecBase):
     type: Literal["data_pattern_anomaly"]
     severity: Severity = Severity.WARNING
     columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)] | None = None
+    exclude_columns: tuple[ColumnName, ...] = ()
     pattern: str | None = None
     check_whitespace: bool = True
     check_special_chars: bool = False
@@ -431,6 +435,8 @@ class PluginCheckSpec(_CheckSpecBase):
 
     type: Identifier
     params: dict[str, JsonValue] = Field(default_factory=dict)
+    columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)] | None = None
+    exclude_columns: tuple[ColumnName, ...] = ()
 
 
 BUILTIN_CHECK_TYPES: frozenset[str] = frozenset(

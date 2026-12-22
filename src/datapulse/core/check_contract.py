@@ -64,6 +64,9 @@ class BaseCheck(ABC):
         self._name = stripped
         self._severity = severity
         self._logger = logging.getLogger(self.__class__.__name__)
+        self._plugin_column_selection: tuple[
+            tuple[str, ...] | None, tuple[str, ...]
+        ] | None = None
 
     @property
     def name(self) -> str:
@@ -116,11 +119,16 @@ class BaseCheck(ABC):
                 f"{sorted(collisions)}"
             )
 
-        return cls(
+        check = cls(
             name=spec.name,
             severity=spec.severity,
             **spec.params,
         )
+        BaseCheck._bind_plugin_column_selection(check, spec)
+        return check
+
+    def _bind_plugin_column_selection(self, spec: PluginCheckSpec) -> None:
+        self._plugin_column_selection = (spec.columns, spec.exclude_columns)
 
     @staticmethod
     def _elapsed_ms(start_time: float) -> int:
@@ -281,6 +289,10 @@ class BaseCheck(ABC):
         # Stage 1: Prerequisite validation
         stage_start = time.perf_counter()
         try:
+            if self._plugin_column_selection is not None:
+                columns, exclusions = self._plugin_column_selection
+                if columns is not None or exclusions:
+                    context = context.with_column_selection(columns, exclusions)
             self.pre_check(context)
         except (CheckConfigurationError, ValueError) as exc:
             stage_timings_ms["pre_check"] = self._elapsed_ms(stage_start)

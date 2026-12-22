@@ -233,6 +233,11 @@ class ExecutionEngine:
     def _calculate_spec_hash(suite: SuiteSpec) -> str:
         """Compute deterministic SHA-256 signature of the executed SuiteSpec."""
         spec_dict: dict[str, Any] = suite.model_dump(mode="json")
+        for check, serialized in zip(suite.checks, spec_dict["checks"], strict=True):
+            if serialized.get("exclude_columns") == []:
+                serialized.pop("exclude_columns")
+            if isinstance(check, PluginCheckSpec) and serialized["columns"] is None:
+                serialized.pop("columns")
         encoded_spec: bytes = json.dumps(spec_dict, sort_keys=True).encode("utf-8")
         return hashlib.sha256(encoded_spec).hexdigest()
 
@@ -638,6 +643,8 @@ class ExecutionEngine:
                     f"{type(check).__name__} must not replace BaseCheck.evaluate on "
                     "an instance."
                 )
+            if isinstance(check_spec, PluginCheckSpec):
+                BaseCheck._bind_plugin_column_selection(check, check_spec)
             return check
         except Exception as exc:
             if isinstance(exc, CheckConfigurationError):

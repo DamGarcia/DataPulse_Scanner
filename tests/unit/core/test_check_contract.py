@@ -122,6 +122,66 @@ def make_plugin_spec(**overrides: Any) -> PluginCheckSpec:
     return PluginCheckSpec(**payload)
 
 
+def test_plugin_spec_missing_columns_fail_before_plugin_hooks(con) -> None:
+    _seed_contract_view(con)
+    spec = make_plugin_spec(columns=("id", "missing_a", "missing_b"))
+    check = _StubCheck.from_spec(spec)
+
+    result = check.evaluate(build_runtime_context(con, "target_view"))
+
+    assert_check_outcome(
+        result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
+    )
+    assert result.metrics["error_details"]["missing_columns"] == [
+        "missing_a",
+        "missing_b",
+    ]
+    assert result.metrics["error_details"]["available_columns"] == [
+        "department",
+        "id",
+        "name",
+    ]
+    assert result.metrics["failed_stage"] == "pre_check"
+
+
+@pytest.mark.parametrize(
+    ("columns", "exclusions", "expected"),
+    [
+        (None, (), ["department", "id", "name"]),
+        (None, ("department",), ["id", "name"]),
+        (("id", "missing"), ("missing",), ["id"]),
+    ],
+)
+def test_plugin_receives_resolved_column_selection(
+    con, columns, exclusions, expected
+) -> None:
+    class SelectionCheck(_StubCheck):
+        def run_check(self, context: QualityGateExecutionContext):
+            return CheckStatus.PASSED, None, "ok", {"columns": context.selected_columns}
+
+    _seed_contract_view(con)
+    spec = make_plugin_spec(columns=columns, exclude_columns=exclusions)
+
+    result = SelectionCheck.from_spec(spec).evaluate(
+        build_runtime_context(con, "target_view")
+    )
+
+    assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
+    assert result.metrics["columns"] == expected
+
+
+def test_plugin_rejects_invalid_column_selection(con) -> None:
+    _seed_contract_view(con)
+    spec = make_plugin_spec(columns=("   ",))
+
+    result = _StubCheck.from_spec(spec).evaluate(build_runtime_context(con))
+
+    assert_check_outcome(
+        result, status=CheckStatus.ERROR, reason_code=ReasonCode.CONFIGURATION_INVALID
+    )
+    assert result.metrics["failed_stage"] == "pre_check"
+
+
 # ============================================================================
 # Phase 1 — Execution Correctness
 # ============================================================================

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -318,11 +316,6 @@ class TestBaselineSpecHashAndDrift:
         s2 = _make_suite(table_name="t_a")
         s3 = _make_suite(table_name="t_b")
 
-        expected = hashlib.sha256(
-            json.dumps(s1.model_dump(mode="json"), sort_keys=True).encode("utf-8")
-        ).hexdigest()
-
-        assert ExecutionEngine._calculate_spec_hash(s1) == expected
         assert ExecutionEngine._calculate_spec_hash(s1) == ExecutionEngine._calculate_spec_hash(s2)
         assert ExecutionEngine._calculate_spec_hash(s1) != ExecutionEngine._calculate_spec_hash(s3)
 
