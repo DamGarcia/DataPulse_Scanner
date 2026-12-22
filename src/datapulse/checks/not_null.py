@@ -12,8 +12,8 @@ from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
-    CheckValidationError,
 )
+from datapulse.core.check_validation import normalize_column_selection
 from datapulse.core.common import CheckStatus, ColumnName, ReasonCode, Severity
 from datapulse.core.sql_utils import (
     quote_char_for_dialect,
@@ -148,18 +148,22 @@ class NotNullCheck(BaseCheck):
         name: str = "not_null_aggregate_check",
         severity: Severity = Severity.CRITICAL,
         *,
-        columns: ColumnName | Sequence[ColumnName],
+        columns: ColumnName | Sequence[ColumnName] | None = None,
         max_null_ratio: float = 0.0,
+        exclude_columns: Sequence[ColumnName] = (),
     ) -> None:
         super().__init__(name=name, severity=severity)
-        self.columns: tuple[str, ...] = _normalize_columns(columns)
+        self.columns = None if columns is None else _normalize_columns(columns)
+        self.exclude_columns = normalize_column_selection(exclude_columns)
         self.max_null_ratio: float = _validate_threshold(max_null_ratio)
         self._validate_configuration()
 
     def _validate_configuration(self, quote_char: str = '"') -> None:
-        self.columns = _normalize_columns(self.columns)
+        if self.columns is not None:
+            self.columns = _normalize_columns(self.columns)
+        self.exclude_columns = normalize_column_selection(self.exclude_columns)
         self.max_null_ratio = _validate_threshold(self.max_null_ratio)
-        for col in self.columns:
+        for col in self.columns or ():
             quote_column(col, strict_naming=True, quote_char=quote_char)
 
     @classmethod
@@ -174,21 +178,14 @@ class NotNullCheck(BaseCheck):
             severity=spec.severity,
             columns=spec.columns,
             max_null_ratio=spec.max_null_ratio,
+            exclude_columns=spec.exclude_columns,
         )
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         quote_char = quote_char_for_dialect(context.dialect)
         self._validate_configuration(quote_char=quote_char)
         context.format_relation()
-        existing_columns = context.get_table_columns()
-        # print(f"Existing columns in dataset view '{context.view_name}': {existing_columns}")
-        # print(f"Columns to check for not-null constraint: {self.columns}")
-        for col in self.columns:
-            if col not in existing_columns:
-                raise CheckValidationError(
-                    f"{ReasonCode.COLUMN_MISSING}: Column '{col}' "
-                    f"does not exist in dataset view '{context.view_name}'."
-                )
+        context.with_column_selection(self.columns, self.exclude_columns)
 
     def run_check(
         self, context: QualityGateExecutionContext
@@ -197,9 +194,14 @@ class NotNullCheck(BaseCheck):
         self._validate_configuration(quote_char=quote_char)
         threshold = self.max_null_ratio
         table_identifier = context.format_relation()
+        columns = context.with_column_selection(
+            self.columns, self.exclude_columns
+        ).selected_columns
         validated_columns = [
-            quote_column(col, strict_naming=True, quote_char=quote_char)
-            for col in self.columns
+            quote_column(
+                col, strict_naming=self.columns is not None, quote_char=quote_char
+            )
+            for col in columns
         ]
 
         expected_null_aliases = [
@@ -234,7 +236,7 @@ class NotNullCheck(BaseCheck):
             )
 
         null_counts: dict[str, int] = {}
-        for column_name, alias in zip(self.columns, expected_null_aliases, strict=True):
+        for column_name, alias in zip(columns, expected_null_aliases, strict=True):
             null_count = _coerce_strict_int(row[alias], field_name=alias)
             if null_count < 0 or null_count > total_row_count:
                 raise CheckExecutionError(
@@ -250,12 +252,12 @@ class NotNullCheck(BaseCheck):
                 "Dataset contains zero rows; not-null evaluation skipped.",
                 {
                     "total_rows": 0,
-                    "evaluated_columns": self.columns,
+                    "evaluated_columns": columns,
                 },
             )
 
         threshold_violations: dict[str, dict[str, Any]] = {}
-        for column_name in self.columns:
+        for column_name in columns:
             null_count = null_counts[column_name]
             null_ratio = null_count / total_row_count
             if null_ratio > threshold:
@@ -275,7 +277,7 @@ class NotNullCheck(BaseCheck):
                 ),
                 {
                     "total_rows": total_row_count,
-                    "evaluated_columns": self.columns,
+                    "evaluated_columns": columns,
                     "max_null_ratio": threshold,
                 },
             )

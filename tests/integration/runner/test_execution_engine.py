@@ -38,6 +38,7 @@ from datapulse.spec.specifications import (
     LevenshteinNearMatchCheckSpec,
     NotNullCheckSpec,
     PluginCheckSpec,
+    RowCountCheckSpec,
     SuiteSpec,
 )
 
@@ -167,6 +168,173 @@ def test_plugin_factory_must_return_a_check_instance(tmp_path: Path) -> None:
 
     assert run.results[0].reason_code is ReasonCode.PLUGIN_LOAD_FAILED
     assert "must return an instance" in run.results[0].message
+
+
+def test_plugin_factory_checks_shared_columns_before_hooks(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    class PluginCheck(BaseCheck):
+        @classmethod
+        def from_spec(cls, spec: Any, **kwargs: Any) -> PluginCheck:
+            return cls(name=spec.name, severity=spec.severity)
+
+        def pre_check(self, context: Any) -> None:
+            calls.append("pre_check")
+
+        def run_check(
+            self, context: Any
+        ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+            calls.append("run_check")
+            return CheckStatus.PASSED, None, "ok", {}
+
+    csv_path = tmp_path / "input.csv"
+    csv_path.write_text("id\n1\n", encoding="utf-8")
+    suite = SuiteSpec(
+        name="plugin_suite",
+        dataset=CsvDatasetSpec(name="data", path=csv_path, header=True),
+        checks=(
+            PluginCheckSpec(name="plugin", type="custom_plugin", columns=("missing",)),
+            RowCountCheckSpec(name="rows", type="row_count"),
+        ),
+    )
+    registry = CheckRegistry()
+    registry.register("custom_plugin", PluginCheck)
+
+    run = ExecutionEngine(registry=registry).execute_suite(suite)
+
+    assert [result.status for result in run.results] == [
+        CheckStatus.FAILED,
+        CheckStatus.PASSED,
+    ]
+    assert run.results[0].reason_code == ReasonCode.COLUMN_MISSING
+    assert run.results[0].metrics["error_details"]["missing_columns"] == ["missing"]
+    assert calls == []
+
+
+def test_databricks_missing_columns_do_not_execute_check_query() -> None:
+    queries: list[str] = []
+
+    class Cursor:
+        def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+            self.rows = rows
+
+        def fetchone(self) -> tuple[Any, ...] | None:
+            return self.rows[0] if self.rows else None
+
+        def fetchall(self) -> list[tuple[Any, ...]]:
+            return self.rows
+
+    class Warehouse:
+        def execute(self, query: str) -> Cursor:
+            queries.append(query)
+            if query.startswith("DESCRIBE DETAIL"):
+                return Cursor([("delta",)])
+            if query.startswith("DESCRIBE HISTORY"):
+                return Cursor([(1,)])
+            if query == "SELECT session_user()":
+                return Cursor([("test_user",)])
+            if query.startswith("CREATE OR REPLACE TEMPORARY VIEW"):
+                return Cursor([])
+            if query.startswith("DESCRIBE "):
+                return Cursor([("id", "BIGINT")])
+            raise AssertionError(f"Unexpected query: {query}")
+
+        def close(self) -> None:
+            pass
+
+    suite = SuiteSpec(
+        name="missing_columns",
+        dataset=DatabricksDatasetSpec(
+            name="data", catalog="main", schema="quality", table_name="records"
+        ),
+        checks=(
+            NotNullCheckSpec(
+                name="required", type="not_null", columns=("missing_a", "missing_b")
+            ),
+        ),
+    )
+    run = ExecutionEngine(
+        databricks_engine_factory=Warehouse,
+        profile_name="test_profile",
+        profile_sha256="a" * 64,
+    ).execute_suite(suite)
+
+    assert run.results[0].status == CheckStatus.FAILED
+    assert run.results[0].reason_code == ReasonCode.COLUMN_MISSING
+    assert run.results[0].metrics["error_details"]["missing_columns"] == [
+        "missing_a",
+        "missing_b",
+    ]
+    assert run.results[0].metrics["error_details"]["available_columns"] == ["id"]
+    assert not any(query.lstrip().upper().startswith("SELECT COUNT") for query in queries)
+
+
+def test_existing_suite_preserves_its_audit_fingerprint() -> None:
+    def register_view(spec: Any, con: duckdb.DuckDBPyConnection, view: str) -> None:
+        con.execute(f'CREATE VIEW "{view}" AS SELECT 1 AS name, 2 AS other')
+
+    suite = SuiteSpec(
+        name="hash_compatibility",
+        dataset=DuckDBDatasetSpec(name="data", table_name="source"),
+        checks=(NotNullCheckSpec(name="required", type="not_null", columns=("name",)),),
+    )
+
+    run = ExecutionEngine(loader_registry=_registry_with_loader(register_view)).execute_suite(
+        suite
+    )
+
+    assert run.spec_sha256 == "95f70b21d898d0319e3b50abaaf1abf3220918d7d01a4fb12081781ff26146ec"
+
+    changed_suite = SuiteSpec(
+        name="hash_compatibility",
+        dataset=suite.dataset,
+        checks=(
+            NotNullCheckSpec(
+                name="required", type="not_null", columns=("name",), exclude_columns=("other",)
+            ),
+        ),
+    )
+    changed_run = ExecutionEngine(
+        loader_registry=_registry_with_loader(register_view)
+    ).execute_suite(changed_suite)
+    assert changed_run.spec_sha256 != run.spec_sha256
+
+
+def test_plugin_column_selection_changes_legacy_audit_fingerprint() -> None:
+    class PluginCheck(BaseCheck):
+        def pre_check(self, context: Any) -> None:
+            pass
+
+        def run_check(
+            self, context: Any
+        ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+            return CheckStatus.PASSED, None, "ok", {}
+
+    def register_view(spec: Any, con: duckdb.DuckDBPyConnection, view: str) -> None:
+        con.execute(f'CREATE VIEW "{view}" AS SELECT 1 AS name')
+
+    registry = CheckRegistry()
+    registry.register("custom_plugin", PluginCheck)
+    engine = ExecutionEngine(
+        registry=registry, loader_registry=_registry_with_loader(register_view)
+    )
+    dataset = DuckDBDatasetSpec(name="data", table_name="source")
+    legacy = SuiteSpec(
+        name="plugin_hash",
+        dataset=dataset,
+        checks=(PluginCheckSpec(name="custom", type="custom_plugin"),),
+    )
+    selected = SuiteSpec(
+        name="plugin_hash",
+        dataset=dataset,
+        checks=(PluginCheckSpec(name="custom", type="custom_plugin", columns=("name",)),),
+    )
+
+    legacy_run = engine.execute_suite(legacy)
+    selected_run = engine.execute_suite(selected)
+
+    assert legacy_run.spec_sha256 == "a5738e2e0012de5f7e0472c04977112463f2cfb2caca8c827aca1e445b38609b"
+    assert selected_run.spec_sha256 != legacy_run.spec_sha256
 
 
 def test_plugin_instance_cannot_replace_the_lifecycle(tmp_path: Path) -> None:

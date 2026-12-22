@@ -357,10 +357,6 @@ class TestConstruction:
         with pytest.raises(TypeError):
             NotNullCheck("n", Severity.CRITICAL, "id")  # type: ignore[call-arg, misc]  # pylint: disable=too-many-function-args,missing-kwoa
 
-    def test_columns_required(self):
-        with pytest.raises(TypeError):
-            NotNullCheck()  # type: ignore[call-arg, misc, missing-kwoa]  # pylint: disable=missing-kwoa
-
     def test_helper_errors_surface_at_construction(self, make_check):
         # One representative per helper; exhaustive cases live in the helper suites
         with pytest.raises(CheckConfigurationError):
@@ -466,13 +462,14 @@ class TestPreCheck:
             make_check(columns=["id", "ghost"]).pre_check(ctx)
         assert str(exc.value) == (
             "COLUMN_MISSING: Column 'ghost' does not exist in dataset view "
-            f"'{DIALECT_VIEW_NAMES[dialect]}'."
+            f"'{DIALECT_VIEW_NAMES[dialect]}'. Available columns: ['id']."
         )
 
-    def test_only_first_missing_column_is_reported(self, make_check):
+    def test_all_missing_columns_are_reported(self, make_check):
         ctx, _ = _mock_ctx(columns=("id",))
-        with pytest.raises(CheckValidationError, match="'g1'"):
+        with pytest.raises(CheckValidationError) as exc:
             make_check(columns=["g1", "g2"]).pre_check(ctx)
+        assert exc.value.details["missing_columns"] == ["g1", "g2"]
 
     def test_column_match_is_case_sensitive(self, make_check):
         # Pinning current behavior: DESCRIBE returns declared case, so 'ID' != 'id'
@@ -714,6 +711,54 @@ class TestRunCheckAggregateValidation:
 #  evaluate(): the lifecycle triage (status / reason / telemetry)
 # ============================================================================
 class TestEvaluateOutcomes:
+    def test_all_columns_mode_honors_exclusions(self, con):
+        create_view(con, "SELECT 'present' AS included, NULL AS excluded")
+        spec = NotNullCheckSpec(
+            name="not_null_all",
+            type="not_null",
+            exclude_columns=("excluded",),
+        )
+
+        result = NotNullCheck.from_spec(spec).evaluate(build_runtime_context(con))
+
+        assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
+        assert result.metrics["evaluated_columns"] == ["included"]
+
+    def test_excludes_column_with_spaces_from_all_columns_mode(self, con):
+        create_view(con, 'SELECT 1 AS included, NULL AS "Customer ID"')
+        spec = NotNullCheckSpec(
+            name="not_null_all",
+            type="not_null",
+            exclude_columns=("Customer ID",),
+        )
+
+        result = NotNullCheck.from_spec(spec).evaluate(build_runtime_context(con))
+
+        assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
+        assert result.metrics["evaluated_columns"] == ["included"]
+
+    @pytest.mark.parametrize("dialect", DIALECTS)
+    def test_missing_columns_include_complete_schema_without_data_query(
+        self, make_check, dialect
+    ):
+        ctx, conn = _mock_ctx(columns=("id", "name"), dialect=dialect)
+
+        result = make_check(columns=("missing_a", "id", "missing_b")).evaluate(ctx)
+
+        assert_check_outcome(
+            result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
+        )
+        assert result.metrics["failed_stage"] == "pre_check"
+        assert result.metrics["error_details"]["missing_columns"] == [
+            "missing_a",
+            "missing_b",
+        ]
+        assert result.metrics["error_details"]["available_columns"] == ["id", "name"]
+        assert "missing_a" in result.message and "missing_b" in result.message
+        assert "id" in result.message and "name" in result.message
+        assert len(conn.executed_queries) == 1
+        assert conn.executed_queries[0].startswith(("PRAGMA", "DESCRIBE"))
+
     def test_pass(self, make_check, severity):
         ctx, _ = _mock_ctx(result=(10, 0))
         result = make_check().evaluate(ctx)
