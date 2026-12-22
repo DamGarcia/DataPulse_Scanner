@@ -153,11 +153,10 @@ def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
             )
     console.print(table)
 
-    skipped = planned_checks - len(run_result.results)
-    if skipped > 0:
+    missing_results = planned_checks - len(logical_groups)
+    if missing_results > 0:
         console.print(
-            f"[yellow]{skipped} of {planned_checks} checks were NOT executed "
-            f"(fail-fast stopped the run).[/yellow]"
+            f"[yellow]{missing_results} of {planned_checks} checks have no result.[/yellow]"
         )
 
     console.print("[dim]Audit ledger persisted:[/dim] PostgreSQL")
