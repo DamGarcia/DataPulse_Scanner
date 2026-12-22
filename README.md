@@ -108,6 +108,16 @@ during evaluation. Dataset-dependent `pre_check` validation remains part of each
 check's evaluation. If some checks have no result, the CLI reports their count
 without assuming whether setup or fail-fast stopped the run.
 
+Not-null, cluster detection, Levenshtein, and pattern anomaly checks can omit
+`columns` to evaluate available columns. Cluster detection and Levenshtein also
+apply their built-in field exclusion policies. Use `exclude_columns` to omit
+specific columns, or set `columns` to an explicit list. Explicitly selected
+columns that are not excluded must exist; missing columns produce a
+`FAILED / COLUMN_MISSING` result with missing and available names in
+`metrics.error_details`. Dataset setup and schema inspection can execute SQL
+before checks run, but a check with missing required columns does not execute
+its data query.
+
 Plugin authors register a `BaseCheck` subclass in the `datapulse.checks` entry
 point group under the configured check type. Implement `pre_check` and
 `run_check`, and optionally `post_check`; do not override or replace `evaluate`.
@@ -124,6 +134,10 @@ or registration failures report `PLUGIN_LOAD_FAILED`. Raise
 report `CONFIGURATION_INVALID`; other plugin construction failures report
 `PLUGIN_LOAD_FAILED`. Constructor validation runs during a normal run, not
 preflight.
+
+Plugin specs can use top-level `columns` and `exclude_columns` for the same
+selection behavior. Plugins can read `context.selected_columns`; column names
+hidden in plugin-specific `params` are not validated automatically.
 
 ## Shared ledger target policy
 
