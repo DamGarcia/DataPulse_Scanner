@@ -1,5 +1,22 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
+from datapulse.core.check_exceptions import CheckConfigurationError
+from datapulse.core.sql_utils import validate_identifier
+
+
+def normalize_column_selection(columns: Sequence[str]) -> tuple[str, ...]:
+    """Validate and deduplicate configured column names."""
+    if isinstance(columns, str) or not isinstance(columns, Sequence):
+        raise CheckConfigurationError("Column selection must be a sequence of names.")
+    return tuple(
+        dict.fromkeys(
+            validate_identifier(column, kind="column", strict_naming=False).strip()
+            for column in columns
+        )
+    )
+
 
 def validate_non_negative_int(value: int, *, field_name: str) -> int:
     """Validate that an integer check parameter is non-negative."""

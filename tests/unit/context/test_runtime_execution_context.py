@@ -11,6 +11,7 @@ Verifies:
     - Consistent error messaging that avoids misclassifying relation failures as column failures.
 """
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -65,6 +66,27 @@ def test_get_table_columns_returns_available_columns(con):
     runtime_context = build_runtime_context(con, "target_view")
 
     assert runtime_context.get_table_columns() == {"id", "name", "department"}
+
+
+@pytest.mark.parametrize("dialect", ["duckdb", "databricks"])
+def test_schema_metadata_is_shared_across_checks_for_a_relation(dialect: EngineDialect):
+    conn = MockConnection(describe_rows=[("id", "BIGINT")])
+    context = build_runtime_context(conn, DIALECT_VIEW_NAMES[dialect], dialect=dialect)
+
+    assert context.get_table_columns() == {"id"}
+    assert context.get_column_types() == {"id": "BIGINT"}
+    assert len(conn.executed_queries) == 1
+
+
+def test_schema_is_not_reused_for_another_relation(con):
+    con.execute("CREATE VIEW target_view AS SELECT 1 AS first")
+    con.execute("CREATE VIEW other_view AS SELECT 1 AS second")
+    prepared = build_runtime_context(con, "target_view")
+    assert prepared.get_table_columns() == {"first"}
+
+    other = replace(prepared, virtual_table_identifier="other_view")
+
+    assert other.get_table_columns() == {"second"}
 
 
 def test_get_table_columns_rejects_missing_view(con):

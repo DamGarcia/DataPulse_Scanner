@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING, Any, Literal, Protocol, Self, cast, runtime_checkable
 
 import pandas as pd
 
-from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
+from datapulse.core.check_exceptions import (
+    CheckConfigurationError,
+    CheckExecutionError,
+    CheckValidationError,
+)
+from datapulse.core.check_validation import normalize_column_selection
 from datapulse.core.domain_patterns import MDY_DATE_FORMAT
 from datapulse.core.sql_utils import quote_relation
 
@@ -80,6 +86,10 @@ class QualityGateExecutionContext:
     dataset_identifier: str
     dialect: EngineDialect = "duckdb"
     approved_relation: str | None = None
+    _schema_cache: dict[tuple[int, str, str], tuple[tuple[str, str], ...]] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+    _selected_columns: tuple[str, ...] | None = None
 
     @property
     def view_name(self) -> str:
@@ -153,6 +163,9 @@ class QualityGateExecutionContext:
 
     def _inspect_relation_columns(self, error_context: str) -> list[tuple[str, str]]:
         """Inspect column names and raw engine types for the target relation."""
+        cache_key = (id(self.engine), self.dialect, self.virtual_table_identifier)
+        if cache_key in self._schema_cache:
+            return list(self._schema_cache[cache_key])
         safe_identifier = self.format_relation()
         if self.dialect == "databricks":
             rows = self._fetch_relation_rows(
@@ -185,6 +198,7 @@ class QualityGateExecutionContext:
             raise CheckExecutionError(
                 f"Dataset relation '{self.virtual_table_identifier}' does not exist or is empty."
             )
+        self._schema_cache[cache_key] = tuple(pairs)
         return pairs
 
     def get_column_types(self) -> dict[str, str]:
@@ -207,6 +221,62 @@ class QualityGateExecutionContext:
         """Verify the target relation exists and return its available column names."""
         pairs = self._inspect_relation_columns("Failed to inspect schema")
         return {col_name for col_name, _ in pairs}
+
+    def require_columns(
+        self, columns: Sequence[str], *, available_columns: Collection[str] | None = None
+    ) -> None:
+        """Validate required column names against the effective dataset schema."""
+        available = (
+            self.get_table_columns() if available_columns is None else available_columns
+        )
+        missing = list(
+            dict.fromkeys(column for column in columns if column not in available)
+        )
+        if missing:
+            if len(missing) == 1:
+                message = (
+                    f"COLUMN_MISSING: Column {missing[0]!r} does not exist "
+                    f"in dataset view '{self.view_name}'."
+                )
+            else:
+                message = (
+                    f"COLUMN_MISSING: Columns {missing!r} do not exist "
+                    f"in dataset view '{self.view_name}'."
+                )
+            available_names = sorted(available)
+            raise CheckValidationError(
+                f"{message} Available columns: {available_names!r}.",
+                details={
+                    "missing_columns": missing,
+                    "available_columns": available_names,
+                    "columns": missing,
+                    "relation": self.virtual_table_identifier,
+                    "dialect": self.dialect,
+                },
+            )
+
+    @property
+    def selected_columns(self) -> tuple[str, ...]:
+        """Return the check's selected columns, or all dataset columns by default."""
+        if self._selected_columns is not None:
+            return self._selected_columns
+        return tuple(sorted(self.get_table_columns()))
+
+    def with_column_selection(
+        self, columns: Sequence[str] | None, exclude_columns: Sequence[str]
+    ) -> Self:
+        """Return a context with validated, check-specific column selection."""
+        requested = None if columns is None else normalize_column_selection(columns)
+        if requested is not None and not requested:
+            raise CheckConfigurationError("columns must contain at least one name.")
+        exclusions = normalize_column_selection(exclude_columns)
+        available = self.get_table_columns()
+        configured = requested if requested is not None else sorted(available)
+        selected = tuple(column for column in configured if column not in exclusions)
+        if not selected:
+            raise CheckConfigurationError("No columns remain after exclusions.")
+        self.require_columns(selected, available_columns=available)
+        return replace(self, _selected_columns=selected)
 
     def sql_cast_string(self, column_expr: str) -> str:
         """Render a dialect-appropriate string cast expression for DuckDB or Databricks SQL."""
