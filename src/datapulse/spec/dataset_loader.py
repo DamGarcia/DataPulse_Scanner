@@ -9,11 +9,10 @@ if TYPE_CHECKING:
     import duckdb
 
 from datapulse.context.sources.csv_source import CsvDatasetSource
-from datapulse.context.sources.databricks_source import build_databricks_relation_query
+from datapulse.context.sources.databricks_source import DatabricksDatasetSource
 from datapulse.context.sources.duckdb_source import DuckDBDatasetSource
-from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
+from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.core.registry import BaseRegistry
-from datapulse.core.sql_utils import quote_relation, validate_sql_identifier
 from datapulse.spec.specifications import (
     BaseDatasetSpec,
     CsvDatasetSpec,
@@ -109,18 +108,8 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
             raise CheckConfigurationError(
                 f"{type(self).__name__} requires a SQL connection engine supporting .execute(query)."
             )
-        validate_sql_identifier(view_name)
-        quoted_view = quote_relation(view_name, quote_char="`")
-
-        select_sql = build_databricks_relation_query(spec)
-        sql = f"CREATE OR REPLACE TEMPORARY VIEW {quoted_view} AS {select_sql}"
-
-        try:
-            con.execute(sql)
-        except Exception as exc:
-            raise CheckExecutionError(
-                f"Failed to register Databricks view '{view_name}' for '{spec.name}': {exc}"
-            ) from exc
+        source = DatabricksDatasetSource.from_spec(spec)
+        source.register_view(con, view_name)
 
 
 class DatasetLoaderRegistry(

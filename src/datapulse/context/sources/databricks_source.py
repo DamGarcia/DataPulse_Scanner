@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Self
 
 from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
 from datapulse.core.sql_utils import (
@@ -12,7 +12,12 @@ from datapulse.core.sql_utils import (
     quote_relation,
     validate_sql_identifier,
 )
-from datapulse.spec.specifications import DatabricksDatasetSpec, DatabricksFilter
+from datapulse.context.sources.dataset_source import DatasetSource
+from datapulse.spec.specifications import (
+    BaseDatasetSpec,
+    DatabricksDatasetSpec,
+    DatabricksFilter,
+)
 
 
 @dataclass(frozen=True)
@@ -77,6 +82,42 @@ def build_databricks_relation_query(spec: DatabricksDatasetSpec) -> str:
     if spec.sample_size is not None:
         sql += f" LIMIT {int(spec.sample_size)}"
     return sql
+
+
+@dataclass(frozen=True)
+class DatabricksDatasetSource(DatasetSource):
+    """Adapts a Databricks Unity Catalog table to the shared dataset-source interface."""
+
+    spec: DatabricksDatasetSpec
+
+    @classmethod
+    def from_spec(cls, spec: BaseDatasetSpec, **kwargs: Any) -> Self:
+        """Construct a source adapter from a validated Databricks dataset specification."""
+        del kwargs
+        if not isinstance(spec, DatabricksDatasetSpec):
+            raise TypeError(
+                f"{cls.__name__} expects DatabricksDatasetSpec, "
+                f"got {type(spec).__name__}."
+            )
+        return cls(spec=spec)
+
+    def register_view(self, con: Any, view_name: str) -> None:
+        """Register the source relation as a temporary view on the SQL engine."""
+        validate_sql_identifier(view_name)
+        quoted_view = quote_relation(view_name, quote_char="`")
+        select_sql = build_databricks_relation_query(self.spec)
+        sql = f"CREATE OR REPLACE TEMPORARY VIEW {quoted_view} AS {select_sql}"
+        if con is None or not hasattr(con, "execute"):
+            raise CheckConfigurationError(
+                "DatabricksDatasetSource requires a SQL engine supporting execute()."
+            )
+        try:
+            con.execute(sql)
+        except Exception as exc:
+            raise CheckExecutionError(
+                f"Failed to register Databricks view '{view_name}' "
+                f"for '{self.spec.name}': {exc}"
+            ) from exc
 
 
 def pin_delta_snapshot(

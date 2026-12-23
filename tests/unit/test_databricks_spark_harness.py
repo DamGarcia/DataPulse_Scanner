@@ -238,7 +238,6 @@ def test_databricks_describe_stops_at_metadata_sections(
     assert ctx.get_table_columns() == {"id", "dose_text", "event_date_str"}
     assert spark_harness.executed_queries == [
         "DESCRIBE `cat`.`sch`.`encounters`",
-        "DESCRIBE `cat`.`sch`.`encounters`",
     ]
 
 

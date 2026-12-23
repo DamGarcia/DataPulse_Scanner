@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from datapulse.context.sources.databricks_source import (
+    DatabricksDatasetSource,
     build_databricks_relation_query,
     get_databricks_session_user,
     pin_delta_snapshot,
@@ -41,6 +42,25 @@ def _spec(**overrides: Any) -> DatabricksDatasetSpec:
     }
     values.update(overrides)
     return DatabricksDatasetSpec(**values)
+
+
+def test_databricks_dataset_source_registers_relation_view() -> None:
+    class _RegisterEngine:
+        def __init__(self) -> None:
+            self.queries: list[str] = []
+
+        def execute(self, query: str) -> None:
+            self.queries.append(query)
+
+    engine = _RegisterEngine()
+    source = DatabricksDatasetSource.from_spec(_spec(version=42))
+
+    source.register_view(engine, "target_view")
+
+    assert engine.queries == [
+        "CREATE OR REPLACE TEMPORARY VIEW `target_view` AS "
+        "SELECT * FROM `analytics`.`quality`.`results` VERSION AS OF 42"
+    ]
 
 
 def test_pin_delta_snapshot_checks_format_and_resolves_latest_version() -> None:

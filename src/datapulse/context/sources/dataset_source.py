@@ -1,18 +1,15 @@
-"""DatasetSource abstraction for zero-copy DuckDB view registration."""
+"""DatasetSource abstraction for dataset-to-engine view registration."""
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Self
-
-if TYPE_CHECKING:
-    import duckdb
+from typing import Any, Self
 
 from datapulse.spec.specifications import BaseDatasetSpec
 
 
 class DatasetSource(ABC):
-    """Abstract base class representing a tabular data source for DuckDB execution."""
+    """Abstract base class representing a tabular dataset source."""
 
     @classmethod
     @abstractmethod
@@ -21,6 +18,6 @@ class DatasetSource(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def register_view(self, con: duckdb.DuckDBPyConnection, view_name: str) -> None:
-        """Register this dataset as a virtual table/view in the provided DuckDB connection."""
+    def register_view(self, con: Any, view_name: str) -> None:
+        """Register this dataset as a virtual table/view in the provided engine."""
         raise NotImplementedError
