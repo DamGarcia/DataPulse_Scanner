@@ -328,7 +328,8 @@ class LevenshteinNearMatchCheck(BaseCheck):
                 f"SELECT {normalized_value} AS val, COUNT(*) AS cnt "
                 f"FROM {relation_sql} "
                 f"WHERE {column_sql} IS NOT NULL "
-                f"GROUP BY {normalized_value}"
+                f"GROUP BY {normalized_value} "
+                f"LIMIT {self.max_distinct_threshold + 1}"
             )
 
             try:
@@ -339,29 +340,36 @@ class LevenshteinNearMatchCheck(BaseCheck):
                     f"Levenshtein check on column '{column}'."
                 ) from exc
 
+            if len(rows) > self.max_distinct_threshold:
+                self.logger.warning(
+                    LevenshteinNearMatchEvent.CARDINALITY_THRESHOLD_EXCEEDED,
+                    extra={
+                        "check_name": self.name,
+                        "column": column,
+                        "distinct_count_at_least": len(rows),
+                        "threshold": self.max_distinct_threshold,
+                    },
+                )
+                raise CheckExecutionError(
+                    f"Column '{column}' exceeds max_distinct_threshold "
+                    f"({self.max_distinct_threshold}); evaluation is incomplete.",
+                    details={
+                        "column": column,
+                        "max_distinct_threshold": self.max_distinct_threshold,
+                        "distinct_count_at_least": len(rows),
+                        "columns_evaluated": evaluated_columns,
+                        "pair_count": len(all_pairs),
+                        "pairs": all_pairs[: self.MAX_REPORTED_PAIRS],
+                        "pairs_truncated": len(all_pairs) > self.MAX_REPORTED_PAIRS,
+                    },
+                )
+
             value_counts: dict[str, int] = defaultdict(int)
             for row in rows:
                 if row and row[0] is not None:
                     value_counts[str(row[0]).strip()] += int(row[1])
 
             distinct_count = len(value_counts)
-            if distinct_count > self.max_distinct_threshold:
-                skipped_columns[column] = "distinct_value_threshold_exceeded"
-                per_column[column] = {
-                    "distinct_count": distinct_count,
-                    "pair_count": 0,
-                    "skipped": "distinct_value_threshold_exceeded",
-                }
-                self.logger.warning(
-                    LevenshteinNearMatchEvent.CARDINALITY_THRESHOLD_EXCEEDED,
-                    extra={
-                        "check_name": self.name,
-                        "column": column,
-                        "distinct_count": distinct_count,
-                        "threshold": self.max_distinct_threshold,
-                    },
-                )
-                continue
 
             evaluated_columns.append(column)
             distinct_value_count += distinct_count

@@ -924,7 +924,7 @@ class TestRunCheck:
 
         assert metrics["evaluated_columns"] == ['"b"', '"a"']
 
-    def test_skips_column_missing_mean_key_and_reports_skipped(self, con, make_check):
+    def test_missing_baseline_mean_makes_evaluation_incomplete(self, con, make_check):
         create_view(con, "SELECT 100.0 AS known_col, 200.0 AS unprofiled_col")
         ctx = duckdb_ctx(con)
         base = _build_baseline(
@@ -939,14 +939,14 @@ class TestRunCheck:
             schema_baseline=base,
         ).run_check(ctx)
 
-        assert (status, reason) == (CheckStatus.PASSED, None)
+        assert (status, reason) == (CheckStatus.ERROR, ReasonCode.ENGINE_ERROR)
         assert metrics["evaluated_columns"] == ['"known_col"']
         assert metrics["evaluated_column_count"] == 1
         # Skipped columns are listed by raw name, not quoted.
         assert metrics["columns_without_baseline"] == ["unprofiled_col"]
         assert metrics["skipped_column_count"] == 1
 
-    def test_skips_column_absent_from_baseline_entirely(self, con, make_check):
+    def test_missing_baseline_column_makes_evaluation_incomplete(self, con, make_check):
         create_view(con, "SELECT 100.0 AS known_col, 5.0 AS brand_new_col")
         ctx = duckdb_ctx(con)
         base = _build_baseline(columns_spec={"known_col": ("DOUBLE", {"mean": 100.0})})
@@ -955,11 +955,11 @@ class TestRunCheck:
             columns=["known_col", "brand_new_col"], schema_baseline=base
         ).run_check(ctx)
 
-        assert status is CheckStatus.PASSED
+        assert status is CheckStatus.ERROR
         assert metrics["columns_without_baseline"] == ["brand_new_col"]
         assert metrics["evaluated_columns"] == ['"known_col"']
 
-    def test_skipped_columns_are_still_reported_when_other_columns_drift(
+    def test_incomplete_evaluation_preserves_drift_findings(
         self, con, make_check
     ):
         create_view(con, "SELECT 500.0 AS known_col, 1.0 AS unprofiled_col")
@@ -975,13 +975,14 @@ class TestRunCheck:
             columns=["known_col", "unprofiled_col"], schema_baseline=base
         ).run_check(ctx)
 
-        assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_DETECTED)
-        # Skipped columns do not count toward the "evaluated" denominator.
-        assert message == "Detected statistical drift in 1 of 1 evaluated column(s)."
+        assert (status, reason) == (CheckStatus.ERROR, ReasonCode.ENGINE_ERROR)
+        assert "unprofiled_col" in message
         assert metrics["columns_without_baseline"] == ["unprofiled_col"]
         assert metrics["skipped_column_count"] == 1
+        assert metrics["drifted_column_count"] == 1
+        assert metrics["drift_events"][0]["column_name"] == "known_col"
 
-    def test_skips_null_baseline_and_all_null_runtime_when_other_column_evaluates(
+    def test_unavailable_baseline_and_runtime_means_are_reported(
         self, con, make_check
     ):
         create_view(
@@ -1003,14 +1004,18 @@ class TestRunCheck:
             schema_baseline=raw_base,
         ).run_check(ctx)
 
-        assert (status, reason) == (CheckStatus.PASSED, None)
+        assert (status, reason) == (CheckStatus.ERROR, ReasonCode.ENGINE_ERROR)
         assert metrics["evaluated_columns"] == ['"known_col"']
         assert metrics["evaluated_column_count"] == 1
         assert metrics["columns_without_baseline"] == ["null_base_col", "all_null_col"]
         assert metrics["skipped_column_count"] == 2
+        assert metrics["unevaluated_columns"] == {
+            "null_base_col": "baseline_mean_unavailable",
+            "all_null_col": "runtime_mean_unavailable",
+        }
 
     @pytest.mark.parametrize("non_finite", ["'inf'", "'-inf'", "'nan'"])
-    def test_skips_non_finite_observed_mean_when_other_column_evaluates(
+    def test_non_finite_observed_mean_makes_evaluation_incomplete(
         self, con, make_check, non_finite
     ):
         create_view(con, f"SELECT {non_finite}::DOUBLE AS bad, 1.0 AS good")
@@ -1026,9 +1031,10 @@ class TestRunCheck:
             columns=["bad", "good"], schema_baseline=base
         ).run_check(ctx)
 
-        assert status is CheckStatus.PASSED
+        assert status is CheckStatus.ERROR
         assert metrics["evaluated_columns"] == ['"good"']
         assert metrics["columns_without_baseline"] == ["bad"]
+        assert metrics["unevaluated_columns"] == {"bad": "runtime_mean_not_finite"}
 
     def test_raises_configuration_error_when_no_columns_have_baseline_mean(
         self, con, make_check
@@ -1410,7 +1416,7 @@ class TestEvaluateOutcomes:
         assert result.metrics["drifted_column_count"] == 1
         assert result.metrics["drift_events"][0]["column_name"] == "score"
 
-    def test_skipped_columns_survive_into_the_result_metrics(self, con, make_check):
+    def test_unprofiled_required_column_makes_evaluation_incomplete(self, con, make_check):
         create_view(con, "SELECT 100.0 AS known_col, 1.0 AS unprofiled_col")
         ctx = duckdb_ctx(con)
         base = _build_baseline(
@@ -1423,9 +1429,27 @@ class TestEvaluateOutcomes:
             columns=["known_col", "unprofiled_col"], schema_baseline=base
         ).evaluate(ctx)
 
-        assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
+        assert_check_outcome(
+            result, status=CheckStatus.ERROR, reason_code=ReasonCode.ENGINE_ERROR
+        )
         assert result.metrics["columns_without_baseline"] == ["unprofiled_col"]
         assert result.metrics["skipped_column_count"] == 1
+        assert result.metrics["unevaluated_columns"] == {
+            "unprofiled_col": "baseline_mean_unavailable"
+        }
+
+    def test_all_null_required_column_identifies_incomplete_coverage(
+        self, con, make_check
+    ):
+        create_view(con, "SELECT NULL::DOUBLE AS score")
+        ctx = duckdb_ctx(con)
+
+        result = make_check(columns=["score"]).evaluate(ctx)
+
+        assert result.status is CheckStatus.ERROR
+        assert result.metrics["error_details"]["unevaluated_columns"] == {
+            "score": "runtime_mean_unavailable"
+        }
 
     def test_missing_column_maps_to_failed_column_missing(self, con, make_check):
         create_view(con, "SELECT 100.0 AS score")

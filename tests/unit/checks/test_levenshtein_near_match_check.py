@@ -250,21 +250,43 @@ class TestRunCheck:
             "missing": "column_not_found",
         }
 
-    def test_skips_high_cardinality_column_and_reports_it(self, make_check) -> None:
-        ctx, _ = _mock_ctx(
-            values=[f"value_{index}" for index in range(6)],
-            columns=("name",),
+    def test_high_cardinality_required_column_is_incomplete(
+        self, con, make_check
+    ) -> None:
+        create_view(
+            con,
+            "SELECT 'value_' || i AS name FROM range(20) AS t(i)",
         )
-        status, _, message, metrics = make_check(
-            columns=("name",), max_distinct_threshold=5
-        ).run_check(ctx)
+        ctx = build_runtime_context(con, "target_view")
 
-        assert status == CheckStatus.PASSED
-        assert "1 column(s) were skipped" in message
-        assert metrics["skipped_columns"] == {
-            "name": "distinct_value_threshold_exceeded"
-        }
-        assert metrics["per_column"]["name"]["distinct_count"] == 6
+        result = make_check(
+            columns=("name",), max_distinct_threshold=5
+        ).evaluate(ctx)
+
+        assert result.status is CheckStatus.ERROR
+        assert "name" in result.message
+        assert result.metrics["error_details"]["column"] == "name"
+        assert result.metrics["error_details"]["max_distinct_threshold"] == 5
+        assert result.metrics["error_details"]["distinct_count_at_least"] == 6
+
+    def test_incomplete_column_preserves_prior_findings(self, con, make_check) -> None:
+        create_view(
+            con,
+            "SELECT CASE WHEN i % 2 = 0 THEN 'coat' ELSE 'boat' END AS name, "
+            "'value_' || i AS code FROM range(6) AS t(i)",
+        )
+        ctx = build_runtime_context(con, "target_view")
+
+        result = make_check(
+            columns=("name", "code"), max_distinct_threshold=5
+        ).evaluate(ctx)
+
+        assert result.status is CheckStatus.ERROR
+        details = result.metrics["error_details"]
+        assert details["column"] == "code"
+        assert details["columns_evaluated"] == ["name"]
+        assert details["pair_count"] == 1
+        assert details["pairs"][0]["field"] == "name"
 
     def test_filters_common_numeric_suffix_variants(self, make_check) -> None:
         values = ["INV-1"] * 51 + ["INV-2"] * 51

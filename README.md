@@ -118,6 +118,14 @@ columns that are not excluded must exist; missing columns produce a
 before checks run, but a check with missing required columns does not execute
 its data query.
 
+Levenshtein's `max_distinct_threshold` applies to each evaluated column. If a
+column exceeds the limit, the check returns `ERROR` rather than passing with
+incomplete coverage. The column, limit, and observed lower bound are available
+in `metrics.error_details`, along with any earlier near-match findings.
+Numeric drift also returns `ERROR` when a required column lacks an observable
+baseline or runtime mean; partial metrics identify unevaluated columns and retain
+any drift findings from columns already evaluated.
+
 Plugin authors register a `BaseCheck` subclass in the `datapulse.checks` entry
 point group under the configured check type. Implement `pre_check` and
 `run_check`, and optionally `post_check`; do not override or replace `evaluate`.

@@ -202,6 +202,7 @@ class NumericBaselineDriftCheck(BaseCheck):
         drifted_columns: dict[str, dict[str, Any]] = {}
         evaluated_columns: dict[str, dict[str, Any]] = {}
         columns_without_baseline: list[str] = []
+        unevaluated_columns: dict[str, str] = {}
         drift_events_payload: list[dict[str, Any]] = []
 
         for column_name in self.columns:
@@ -210,6 +211,7 @@ class NumericBaselineDriftCheck(BaseCheck):
             baseline_mean = baseline_means.get(column_name)
             if baseline_mean is None:
                 columns_without_baseline.append(column_name)
+                unevaluated_columns[column_name] = "baseline_mean_unavailable"
                 continue
 
             try:
@@ -243,6 +245,7 @@ class NumericBaselineDriftCheck(BaseCheck):
 
             if observation_count == 0 or raw_observed_mean is None:
                 columns_without_baseline.append(column_name)
+                unevaluated_columns[column_name] = "runtime_mean_unavailable"
                 continue
 
             if isinstance(raw_observed_mean, bool) or not isinstance(
@@ -255,6 +258,7 @@ class NumericBaselineDriftCheck(BaseCheck):
             observed_mean = float(raw_observed_mean)
             if not math.isfinite(observed_mean):
                 columns_without_baseline.append(column_name)
+                unevaluated_columns[column_name] = "runtime_mean_not_finite"
                 continue
 
             relative_drift, is_drifted, drift_reason = self._calculate_drift(
@@ -292,7 +296,8 @@ class NumericBaselineDriftCheck(BaseCheck):
             # That is a data/execution condition, not a configuration one.
             raise CheckExecutionError(
                 "No configured columns have observable runtime values. "
-                "Numeric drift cannot be evaluated."
+                "Numeric drift cannot be evaluated.",
+                details={"unevaluated_columns": unevaluated_columns},
             )
 
         metrics: dict[str, Any] = {
@@ -303,10 +308,20 @@ class NumericBaselineDriftCheck(BaseCheck):
             "drifted_columns": drifted_columns,
             "drifted_column_count": len(drifted_columns),
             "columns_without_baseline": columns_without_baseline,
+            "unevaluated_columns": unevaluated_columns,
             "skipped_column_count": len(columns_without_baseline),
             "total_row_count": total_row_count,
             "drift_events": drift_events_payload,
         }
+
+        if unevaluated_columns:
+            return (
+                CheckStatus.ERROR,
+                ReasonCode.ENGINE_ERROR,
+                "Numeric drift evaluation was incomplete for required columns: "
+                + ", ".join(unevaluated_columns),
+                metrics,
+            )
 
         if not drifted_columns:
             return (
