@@ -13,9 +13,8 @@
 --               BEGIN/COMMIT below and let the driver own commit/rollback.
 --   GUI:        run as a single script, not statement by statement.
 --
--- PER-CONNECTION SETTINGS: none required. SQLite needed PRAGMA foreign_keys and
--- PRAGMA recursive_triggers on every connection; in PostgreSQL, foreign keys are
--- always enforced and there is no REPLACE statement to bypass the append-only triggers.
+-- PER-CONNECTION SETTINGS: none required. PostgreSQL enforces foreign keys on every
+-- connection and has no REPLACE statement to bypass the append-only triggers.
 --
 -- VOCABULARY: status, severity and exit_code mirror datapulse.core.common
 -- (CheckStatus, Severity, ExitCode.to_int()). test_audit_ledger.py fails if they drift.
