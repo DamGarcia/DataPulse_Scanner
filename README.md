@@ -108,6 +108,20 @@ during evaluation. Dataset-dependent `pre_check` validation remains part of each
 check's evaluation. If some checks have no result, the CLI reports their count
 without assuming whether setup or fail-fast stopped the run.
 
+### CLI exit-code contract
+
+The process exit code is the gate outcome: `0` means no blocking failures,
+`1` means one or more CRITICAL checks failed, and `2` means a specification,
+configuration, dataset, engine, ledger, or other run-level error occurred. A
+run-level error takes precedence over a CRITICAL check failure. Warnings and
+non-critical check failures do not block the gate.
+
+The `datapulse-ui` command is a long-lived server rather than a suite-gate
+process. Startup or server errors exit with `2`; individual scan outcomes are
+returned through the UI/API and do not change the server process exit code.
+Reporting and console-output failures are diagnostic only and do not replace
+the exit code already determined for the command.
+
 Not-null, cluster detection, Levenshtein, and pattern anomaly checks can omit
 `columns` to evaluate available columns. Cluster detection and Levenshtein also
 apply their built-in field exclusion policies. Use `exclude_columns` to omit

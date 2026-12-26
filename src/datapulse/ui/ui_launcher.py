@@ -8,7 +8,9 @@ from pathlib import Path
 import typer
 import uvicorn
 from fastapi import FastAPI
+from rich.console import Console
 
+from datapulse.cli.console_output import safe_console_print
 from datapulse.context.runtime_execution_context import SqlExecutionEngine
 from datapulse.context.sources.databricks_source import DatabricksSqlWarehouseAdapter
 from datapulse.context.sources.databricks_target_scope import (
@@ -16,6 +18,7 @@ from datapulse.context.sources.databricks_target_scope import (
 )
 from datapulse.coordinator.scan_validation import ValidatedScanParameters
 from datapulse.core.check_exceptions import CheckConfigurationError
+from datapulse.core.common import ExitCode, exit_code_to_int
 from datapulse.core.registry import DuplicateRegistrationError
 from datapulse.ledger.audit_ledger import AuditLedgerRepository
 from datapulse.ledger.postgres_audit_ledger import (
@@ -44,6 +47,7 @@ app = typer.Typer(
     help="Run the DataPulse Scanner local HTML application.",
     add_completion=False,
 )
+err_console = Console(stderr=True)
 
 
 def _csv_source_systems(
@@ -433,28 +437,25 @@ def serve(
     except CheckConfigurationError as exc:
         raise typer.BadParameter(str(exc)) from exc
 
-    if profile_path is not None:
-        try:
+    try:
+        if profile_path is not None:
             fastapi_app = create_databricks_scanner_app(
                 profile_path=profile_path,
                 postgres_dsn=postgres_dsn,
                 request_id_column=request_id_column,
                 ledger_policy_path=ledger_policy,
             )
-        except DuplicateRegistrationError as exc:
-            raise typer.BadParameter(str(exc)) from exc
-    else:
-        if not target_csv.is_file():
-            raise typer.BadParameter(
-                f"Target CSV does not exist: {target_csv}",
-                param_hint="--target-csv",
-            )
-        if not baseline_csv.is_file():
-            raise typer.BadParameter(
-                f"Comparison CSV does not exist: {baseline_csv}",
-                param_hint="--baseline-csv",
-            )
-        try:
+        else:
+            if not target_csv.is_file():
+                raise typer.BadParameter(
+                    f"Target CSV does not exist: {target_csv}",
+                    param_hint="--target-csv",
+                )
+            if not baseline_csv.is_file():
+                raise typer.BadParameter(
+                    f"Comparison CSV does not exist: {baseline_csv}",
+                    param_hint="--baseline-csv",
+                )
             fastapi_app = create_local_scanner_app(
                 target_csv=target_csv,
                 baseline_csv=baseline_csv,
@@ -462,9 +463,27 @@ def serve(
                 request_id_column=request_id_column,
                 ledger_policy_path=ledger_policy,
             )
-        except DuplicateRegistrationError as exc:
-            raise typer.BadParameter(str(exc)) from exc
-    uvicorn.run(fastapi_app, host=str(parsed_host), port=port)
+    except DuplicateRegistrationError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    except typer.BadParameter:
+        raise
+    except Exception as exc:
+        safe_console_print(
+            err_console,
+            f"[bold red]Scanner startup failed "
+            f"({type(exc).__name__}):[/bold red] {exc}",
+        )
+        raise typer.Exit(code=exit_code_to_int(ExitCode.RUN_ERROR)) from exc
+
+    try:
+        uvicorn.run(fastapi_app, host=str(parsed_host), port=port)
+    except Exception as exc:
+        safe_console_print(
+            err_console,
+            f"[bold red]Scanner server failed "
+            f"({type(exc).__name__}):[/bold red] {exc}",
+        )
+        raise typer.Exit(code=exit_code_to_int(ExitCode.RUN_ERROR)) from exc
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ from pytest import MonkeyPatch
 from typer.testing import CliRunner
 
 from datapulse.presentation.html_report_generator import HtmlReportGenerator
+from datapulse.ui import ui_launcher
 from datapulse.ui.fastapi_app import create_scanner_app
 from datapulse.ui.ui_launcher import app as launcher_app
 from datapulse.ui.ui_launcher import create_local_scanner_app
@@ -75,6 +76,51 @@ def test_ui_launcher_reports_check_type_collisions(
     assert "row_count" in result.output
     assert "conflicting-check" in result.output
     assert "RowCountCheck" in result.output
+
+
+@pytest.mark.parametrize("failure_stage", ["app", "server"])
+def test_ui_server_startup_failure_uses_run_error_exit_code(
+    failure_stage: str,
+    monkeypatch: MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    if failure_stage == "app":
+        monkeypatch.setattr(
+            ui_launcher,
+            "create_local_scanner_app",
+            lambda **_kwargs: (_ for _ in ()).throw(
+                RuntimeError("scanner setup unavailable")
+            ),
+        )
+    else:
+        monkeypatch.setattr(
+            ui_launcher,
+            "create_local_scanner_app",
+            lambda **_kwargs: object(),
+        )
+        monkeypatch.setattr(
+            ui_launcher.uvicorn,
+            "run",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                OSError("server socket unavailable")
+            ),
+        )
+
+    result = CliRunner().invoke(
+        launcher_app,
+        [
+            "--postgres-dsn",
+            "postgresql://localhost/datapulse",
+            "--ledger-policy",
+            str(tmp_path / "ledger.yml"),
+            "--target-csv",
+            str(_UI_FIXTURE_DIR / "target.csv"),
+            "--baseline-csv",
+            str(_UI_FIXTURE_DIR / "baseline.csv"),
+        ],
+    )
+
+    assert result.exit_code == 2
 
 
 class _MemoryLedger:
