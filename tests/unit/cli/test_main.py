@@ -18,7 +18,7 @@ from datapulse.coordinator.runner_coordinator import (
 )
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_result import CheckResult, Run
-from datapulse.core.common import CheckStatus, ReasonCode, Severity
+from datapulse.core.common import CheckStatus, ExitCode, ReasonCode, Severity
 from datapulse.spec.specifications import PluginCheckSpec
 
 cli_main = importlib.import_module("datapulse.cli.main")
@@ -632,3 +632,139 @@ def test_render_run_groups_within_table_scans_under_main_check(
     assert "target relation" in rendered
     assert "approved_dataset" not in rendered
     assert "view_target_dataset" not in rendered
+
+
+def test_run_preserves_gate_status_when_cli_output_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    now = datetime(2026, 12, 17, 14, 0, tzinfo=UTC)
+    passing_check = CheckResult(
+        check_name="quality_gate",
+        check_type="row_count",
+        severity=Severity.CRITICAL,
+        status=CheckStatus.PASSED,
+        reason_code=None,
+        message="Row count is within the configured range.",
+        duration_ms=1,
+    )
+    run = Run.from_results(
+        suite_name="example",
+        dataset_name="data",
+        environment="DEV",
+        catalog="LOCAL",
+        spec_sha256="a" * 64,
+        started_at=now,
+        finished_at=now,
+        results=(passing_check,),
+    )
+    outcome = CoordinatedRunResult(
+        run=run,
+        artifacts=ArtifactWriteSummary(warnings=("HTML report generation failed.",)),
+    )
+    suite = SimpleNamespace(
+        checks=(object(),),
+        dataset=SimpleNamespace(name="data"),
+    )
+    monkeypatch.setattr(cli_main, "load_suite", lambda _path: suite)
+    monkeypatch.setattr(cli_main, "resolve_postgres_dsn", lambda dsn, **_kwargs: dsn)
+    monkeypatch.setattr(
+        cli_main, "PostgresAuditLedgerRepository", lambda _dsn: object()
+    )
+    monkeypatch.setattr(
+        cli_main, "approve_ledger_target", lambda ledger, _path: ledger
+    )
+    monkeypatch.setattr(cli_main, "ExecutionEngine", lambda **_kwargs: object())
+    monkeypatch.setattr(
+        cli_main,
+        "SuiteRunCoordinator",
+        lambda **_kwargs: SimpleNamespace(
+            execute_and_persist=lambda *_args, **_kwargs: outcome
+        ),
+    )
+
+    def fail_output(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("output stream is unavailable")
+
+    monkeypatch.setattr(cli_main.console, "print", fail_output)
+    monkeypatch.setattr(cli_main.err_console, "print", fail_output)
+    suite_path = tmp_path / "suite.yml"
+    suite_path.write_text("placeholder", encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli_main.app,
+        [
+            "run",
+            str(suite_path),
+            "--postgres-dsn",
+            _DSN,
+            "--ledger-policy",
+            str(tmp_path / "ledger.yml"),
+        ],
+    )
+
+    assert run.exit_code is ExitCode.OK
+    assert result.exit_code == 0
+
+
+@pytest.mark.parametrize(
+    ("command", "expected_exit_code"),
+    [
+        ("version", 0),
+        ("valid-dry-run", 0),
+        ("invalid-dry-run", 2),
+    ],
+)
+def test_non_gate_cli_outcomes_keep_exit_codes_when_output_fails(
+    command: str,
+    expected_exit_code: int,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def fail_output(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("output stream is unavailable")
+
+    monkeypatch.setattr(cli_main.console, "print", fail_output)
+    monkeypatch.setattr(cli_main.err_console, "print", fail_output)
+    if command == "version":
+        args = ["version"]
+    else:
+        suite_path = tmp_path / "suite.yml"
+        suite_path.write_text(
+            "malformed: [\n"
+            if command == "invalid-dry-run"
+            else (
+                "name: example\n"
+                "dataset:\n"
+                "  kind: csv\n"
+                "  name: data\n"
+                "  path: missing.csv\n"
+                "  header: true\n"
+                "checks:\n"
+                "  - name: row_count\n"
+                "    type: row_count\n"
+            ),
+            encoding="utf-8",
+        )
+        args = ["run", str(suite_path), "--dry-run"]
+
+    result = CliRunner().invoke(cli_main.app, args)
+
+    assert result.exit_code == expected_exit_code
+
+
+def test_ledger_configuration_error_keeps_run_error_exit_code_when_output_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cli_main, "resolve_postgres_dsn", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        cli_main.err_console,
+        "print",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            OSError("output stream is unavailable")
+        ),
+    )
+
+    result = CliRunner().invoke(cli_main.app, ["ledger", "migrate"])
+
+    assert result.exit_code == 2
