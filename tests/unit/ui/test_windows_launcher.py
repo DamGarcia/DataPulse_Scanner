@@ -40,8 +40,15 @@ def test_main_uses_documents_for_user_configuration(
     assert received["config_directory"] == tmp_path / "Documents" / "DataPulse"
 
 
+@pytest.mark.parametrize(
+    ("configured_column", "expected_column"),
+    [(None, "era_document_id"), ("request_id", "request_id")],
+)
 def test_desktop_uses_per_user_configuration(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    configured_column: str | None,
+    expected_column: str,
 ) -> None:
     profile = tmp_path / "scanner-profile.yml"
     policy = tmp_path / "ledger_target.yml"
@@ -59,13 +66,15 @@ def test_desktop_uses_per_user_configuration(
 
     monkeypatch.setattr(windows_launcher, "create_databricks_scanner_app", create_app)
     monkeypatch.delenv("DATAPULSE_REQUEST_ID_COLUMN", raising=False)
+    if configured_column is not None:
+        monkeypatch.setenv("DATAPULSE_REQUEST_ID_COLUMN", configured_column)
 
     assert windows_launcher.create_desktop_app(tmp_path) is expected
     assert received == {
         "profile_path": profile,
         "ledger_policy_path": policy,
         "postgres_dsn": "test-dsn",
-        "request_id_column": "request_id",
+        "request_id_column": expected_column,
     }
 
 

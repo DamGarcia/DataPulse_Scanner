@@ -16,7 +16,10 @@ import uvicorn
 from fastapi import FastAPI
 
 from datapulse.ledger.postgres_audit_ledger import resolve_postgres_dsn
-from datapulse.ui.ui_launcher import create_databricks_scanner_app
+from datapulse.ui.ui_launcher import (
+    DEFAULT_REQUEST_ID_COLUMN,
+    create_databricks_scanner_app,
+)
 
 
 def create_desktop_app(config_directory: Path) -> FastAPI:
@@ -36,7 +39,9 @@ def create_desktop_app(config_directory: Path) -> FastAPI:
     return create_databricks_scanner_app(
         profile_path=profile,
         postgres_dsn=dsn,
-        request_id_column=os.environ.get("DATAPULSE_REQUEST_ID_COLUMN", "request_id"),
+        request_id_column=os.environ.get(
+            "DATAPULSE_REQUEST_ID_COLUMN", DEFAULT_REQUEST_ID_COLUMN
+        ),
         ledger_policy_path=policy,
     )
 

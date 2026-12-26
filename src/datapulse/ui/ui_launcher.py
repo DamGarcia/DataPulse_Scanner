@@ -48,6 +48,7 @@ app = typer.Typer(
     add_completion=False,
 )
 err_console = Console(stderr=True)
+DEFAULT_REQUEST_ID_COLUMN = "era_document_id"
 
 
 def _csv_source_systems(
@@ -124,7 +125,7 @@ def create_local_scanner_app(
     target_csv: Path,
     baseline_csv: Path,
     postgres_dsn: str | None,
-    request_id_column: str = "request_id",
+    request_id_column: str = DEFAULT_REQUEST_ID_COLUMN,
     audit_ledger_repository: AuditLedgerRepository | None = None,
     ledger_policy_path: Path | None = None,
 ) -> FastAPI:
@@ -236,7 +237,7 @@ def create_databricks_scanner_app(
     *,
     profile_path: Path,
     postgres_dsn: str | None,
-    request_id_column: str = "request_id",
+    request_id_column: str = DEFAULT_REQUEST_ID_COLUMN,
     audit_ledger_repository: AuditLedgerRepository | None = None,
     profile_revision_reader: ProfileRevisionReader | None = None,
     databricks_engine_factory: Callable[[], SqlExecutionEngine] | None = None,
@@ -387,9 +388,9 @@ def serve(
         resolve_path=True,
     ),
     request_id_column: str = typer.Option(
-        "request_id",
+        DEFAULT_REQUEST_ID_COLUMN,
         "--request-id-column",
-        help="Target CSV column containing the numeric request IDs (use test_id for the supplied sample CSV).",
+        help="Column containing numeric request IDs in both datasets (use test_id for the supplied sample CSVs).",
     ),
     baseline_csv: Path = typer.Option(
         Path("stability_result.csv"),

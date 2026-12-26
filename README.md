@@ -42,8 +42,9 @@ who owns profile approval and publication before deploying the scanner.
 The database must already be migrated, and the profile must be activated through
 the trusted release process. The target policy must match both the connection
 settings and the ledger identity. Databricks uses the existing browser-based SSO
-flow. The default request ID column is `request_id`; a provisioned process
-environment may set `DATAPULSE_REQUEST_ID_COLUMN` if needed.
+flow. The default request ID column is `era_document_id`; a provisioned process
+environment may set `DATAPULSE_REQUEST_ID_COLUMN` if needed. Deployments using
+the previous default must set it to `request_id` to preserve their behavior.
 
 To build the prototype on Windows, from a development environment:
 
@@ -79,8 +80,10 @@ out of source control.
 
 Open `http://127.0.0.1:8765`. For the supplied sample files, try MKV
 `MKV-810001`, request ID `110001`, and source system `LIMS`. The sample CSVs use
-`test_id` for numeric IDs; the default UI column is `request_id`. Use
-`--request-id-column` to select the numeric ID column in another CSV. Keep real
+`test_id` for numeric IDs; the default UI column is `era_document_id`. Use
+`--request-id-column` to select the numeric ID column shared by the target and
+comparison datasets. To preserve the previous default, pass
+`--request-id-column request_id`. Keep real
 database credentials in the ignored `.env` file or environment; do not commit them.
 
 After a scan, the UI shows the health report with all executed checks and reported

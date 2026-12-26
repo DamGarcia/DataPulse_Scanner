@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from datapulse.coordinator.scan_validation import validate_scan_parameters
+from datapulse.ui import ui_launcher
 from datapulse.ui.scanner_profile import ScannerProfile, load_scanner_profile
 from datapulse.ui.ui_launcher import (
     _build_databricks_suite,
@@ -130,6 +131,44 @@ def test_databricks_suite_uses_profile_relations_and_scoped_filters(
         "source_system_name",
     ]
     assert suite.checks[1].baseline_table == "stability_result"
+
+
+@pytest.mark.parametrize(
+    ("options", "expected_column"),
+    [({}, "era_document_id"), ({"request_id_column": "request_id"}, "request_id")],
+)
+def test_databricks_app_uses_default_and_explicit_request_id_column(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    options: dict[str, str],
+    expected_column: str,
+) -> None:
+    path = tmp_path / "scanner-profile.yml"
+    path.write_text(_PROFILE, encoding="utf-8")
+    captured: dict[str, Any] = {}
+    monkeypatch.setattr(
+        ui_launcher,
+        "create_scanner_app",
+        lambda **kwargs: captured.update(kwargs) or object(),
+    )
+    create_databricks_scanner_app(
+        profile_path=path,
+        postgres_dsn=None,
+        profile_revision_reader=_ProfileReader(None),
+        **options,
+    )
+    validated = validate_scan_parameters(
+        environment="DEV",
+        mkv_number="MKV-1042",
+        request_ids="1001",
+        source_system_filter=None,
+        automated_run=False,
+    )
+
+    suite = captured["suite_builder"](validated)
+
+    assert suite.dataset.filters[1].column == expected_column
+    assert expected_column in suite.checks[1].dedup_key_fields
 
 
 def test_databricks_source_lookup_uses_profile_adapter(tmp_path: Path) -> None:

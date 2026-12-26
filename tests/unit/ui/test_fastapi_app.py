@@ -123,6 +123,40 @@ def test_ui_server_startup_failure_uses_run_error_exit_code(
     assert result.exit_code == 2
 
 
+@pytest.mark.parametrize("databricks", [False, True])
+@pytest.mark.parametrize(
+    ("option", "expected_column"),
+    [([], "era_document_id"), (["--request-id-column", "request_id"], "request_id")],
+)
+def test_ui_launcher_passes_default_and_explicit_request_id_column(
+    databricks: bool,
+    option: list[str],
+    expected_column: str,
+    monkeypatch: MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    received: dict[str, Any] = {}
+    factory = "create_databricks_scanner_app" if databricks else "create_local_scanner_app"
+    monkeypatch.setattr(
+        ui_launcher, factory, lambda **kwargs: received.update(kwargs) or object()
+    )
+    monkeypatch.setattr(ui_launcher.uvicorn, "run", lambda *_args, **_kwargs: None)
+    args = [
+        "--postgres-dsn", "postgresql://localhost/datapulse",
+        "--ledger-policy", str(tmp_path / "policy.yml"),
+        "--target-csv", str(_UI_FIXTURE_DIR / "target.csv"),
+        "--baseline-csv", str(_UI_FIXTURE_DIR / "baseline.csv"),
+        *option,
+    ]
+    if databricks:
+        args.extend(["--profile", str(tmp_path / "profile.yml")])
+
+    result = CliRunner().invoke(launcher_app, args)
+
+    assert result.exit_code == 0, result.output
+    assert received["request_id_column"] == expected_column
+
+
 class _MemoryLedger:
     def __init__(self) -> None:
         self.runs: list[Any] = []
@@ -245,6 +279,7 @@ def test_local_ui_scopes_scans_and_persists_both_pass_and_fail_results() -> None
         target_csv=_UI_FIXTURE_DIR / "target.csv",
         baseline_csv=_UI_FIXTURE_DIR / "baseline.csv",
         postgres_dsn=None,
+        request_id_column="request_id",
         audit_ledger_repository=ledger,
     )
     with TestClient(app) as client:
@@ -303,6 +338,32 @@ def test_local_ui_scopes_scans_and_persists_both_pass_and_fail_results() -> None
     assert len(ledger.runs) == 2
 
 
+def test_local_ui_scans_with_default_request_id_column(tmp_path: Path) -> None:
+    paths = []
+    for name in ("target.csv", "baseline.csv"):
+        path = tmp_path / name
+        contents = (_UI_FIXTURE_DIR / name).read_text(encoding="utf-8")
+        path.write_text(contents.replace("request_id,", "era_document_id,", 1), encoding="utf-8")
+        paths.append(path)
+    ledger = _MemoryLedger()
+    app = create_local_scanner_app(
+        target_csv=paths[0],
+        baseline_csv=paths[1],
+        postgres_dsn=None,
+        audit_ledger_repository=ledger,
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/scans",
+            json={"environment": "DEV", "mkv_number": "MKV-1042", "request_ids": "1001"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["overall_status"] == "PASSED"
+    assert len(ledger.runs) == 1
+
+
 def test_scan_rejects_manual_report_path() -> None:
     app = create_local_scanner_app(
         target_csv=_UI_FIXTURE_DIR / "target.csv",
@@ -329,6 +390,7 @@ def test_report_failure_reports_that_scan_was_saved(monkeypatch: MonkeyPatch) ->
         target_csv=_UI_FIXTURE_DIR / "target.csv",
         baseline_csv=_UI_FIXTURE_DIR / "baseline.csv",
         postgres_dsn=None,
+        request_id_column="request_id",
         audit_ledger_repository=ledger,
     )
 
