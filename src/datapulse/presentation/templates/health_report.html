@@ -172,6 +172,14 @@
                     <option value="ERROR">Error</option>
                 </select>
             </label>
+            <label class="filter-field" for="finding-severity">Severity
+                <select id="finding-severity">
+                    <option value="">All severities</option>
+                    <option value="INFO">Info</option>
+                    <option value="WARNING">Warning</option>
+                    <option value="CRITICAL">Critical</option>
+                </select>
+            </label>
             <label class="filter-field" for="finding-check">Check
                 <select id="finding-check">
                     <option value="">All checks</option>
@@ -204,7 +212,7 @@
                 <thead><tr><th scope="col">Field</th><th scope="col">Issue</th><th scope="col">Value A</th><th scope="col">Value B / context</th><th scope="col">Details</th><th scope="col">Request IDs</th><th scope="col">Check</th></tr></thead>
                 <tbody>
                 {% for finding in findings %}
-                <tr data-finding data-category="{{ finding.category }}" data-status="{{ finding.check_status }}" data-check="{{ finding.check_index }}" data-field="{{ finding.field }}" data-request-ids="{{ finding.request_ids }}">
+                <tr data-finding data-category="{{ finding.category }}" data-status="{{ finding.check_status }}" data-severity="{{ finding.check_severity }}" data-check="{{ finding.check_index }}" data-field="{{ finding.field }}" data-request-ids="{{ finding.request_ids }}">
                     <td><strong>{{ finding.field }}</strong></td>
                     <td>{{ finding.issue }}</td>
                     <td class="finding-value">{{ finding.value_a }}</td>
@@ -235,7 +243,7 @@
                 <tbody>
                 {% for item in enriched_results %}
                 {% set r = item.result %}
-                <tr id="check-{{ loop.index }}" data-check-result data-status="{{ r.status }}" data-check="{{ loop.index }}">
+                <tr id="check-{{ loop.index }}" data-check-result data-status="{{ r.status }}" data-severity="{{ r.severity }}" data-check="{{ loop.index }}">
                     <td><strong>{{ r.check_name }}</strong></td>
                     <td>{{ r.check_type }}</td>
                     <td><span class="badge">{{ r.severity }}</span></td>
@@ -287,6 +295,7 @@
         const search = document.getElementById("finding-search");
         const category = document.getElementById("finding-category");
         const status = document.getElementById("finding-status");
+        const severity = document.getElementById("finding-severity");
         const check = document.getElementById("finding-check");
         const field = document.getElementById("finding-field");
         const request = document.getElementById("finding-request");
@@ -310,6 +319,7 @@
             rows.forEach((row) => {
                 const match = (!category.value || row.dataset.category === category.value)
                     && (!status.value || row.dataset.status === status.value)
+                    && (!severity.value || row.dataset.severity === severity.value)
                     && (!check.value || row.dataset.check === check.value)
                     && (!field.value || row.dataset.field === field.value)
                     && (!requestId || row.dataset.requestIds.split(",").some((id) => id.trim() === requestId))
@@ -337,6 +347,7 @@
             let visibleChecks = 0;
             checkRows.forEach((row) => {
                 const match = (!status.value || row.dataset.status === status.value)
+                    && (!severity.value || row.dataset.severity === severity.value)
                     && (!check.value || row.dataset.check === check.value)
                     && (!category.value || relatedChecks.has(row.dataset.check))
                     && (!(field.value || requestId) || matchingChecks.has(row.dataset.check))
@@ -351,11 +362,12 @@
         filters.hidden = false;
         search.addEventListener("input", updateFindings);
         request.addEventListener("input", updateFindings);
-        [category, status, check, field].forEach((control) => control.addEventListener("change", updateFindings));
+        [category, status, severity, check, field].forEach((control) => control.addEventListener("change", updateFindings));
         document.getElementById("reset-filters").addEventListener("click", () => {
             search.value = "";
             category.value = "";
             status.value = "";
+            severity.value = "";
             check.value = "";
             field.value = "";
             request.value = "";

@@ -167,6 +167,7 @@ class _Finding:
     check_index: int
     check_name: str
     check_status: str
+    check_severity: str
     field: str
     issue: str
     value_a: str
@@ -206,6 +207,7 @@ def _finding_rows(results: Sequence[CheckResult]) -> list[_Finding]:
                 check_index=index,
                 check_name=result.check_name,
                 check_status=result.status,
+                check_severity=result.severity,
                 field=field,
                 issue=issue,
                 value_a=value_a,

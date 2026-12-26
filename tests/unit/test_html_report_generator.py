@@ -288,6 +288,33 @@ def test_report_displays_categorized_samples_and_preserves_escaping() -> None:
     )
 
 
+def test_report_exposes_status_and_severity_filters_and_check_details() -> None:
+    results = [
+        _result(
+            "critical_failed",
+            "unique_constraint",
+            {"duplicate_count": 2},
+            status="FAILED",
+            severity="CRITICAL",
+        ),
+        _result(
+            "warning_passed",
+            "row_count",
+            {"row_count": 10},
+            status="PASSED",
+            severity="WARNING",
+        ),
+    ]
+
+    report = HtmlReportGenerator("suite", "target").generate(results, 1)
+
+    assert 'id="finding-status"' in report
+    assert 'id="finding-severity"' in report
+    assert 'data-severity="CRITICAL"' in report
+    assert 'data-severity="WARNING"' in report
+    assert "<summary>Raw metrics</summary>" in report
+
+
 def test_empty_report_does_not_claim_success() -> None:
     report = HtmlReportGenerator("suite", "target").generate([], 0)
     assert "No check results available" in report
