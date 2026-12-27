@@ -58,9 +58,9 @@ def test_domain_value_rules_match_reference_anomaly_families():
         "DATE_FORMAT_MIX",
         "TIMESTAMP_PRECISION",
     }.issubset(issue_types)
-    assert next(issue for issue in issues if issue["issue"] == "EMBEDDED_UOM")[
-        "request_ids"
-    ] == ["r-1"]
+    assert next(issue for issue in issues if issue["issue"] == "EMBEDDED_UOM")["request_ids"] == [
+        "r-1"
+    ]
 
 
 def test_domain_rule_spec_builds_dedicated_check():
@@ -130,9 +130,7 @@ def test_domain_rules_use_databricks_relation_quoting():
         describe_rows=[("test_item", "STRING")],
         aggregate={"test_item": " padded "},
     )
-    context = build_runtime_context(
-        spark, "catalog.schema.target_view", dialect="databricks"
-    )
+    context = build_runtime_context(spark, "catalog.schema.target_view", dialect="databricks")
     check = DomainRuleScanCheck()
 
     result = check.evaluate(context)
@@ -144,10 +142,7 @@ def test_domain_rules_use_databricks_relation_quoting():
     )
     assert result.metrics["issue_counts"] == {"WHITESPACE_PAD": 1}
     assert "DESCRIBE `catalog`.`schema`.`target_view`" in spark.executed_queries
-    assert any(
-        "FROM `catalog`.`schema`.`target_view`" in query
-        for query in spark.executed_queries
-    )
+    assert any("FROM `catalog`.`schema`.`target_view`" in query for query in spark.executed_queries)
 
 
 class TestDomainRuleContracts:
@@ -188,9 +183,7 @@ class TestDomainRuleContracts:
 
         assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
         assert result.check_type == "DomainRuleScanCheck"
-        assert result.metrics["baseline_check_status"] == {
-            "uom_comparison": expected_status
-        }
+        assert result.metrics["baseline_check_status"] == {"uom_comparison": expected_status}
 
     def test_domain_findings_are_ordered_and_truncated_independent_of_ratio(self, con):
         create_view(
@@ -239,13 +232,9 @@ class TestDomainRuleContracts:
         def fail_query(self, query):
             raise CheckExecutionError("domain read failed")
 
-        monkeypatch.setattr(
-            QualityGateExecutionContext, "execute_sql_query", fail_query
-        )
+        monkeypatch.setattr(QualityGateExecutionContext, "execute_sql_query", fail_query)
         result = check.evaluate(duckdb_ctx(con))
 
-        assert_check_outcome(
-            result, status=CheckStatus.ERROR, reason_code=ReasonCode.ENGINE_ERROR
-        )
+        assert_check_outcome(result, status=CheckStatus.ERROR, reason_code=ReasonCode.ENGINE_ERROR)
         assert result.metrics["failed_stage"] == "run_check"
         assert "domain read failed" in result.message
