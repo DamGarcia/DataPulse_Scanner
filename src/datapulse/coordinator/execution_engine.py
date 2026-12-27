@@ -1,4 +1,4 @@
-"""DataPulse Execution Engine: Orchestrates the lifecycle of check evaluation, baseline management, and audit ledger recording."""
+"""Orchestrate check evaluation, baseline management, and audit ledger recording."""
 
 from __future__ import annotations
 
@@ -9,10 +9,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
-
-if TYPE_CHECKING:
-    import duckdb
+from typing import Any
 
 from datapulse.context.runtime_execution_context import (
     QualityGateExecutionContext,
@@ -107,9 +104,7 @@ class ExecutionEngine:
         self.baseline_store: BaselineStore | None = baseline_store
         self.audit_ledger: AuditLedgerRepository | None = audit_ledger
         self.baseline_created_by: str = baseline_created_by
-        self.max_execution_seconds = validate_max_execution_seconds(
-            max_execution_seconds
-        )
+        self.max_execution_seconds = validate_max_execution_seconds(max_execution_seconds)
         self.baseline_duckdb_spec = baseline_duckdb_spec
         self.baseline_csv_spec = baseline_csv_spec
         self.baseline_databricks_spec = baseline_databricks_spec
@@ -124,9 +119,7 @@ class ExecutionEngine:
             )
         catalog_clean = catalog.strip()
         if not catalog_clean:
-            raise CheckConfigurationError(
-                "ExecutionEngine catalog must be non-empty."
-            )
+            raise CheckConfigurationError("ExecutionEngine catalog must be non-empty.")
         self.environment = env_upper
         self.catalog = catalog_clean
         self.baseline_update = baseline_update
@@ -170,9 +163,7 @@ class ExecutionEngine:
                     "event": AuditLedgerEvent.BASELINE_LOADED,
                     LogField.DATASET: dataset_name,
                     LogField.FOUND: existing is not None,
-                    LogField.BASELINE_VERSION: (
-                        existing.version if existing is not None else None
-                    ),
+                    LogField.BASELINE_VERSION: (existing.version if existing is not None else None),
                 },
             )
         else:
@@ -186,11 +177,7 @@ class ExecutionEngine:
             catalog=self.catalog,
             source_relation=source_relation,
             created_by=self.run_actor or self.baseline_created_by,
-            version=(
-                existing.version + 1
-                if existing is not None
-                else 1
-            ),
+            version=(existing.version + 1 if existing is not None else 1),
             origin=(
                 BaselineOrigin.EXPLICIT_UPDATE
                 if self.baseline_update
@@ -298,9 +285,7 @@ class ExecutionEngine:
             comparison_version=comparison_version,
             run_actor=self.run_actor if source_relation is not None else None,
             profile_name=self.profile_name if source_relation is not None else None,
-            profile_sha256=(
-                self.profile_sha256 if source_relation is not None else None
-            ),
+            profile_sha256=(self.profile_sha256 if source_relation is not None else None),
             spec_sha256=self._calculate_spec_hash(suite),
             started_at=started_at,
             finished_at=datetime.now(UTC),
@@ -490,9 +475,7 @@ class ExecutionEngine:
                         raise CheckConfigurationError(
                             "Databricks comparison DatasetSpec must pin a source version."
                         )
-                    baseline_loader = self.loader_registry.get_loader(
-                        self.baseline_databricks_spec
-                    )
+                    baseline_loader = self.loader_registry.get_loader(self.baseline_databricks_spec)
                     baseline_loader.register_view(
                         self.baseline_databricks_spec,
                         engine,
@@ -544,9 +527,7 @@ class ExecutionEngine:
                 self.baseline_duckdb_spec is not None
                 and self.baseline_duckdb_spec.table_name is not None
             ):
-                baseline_loader = self.loader_registry.get_loader(
-                    self.baseline_duckdb_spec
-                )
+                baseline_loader = self.loader_registry.get_loader(self.baseline_duckdb_spec)
                 baseline_loader.register_view(
                     self.baseline_duckdb_spec,
                     connection,
@@ -554,9 +535,7 @@ class ExecutionEngine:
                 )
 
             if self.baseline_csv_spec is not None:
-                baseline_loader = self.loader_registry.get_loader(
-                    self.baseline_csv_spec
-                )
+                baseline_loader = self.loader_registry.get_loader(self.baseline_csv_spec)
                 baseline_loader.register_view(
                     self.baseline_csv_spec,
                     connection,
@@ -575,7 +554,6 @@ class ExecutionEngine:
         except Exception:
             connection.close()
             raise
-
 
     def _evaluate_spec(
         self,
@@ -640,8 +618,7 @@ class ExecutionEngine:
             BaseCheck.validate_lifecycle(type(check))
             if getattr(check.evaluate, "__func__", None) is not BaseCheck.evaluate:
                 raise TypeError(
-                    f"{type(check).__name__} must not replace BaseCheck.evaluate on "
-                    "an instance."
+                    f"{type(check).__name__} must not replace BaseCheck.evaluate on an instance."
                 )
             if isinstance(check_spec, PluginCheckSpec):
                 BaseCheck._bind_plugin_column_selection(check, check_spec)
@@ -660,9 +637,7 @@ class ExecutionEngine:
                 severity=check_spec.severity,
                 status=CheckStatus.ERROR,
                 reason_code=reason,
-                message=sanitize_text(
-                    f"Failed to instantiate check {check_name!r}: {exc}"
-                ),
+                message=sanitize_text(f"Failed to instantiate check {check_name!r}: {exc}"),
                 metrics={"exception_type": type(exc).__name__},
                 duration_ms=0,
             )
@@ -683,18 +658,14 @@ class ExecutionEngine:
         )
         view_name: str = f"view_{target_spec.name}"
         results: list[CheckResult] = []
-        connection, context = self._open_initialized_connection(
-            suite, target_spec, view_name
-        )
+        connection, context = self._open_initialized_connection(suite, target_spec, view_name)
 
         try:
             evaluators_by_check: list[list[BaseCheck]] = []
             construction_errors: list[CheckResult] = []
             for idx, spec in enumerate(suite.checks):
                 evaluators: list[BaseCheck] = []
-                for _, scan_name, scan_role, relation in self._scan_contexts(
-                    spec, context
-                ):
+                for _, scan_name, scan_role, relation in self._scan_contexts(spec, context):
                     evaluator_or_error = self._instantiate_spec(
                         spec,
                         check_classes[idx],
@@ -810,9 +781,7 @@ class ExecutionEngine:
         fail_fast: bool = False,
     ) -> Run:
         """Execute a suite, materialize drift events, and atomically persist to the ledger."""
-        target_spec: BaseDatasetSpec = (
-            dataset_spec if dataset_spec is not None else suite.dataset
-        )
+        target_spec: BaseDatasetSpec = dataset_spec if dataset_spec is not None else suite.dataset
         resolution_issues = self.registry.validate_specs(suite.checks)
         if resolution_issues:
             return self._record_setup_error_run(
@@ -821,9 +790,7 @@ class ExecutionEngine:
                 self._resolution_issue_results(suite, resolution_issues),
                 started_at=datetime.now(UTC),
             )
-        resolved_check_classes = tuple(
-            self.registry.resolve(spec.type) for spec in suite.checks
-        )
+        resolved_check_classes = tuple(self.registry.resolve(spec.type) for spec in suite.checks)
 
         if isinstance(target_spec, DatabricksDatasetSpec):
             if not self.profile_name or not self.profile_sha256:
@@ -838,10 +805,10 @@ class ExecutionEngine:
                         self.baseline_databricks_spec,
                         pin_engine,
                     )
-                if any(
-                    isinstance(check, CrossTableComparisonCheckSpec)
-                    for check in suite.checks
-                ) and self.baseline_databricks_spec is None:
+                if (
+                    any(isinstance(check, CrossTableComparisonCheckSpec) for check in suite.checks)
+                    and self.baseline_databricks_spec is None
+                ):
                     raise CheckConfigurationError(
                         "Databricks cross-table checks require an approved comparison relation."
                     )
@@ -863,9 +830,7 @@ class ExecutionEngine:
                     "Databricks Validation Runs require the approved profile SHA-256."
                 )
             if not self.profile_name:
-                raise CheckConfigurationError(
-                    "Databricks Validation Runs require a profile name."
-                )
+                raise CheckConfigurationError("Databricks Validation Runs require a profile name.")
             source_relation = (
                 f"{target_spec.catalog}.{target_spec.schema_name}.{target_spec.table_name}"
             )
@@ -890,9 +855,7 @@ class ExecutionEngine:
             baseline_target_spec = target_spec.model_copy(
                 update={"columns": None, "filters": (), "sample_size": None}
             )
-            baseline_suite = suite.model_copy(
-                update={"dataset": baseline_target_spec}
-            )
+            baseline_suite = suite.model_copy(update={"dataset": baseline_target_spec})
         init_con, init_ctx = self._open_initialized_connection(
             baseline_suite, baseline_target_spec, view_name
         )
@@ -940,17 +903,13 @@ class ExecutionEngine:
                 catalog=self.catalog,
                 source_relation=source_relation,
                 source_version=(
-                    target_spec.version
-                    if isinstance(target_spec, DatabricksDatasetSpec)
-                    else None
+                    target_spec.version if isinstance(target_spec, DatabricksDatasetSpec) else None
                 ),
                 comparison_relation=comparison_relation,
                 comparison_version=comparison_version,
                 run_actor=self.run_actor if source_relation is not None else None,
                 profile_name=self.profile_name if source_relation is not None else None,
-                profile_sha256=(
-                    self.profile_sha256 if source_relation is not None else None
-                ),
+                profile_sha256=(self.profile_sha256 if source_relation is not None else None),
                 spec_sha256=spec_hash,
                 started_at=started_at if attempt == 0 else init_started_at,
                 finished_at=finished_at,

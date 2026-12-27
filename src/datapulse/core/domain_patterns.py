@@ -218,3 +218,4 @@ def detect_date_format(value: str) -> str | None:
     for format_name, pattern in DATE_FORMAT_PATTERNS.items():
         if pattern.fullmatch(candidate):
             return format_name
+    return None

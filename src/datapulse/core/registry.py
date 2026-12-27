@@ -65,10 +65,11 @@ class BaseRegistry(Generic[K, V]):
         try:
             discovered = importlib.metadata.entry_points().select(group=group)
             discovered_names: set[str] = set()
-            sources = {
-                str(key): f"built-in {handler!r}"
-                for key, handler in self._registry.items()
-            } if reject_duplicates else {}
+            sources = (
+                {str(key): f"built-in {handler!r}" for key, handler in self._registry.items()}
+                if reject_duplicates
+                else {}
+            )
             for entry_point in discovered:
                 key = entry_point.name
                 if reject_duplicates:
@@ -149,12 +150,8 @@ class BaseRegistry(Generic[K, V]):
             )
         )
 
-    def _plugin_failures_for(
-        self, key: str
-    ) -> tuple[PluginRegistrationFailure, ...]:
+    def _plugin_failures_for(self, key: str) -> tuple[PluginRegistrationFailure, ...]:
         return tuple(self._plugin_failures.get(key, ()))
 
-    def _plugin_discovery_failure_for(
-        self, group: str
-    ) -> PluginRegistrationFailure | None:
+    def _plugin_discovery_failure_for(self, group: str) -> PluginRegistrationFailure | None:
         return self._plugin_discovery_failures.get(group)

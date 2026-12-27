@@ -64,9 +64,7 @@ class BaseCheck(ABC):
         self._name = stripped
         self._severity = severity
         self._logger = logging.getLogger(self.__class__.__name__)
-        self._plugin_column_selection: tuple[
-            tuple[str, ...] | None, tuple[str, ...]
-        ] | None = None
+        self._plugin_column_selection: tuple[tuple[str, ...] | None, tuple[str, ...]] | None = None
 
     @property
     def name(self) -> str:
@@ -93,9 +91,7 @@ class BaseCheck(ABC):
         """Reject unexpected keyword arguments passed via runtime_deps."""
         unexpected = sorted(set(runtime_deps) - allowed_keys)
         if unexpected:
-            raise TypeError(
-                f"{cls.__name__}.from_spec() got unexpected runtime_deps: {unexpected}"
-            )
+            raise TypeError(f"{cls.__name__}.from_spec() got unexpected runtime_deps: {unexpected}")
 
     @classmethod
     def from_spec(
@@ -115,8 +111,7 @@ class BaseCheck(ABC):
         collisions = cls._RESERVED_PLUGIN_KEYS & spec.params.keys()
         if collisions:
             raise ValueError(
-                f"Plugin check {spec.name!r} params use reserved keys: "
-                f"{sorted(collisions)}"
+                f"Plugin check {spec.name!r} params use reserved keys: {sorted(collisions)}"
             )
 
         check = cls(
@@ -141,8 +136,7 @@ class BaseCheck(ABC):
         """Validate and normalize the tuple returned by `run_check()`."""
         if not isinstance(raw_output, tuple) or len(raw_output) != 4:
             raise CheckResultError(
-                "run_check() must return a 4-tuple of "
-                "(status, reason_code, message, metrics)."
+                "run_check() must return a 4-tuple of (status, reason_code, message, metrics)."
             )
 
         status, reason_code, message, raw_metrics = raw_output
@@ -172,13 +166,11 @@ class BaseCheck(ABC):
             normalized_metrics: dict[str, Any] = {}
         elif isinstance(raw_metrics, Mapping):
             normalized_metrics = {
-                sanitize_text(str(k), max_len=256): to_json_value(v)
-                for k, v in raw_metrics.items()
+                sanitize_text(str(k), max_len=256): to_json_value(v) for k, v in raw_metrics.items()
             }
         else:
             raise CheckResultError(
-                f"run_check() metrics must be a Mapping or None, "
-                f"got {type(raw_metrics).__name__}."
+                f"run_check() metrics must be a Mapping or None, got {type(raw_metrics).__name__}."
             )
 
         return status, reason_code, message, normalized_metrics
@@ -188,8 +180,7 @@ class BaseCheck(ABC):
         """Ensure `post_check()` returns a valid `CheckResult` instance."""
         if not isinstance(enriched, CheckResult):
             raise CheckResultError(
-                f"post_check() must return a CheckResult instance, "
-                f"got {type(enriched).__name__}."
+                f"post_check() must return a CheckResult instance, got {type(enriched).__name__}."
             )
         return enriched
 
@@ -326,9 +317,7 @@ class BaseCheck(ABC):
         stage_start = time.perf_counter()
         try:
             raw_output = self.run_check(context)
-            status, reason_code, message, run_summary = self._validate_run_output(
-                raw_output
-            )
+            status, reason_code, message, run_summary = self._validate_run_output(raw_output)
         except Exception as exc:
             stage_timings_ms["run_check"] = self._elapsed_ms(stage_start)
             return self._error_result(

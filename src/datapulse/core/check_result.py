@@ -157,9 +157,7 @@ class Run(BaseModel):
     comparison_version: Annotated[StrictInt, Field(ge=0)] | None = None
     run_actor: str | None = None
     profile_name: str | None = None
-    profile_sha256: Annotated[
-        str, StringConstraints(pattern=r"^[0-9a-f]{64}$")
-    ] | None = None
+    profile_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
     spec_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
     started_at: UtcDatetime
     finished_at: UtcDatetime

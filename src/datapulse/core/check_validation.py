@@ -21,9 +21,7 @@ def normalize_column_selection(columns: Sequence[str]) -> tuple[str, ...]:
 def validate_non_negative_int(value: int, *, field_name: str) -> int:
     """Validate that an integer check parameter is non-negative."""
     if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError(
-            f"{field_name} must be an integer, got {type(value).__name__}."
-        )
+        raise ValueError(f"{field_name} must be an integer, got {type(value).__name__}.")
     if value < 0:
         raise ValueError(f"{field_name} must be non-negative.")
     return value

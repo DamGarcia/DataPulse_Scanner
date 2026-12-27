@@ -99,9 +99,7 @@ def build_first_run_baseline(
     column_types = context.get_column_types()
 
     if not column_types:
-        raise CheckExecutionError(
-            "Cannot create a baseline from a dataset with no columns."
-        )
+        raise CheckExecutionError("Cannot create a baseline from a dataset with no columns.")
 
     plan: list[tuple[str, str, dict[str, str]]] = [
         (name, dtype, _stat_expressions(_kind(dtype), quote_column(name)))
@@ -113,10 +111,12 @@ def build_first_run_baseline(
         select_parts.extend(f"{expr} AS s{i}_{stat}" for stat, expr in exprs.items())
 
     # Single pass: N columns x M statistics in one scan, not N*M scans.
-    frame = context.execute_sql_query(
+    rows = context.execute_sql_query(
         f"SELECT {', '.join(select_parts)} FROM {context.format_relation()}"
     )
-    row = frame.iloc[0]
+    if not rows:
+        raise CheckValidationError("Cannot create a baseline from an empty dataset.")
+    row = rows[0]
     row_count = int(row["row_count"])
     if row_count == 0:
         raise CheckValidationError("Cannot create a baseline from an empty dataset.")

@@ -17,9 +17,7 @@ Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*$
 ColumnName = Annotated[str, StringConstraints(min_length=1)]
 QualifiedTableName = Annotated[
     str,
-    StringConstraints(
-        pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*){0,2}$"
-    ),
+    StringConstraints(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*){0,2}$"),
 ]
 
 
@@ -87,18 +85,12 @@ class ReasonCode(StrEnum):
     COLUMN_MISSING = "COLUMN_MISSING"
 
     # Text, Pattern, and Reference Consistency:
-    UNAPPROVED_VALUE_FOUND = (
-        "UNAPPROVED_VALUE_FOUND"  # Cross-table reference check failure
-    )
+    UNAPPROVED_VALUE_FOUND = "UNAPPROVED_VALUE_FOUND"  # Cross-table reference check failure
     SPELLING_CLUSTERS_DETECTED = (
         "SPELLING_CLUSTERS_DETECTED"  # Punctuation/case clustering variations
     )
-    TYPOGRAPHICAL_NEAR_MATCH = (
-        "TYPOGRAPHICAL_NEAR_MATCH"  # Pairwise Levenshtein distance flags
-    )
-    PATTERN_ANOMALIES_FOUND = (
-        "PATTERN_ANOMALIES_FOUND"  # Formatting/special character exceptions
-    )
+    TYPOGRAPHICAL_NEAR_MATCH = "TYPOGRAPHICAL_NEAR_MATCH"  # Pairwise Levenshtein distance flags
+    PATTERN_ANOMALIES_FOUND = "PATTERN_ANOMALIES_FOUND"  # Formatting/special character exceptions
 
     # -------------------------------------------------------------------------
     # ERROR: Configuration, Plugin, and Execution Failures (Operational/System Errors)

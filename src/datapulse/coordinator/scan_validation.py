@@ -128,15 +128,13 @@ def validate_environment(environment: str) -> TargetEnvironment:
             details={"field": "environment"},
         )
     env_upper = environment.strip().upper()
-    if (
-        env_upper not in VALID_ENVIRONMENTS
-        or env_upper not in ENVIRONMENT_PROMOTION_CHAIN
-    ):
+    if env_upper not in VALID_ENVIRONMENTS or env_upper not in ENVIRONMENT_PROMOTION_CHAIN:
         raise CheckValidationError(
-            f"Unsupported environment '{environment}'. Expected one of {sorted(VALID_ENVIRONMENTS)}.",
+            f"Unsupported environment '{environment}'. "
+            f"Expected one of {sorted(VALID_ENVIRONMENTS)}.",
             details={"field": "environment"},
         )
-    return env_upper  # type: ignore[return-value]
+    return env_upper
 
 
 def validate_source_system_filter(
@@ -144,7 +142,7 @@ def validate_source_system_filter(
     *,
     allowed_values: Sequence[str] | None = None,
 ) -> str | None:
-    """Validate optional/selected source_system_filter against dataset distinct values."""
+    """Validate the source-system filter against dataset values."""
     if source_system_filter is None:
         return None
     if not isinstance(source_system_filter, str):
@@ -160,13 +158,12 @@ def validate_source_system_filter(
         )
     if allowed_values is not None:
         allowed_set = {
-            item.strip()
-            for item in allowed_values
-            if isinstance(item, str) and item.strip()
+            item.strip() for item in allowed_values if isinstance(item, str) and item.strip()
         }
         if cleaned not in allowed_set:
             raise CheckValidationError(
-                "source_system_filter must match a distinct value available for the selected environment.",
+                "source_system_filter must match a distinct value available "
+                "for the selected environment.",
                 details={"field": "source_system_filter"},
             )
     return cleaned
@@ -182,13 +179,10 @@ def validate_automated_runner_auth(
     """Fail fast before execution when an automated run lacks approved non-interactive auth."""
     if not automated_run:
         return
-    if (
-        not auth_approved
-        or not has_non_interactive_credentials
-        or engine_factory is None
-    ):
+    if not auth_approved or not has_non_interactive_credentials or engine_factory is None:
         raise CheckConfigurationError(
-            "Automated runner execution requires approved non-interactive credentials and an engine factory."
+            "Automated runner execution requires approved non-interactive "
+            "credentials and an engine factory."
         )
 
 
