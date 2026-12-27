@@ -8,8 +8,8 @@ from uuid import uuid4
 
 import pytest
 
-from datapulse.coordinator import execution_engine as ee_mod
-from datapulse.coordinator.execution_engine import (
+from datapulse.coordinator import check_execution_engine as ee_mod
+from datapulse.coordinator.check_execution_engine import (
     _MAX_BASELINE_CONFLICT_RETRIES,
     ExecutionEngine,
 )

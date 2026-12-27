@@ -3,7 +3,8 @@
 Provides:
     - Fresh in-memory DuckDB connections with guaranteed cleanup after each test.
     - A default Severity enum member for reusable check configuration.
-    - A deterministic CSV fixture containing representative dataset rows and an intentional NULL value.
+    - A deterministic CSV fixture containing representative rows
+      and an intentional NULL value.
     - Temporary CSV file creation with UTF-8 encoding and automatic temporary-directory cleanup.
 """
 
@@ -42,10 +43,7 @@ def sample_csv_path(tmp_path: Path) -> Path:
     csv_file = tmp_path / "l3_ocr_batch.csv"
     # Include clean rows and a deliberate NULL to test threshold boundaries
     csv_content = (
-        "batch_id,patient_code,confidence_score\n"
-        "101,PT-001,0.99\n"
-        "102,PT-002,0.95\n"
-        "103,,0.88\n"
+        "batch_id,patient_code,confidence_score\n101,PT-001,0.99\n102,PT-002,0.95\n103,,0.88\n"
     )
     csv_file.write_text(csv_content, encoding="utf-8")
     return csv_file

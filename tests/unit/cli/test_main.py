@@ -49,18 +49,13 @@ class _Ledger:
     def set_ledger_identity(self, ledger_id: str) -> None:
         self.events.append(f"set:{ledger_id}")
 
-    def activate_scanner_profile(
-        self, _name: str, _digest: str, _revision: str
-    ) -> None:
+    def activate_scanner_profile(self, _name: str, _digest: str, _revision: str) -> None:
         self.events.append("activate")
 
 
 def _write_policy(path: Path) -> None:
     path.write_text(
-        "ledger_id: shared-prod\n"
-        "host: ledger.example.com\n"
-        "port: 5432\n"
-        "database: datapulse\n",
+        "ledger_id: shared-prod\nhost: ledger.example.com\nport: 5432\ndatabase: datapulse\n",
         encoding="utf-8",
     )
 
@@ -248,9 +243,7 @@ def test_dry_run_does_not_require_ledger_approval(
     monkeypatch.setattr(
         cli_main,
         "load_suite",
-        lambda _path: SimpleNamespace(
-            name="test", checks=(), dataset=SimpleNamespace(name="data")
-        ),
+        lambda _path: SimpleNamespace(name="test", checks=(), dataset=SimpleNamespace(name="data")),
     )
     input_path = tmp_path / "input.yml"
     input_path.write_text("placeholder", encoding="utf-8")
@@ -270,8 +263,7 @@ def test_dry_run_reports_check_type_collisions(
         encoding="utf-8",
     )
     (metadata / "entry_points.txt").write_text(
-        "[datapulse.checks]\n"
-        "row_count = datapulse.checks.builtin_checks:RowCountCheck\n",
+        "[datapulse.checks]\nrow_count = datapulse.checks.builtin_checks:RowCountCheck\n",
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
@@ -441,9 +433,7 @@ def test_run_reports_missing_results_without_claiming_fail_fast_on_setup_error(
     recorded: list[Run] = []
 
     class Ledger:
-        def record_validation_run(
-            self, run: Run, *, new_baseline: object = None
-        ) -> None:
+        def record_validation_run(self, run: Run, *, new_baseline: object = None) -> None:
             assert new_baseline is None
             recorded.append(run)
 
@@ -534,9 +524,7 @@ def test_run_counts_grouped_scan_results_as_one_check(
     monkeypatch.setattr(
         cli_main,
         "load_suite",
-        lambda _path: SimpleNamespace(
-            checks=(object(), object()), dataset=SimpleNamespace()
-        ),
+        lambda _path: SimpleNamespace(checks=(object(), object()), dataset=SimpleNamespace()),
     )
     monkeypatch.setattr(cli_main, "PostgresAuditLedgerRepository", lambda _dsn: object())
     monkeypatch.setattr(cli_main, "approve_ledger_target", lambda repo, _path: repo)
@@ -668,19 +656,13 @@ def test_run_preserves_gate_status_when_cli_output_fails(
     )
     monkeypatch.setattr(cli_main, "load_suite", lambda _path: suite)
     monkeypatch.setattr(cli_main, "resolve_postgres_dsn", lambda dsn, **_kwargs: dsn)
-    monkeypatch.setattr(
-        cli_main, "PostgresAuditLedgerRepository", lambda _dsn: object()
-    )
-    monkeypatch.setattr(
-        cli_main, "approve_ledger_target", lambda ledger, _path: ledger
-    )
+    monkeypatch.setattr(cli_main, "PostgresAuditLedgerRepository", lambda _dsn: object())
+    monkeypatch.setattr(cli_main, "approve_ledger_target", lambda ledger, _path: ledger)
     monkeypatch.setattr(cli_main, "ExecutionEngine", lambda **_kwargs: object())
     monkeypatch.setattr(
         cli_main,
         "SuiteRunCoordinator",
-        lambda **_kwargs: SimpleNamespace(
-            execute_and_persist=lambda *_args, **_kwargs: outcome
-        ),
+        lambda **_kwargs: SimpleNamespace(execute_and_persist=lambda *_args, **_kwargs: outcome),
     )
 
     def fail_output(*_args: Any, **_kwargs: Any) -> None:
@@ -760,9 +742,7 @@ def test_ledger_configuration_error_keeps_run_error_exit_code_when_output_fails(
     monkeypatch.setattr(
         cli_main.err_console,
         "print",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            OSError("output stream is unavailable")
-        ),
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("output stream is unavailable")),
     )
 
     result = CliRunner().invoke(cli_main.app, ["ledger", "migrate"])

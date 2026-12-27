@@ -23,7 +23,7 @@ from datapulse.context.sources.duckdb_source import (
     SqlAuthorTrustLevel,
     SqlExecutionPolicy,
 )
-from datapulse.coordinator.execution_engine import ExecutionEngine
+from datapulse.coordinator.check_execution_engine import ExecutionEngine
 from datapulse.coordinator.runner_coordinator import (
     CoordinatedRunResult,
     SuiteRunCoordinator,

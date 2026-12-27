@@ -71,7 +71,7 @@ _WITHIN_TABLE_SCAN_TYPES = (
 )
 
 
-class ExecutionEngine:
+class CheckExecutionEngine:
     """Core orchestration engine dispatching BaseCheck evaluators across their lifecycle."""
 
     def __init__(
@@ -955,3 +955,6 @@ class ExecutionEngine:
                 is_new_baseline = False
 
         raise RuntimeError("Exceeded baseline conflict retries while recording run.")
+
+
+ExecutionEngine = CheckExecutionEngine

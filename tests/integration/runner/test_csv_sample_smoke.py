@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from datapulse.coordinator.execution_engine import ExecutionEngine
+from datapulse.coordinator.check_execution_engine import ExecutionEngine
 from datapulse.coordinator.runner_coordinator import SuiteRunCoordinator
 from datapulse.core.check_result import Run
 from datapulse.core.common import CheckStatus

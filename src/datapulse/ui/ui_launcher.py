@@ -131,7 +131,7 @@ def create_local_scanner_app(
     ledger_policy_path: Path | None = None,
 ) -> FastAPI:
     """Create a FastAPI application for local CSV scanner runs."""
-    from datapulse.coordinator.execution_engine import ExecutionEngine
+    from datapulse.coordinator.check_execution_engine import ExecutionEngine
     from datapulse.coordinator.runner_coordinator import SuiteRunCoordinator
     from datapulse.core.sql_utils import validate_sql_identifier
 
@@ -243,7 +243,7 @@ def create_databricks_scanner_app(
     ledger_policy_path: Path | None = None,
 ) -> FastAPI:
     """Create a FastAPI application for Databricks-backed scanner runs."""
-    from datapulse.coordinator.execution_engine import ExecutionEngine
+    from datapulse.coordinator.check_execution_engine import ExecutionEngine
     from datapulse.coordinator.runner_coordinator import SuiteRunCoordinator
     from datapulse.core.sql_utils import validate_sql_identifier
 

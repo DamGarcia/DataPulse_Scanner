@@ -16,8 +16,8 @@ from datapulse.context.sources.duckdb_source import (
     DatabaseProvenancePolicy,
     SqlExecutionPolicy,
 )
-from datapulse.coordinator import execution_engine as ee_mod
-from datapulse.coordinator.execution_engine import ExecutionEngine
+from datapulse.coordinator import check_execution_engine as ee_mod
+from datapulse.coordinator.check_execution_engine import ExecutionEngine
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import CheckValidationError
 from datapulse.core.check_result import CheckResult

@@ -137,7 +137,7 @@ def verify_bundle() -> None:
     import importlib
     import importlib.util
 
-    from datapulse.coordinator.execution_engine import ExecutionEngine
+    from datapulse.coordinator.check_execution_engine import ExecutionEngine
     from datapulse.presentation.html_report_generator import HtmlReportGenerator
 
     if getattr(sys, "frozen", False) and importlib.util.find_spec("duckdb") is not None:

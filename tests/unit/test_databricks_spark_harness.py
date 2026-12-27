@@ -6,7 +6,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-import pandas as pd
 import pytest
 
 from datapulse.context.runtime_execution_context import (
@@ -24,8 +23,10 @@ from datapulse.core.domain_patterns import (
 from datapulse.spec.specifications import SuiteSpec
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
+
 
 class FakeSparkDataFrame:
     """Test double mimicking a PySpark DataFrame for adapter and proxy tests."""
@@ -36,12 +37,11 @@ class FakeSparkDataFrame:
         columns: list[str] | None = None,
         *,
         fail_on_collect: Exception | None = None,
-        fail_on_pandas: Exception | None = None,
     ) -> None:
         self._rows = rows
         self._columns = columns
         self._fail_on_collect = fail_on_collect
-        self._fail_on_pandas = fail_on_pandas
+        self.columns = columns or []
 
     def take(self, n: int) -> list[tuple[Any, ...]]:
         """Return up to ``n`` rows."""
@@ -54,12 +54,6 @@ class FakeSparkDataFrame:
         if self._fail_on_collect is not None:
             raise self._fail_on_collect
         return list(self._rows)
-
-    def toPandas(self) -> pd.DataFrame:  # noqa: N802 - mirrors PySpark DataFrame API
-        """Convert rows to a pandas DataFrame."""
-        if self._fail_on_pandas is not None:
-            raise self._fail_on_pandas
-        return pd.DataFrame(self._rows, columns=self._columns)
 
 
 @dataclass
@@ -142,10 +136,6 @@ def test_databricks_spark_adapter_satisfies_protocol_and_cursor_contract(
     assert cursor.fetchone() == (1, "10 mg")
     assert cursor.fetchall() == [(1, "10 mg"), (2, "25 mg")]
 
-    df = cursor.df()
-    assert list(df.columns) == ["id", "dose"]
-    assert df["id"].tolist() == [1, 2]
-
 
 def test_spark_cursor_proxy_empty_result_fetchone_is_none() -> None:
     """``_SparkCursorProxy.fetchone()`` returns ``None`` when no rows are returned."""
@@ -190,10 +180,7 @@ def test_databricks_sql_cast_and_date_expressions(
     """Databricks SQL helpers emit ``STRING`` casts and ``try_to_date(..., 'MM/dd/yyyy')``."""
     ctx = spark_harness.build_context()
     assert ctx.sql_cast_string("raw_col") == "CAST(raw_col AS STRING)"
-    assert (
-        ctx.sql_valid_mdy_date("date_col")
-        == "try_to_date(date_col, 'dd/MM/yyyy') IS NOT NULL"
-    )
+    assert ctx.sql_valid_mdy_date("date_col") == "try_to_date(date_col, 'dd/MM/yyyy') IS NOT NULL"
 
 
 @pytest.mark.parametrize(

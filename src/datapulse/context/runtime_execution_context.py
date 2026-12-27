@@ -75,7 +75,7 @@ def _describe_data_rows(rows: list[Any]) -> list[Any]:
 
 
 @dataclass(frozen=True)
-class QualityGateExecutionContext:
+class RuntimeExecutionContext:
     """Runtime resources and relation bindings for a single validation run."""
 
     engine: SqlExecutionEngine
@@ -302,7 +302,7 @@ class QualityGateExecutionContext:
         target_path: str,
         dialect: EngineDialect = "duckdb",
         approved_relation: str | None = None,
-    ) -> QualityGateExecutionContext:
+    ) -> RuntimeExecutionContext:
         """Initialize a local DuckDB or distributed Databricks context."""
         if not isinstance(connection, SqlExecutionEngine):
             raise CheckConfigurationError(
@@ -317,3 +317,6 @@ class QualityGateExecutionContext:
             dialect=dialect,
             approved_relation=approved_relation,
         )
+
+
+QualityGateExecutionContext = RuntimeExecutionContext

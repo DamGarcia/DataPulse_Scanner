@@ -109,9 +109,7 @@ def test_indicator_thresholds(count: int, level: str) -> None:
         {"columns_evaluated": ["x"], "cluster_count": count},
     )
     indicator = next(
-        item
-        for item in _health_indicators([result])
-        if item.label == "Inconsistency Clusters"
+        item for item in _health_indicators([result]) if item.label == "Inconsistency Clusters"
     )
     assert indicator.level == level
 
@@ -130,9 +128,7 @@ def test_missing_or_invalid_metrics_are_not_reported_as_clean() -> None:
         ),
     ]
     indicator = next(
-        item
-        for item in _health_indicators(results)
-        if item.label == "Inconsistency Clusters"
+        item for item in _health_indicators(results) if item.label == "Inconsistency Clusters"
     )
     assert not indicator.assessed
     assert indicator.level == "unavailable"
@@ -332,9 +328,7 @@ def test_report_recognizes_executed_check_class_names() -> None:
             "field_results": [
                 {
                     "field": "name",
-                    "details": {
-                        "fuzzy": [{"unapproved": "ABC", "approved_match": "ABD"}]
-                    },
+                    "details": {"fuzzy": [{"unapproved": "ABC", "approved_match": "ABD"}]},
                 }
             ],
         },

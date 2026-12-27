@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from datapulse.coordinator.execution_engine import ExecutionEngine
+from datapulse.coordinator.check_execution_engine import CheckExecutionEngine
 from datapulse.core.check_result import Run
 from datapulse.ledger.audit_ledger import AuditLedgerRepository
 from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
@@ -32,11 +32,11 @@ class CoordinatedRunResult:
 
 
 class SuiteRunCoordinator:
-    """Coordinates ExecutionEngine, an audit-ledger repository, and report writers."""
+    """Coordinates CheckExecutionEngine, an audit-ledger repository, and report writers."""
 
     def __init__(
         self,
-        engine: ExecutionEngine | None = None,
+        engine: CheckExecutionEngine | None = None,
         audit_ledger: AuditLedgerRepository | None = None,
         *,
         postgres_dsn: str | None = None,
@@ -53,7 +53,7 @@ class SuiteRunCoordinator:
             )
         self.ledger = audit_ledger
         if engine is None:
-            self.engine = ExecutionEngine(audit_ledger=self.ledger)
+            self.engine = CheckExecutionEngine(audit_ledger=self.ledger)
         else:
             self.engine = engine
             self.engine.audit_ledger = self.ledger
