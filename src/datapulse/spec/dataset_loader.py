@@ -57,7 +57,8 @@ class CsvDatasetLoader(BaseDatasetLoader):
             )
         if not isinstance(con, duckdb.DuckDBPyConnection):
             raise TypeError(
-                f"{type(self).__name__} expects duckdb.DuckDBPyConnection, got {type(con).__name__}."
+                f"{type(self).__name__} expects duckdb.DuckDBPyConnection, "
+                f"got {type(con).__name__}."
             )
         source = CsvDatasetSource.from_spec(spec, **self.loader_kwargs)
         source.register_view(con, view_name)
@@ -80,14 +81,15 @@ class DuckDBDatasetLoader(BaseDatasetLoader):
             )
         if not isinstance(con, duckdb.DuckDBPyConnection):
             raise TypeError(
-                f"{type(self).__name__} expects duckdb.DuckDBPyConnection, got {type(con).__name__}."
+                f"{type(self).__name__} expects duckdb.DuckDBPyConnection, "
+                f"got {type(con).__name__}."
             )
         source = DuckDBDatasetSource.from_spec(spec, **self.loader_kwargs)
         source.register_view(con, view_name)
 
 
 class DatabricksDatasetLoader(BaseDatasetLoader):
-    """Registers or materializes a `DatabricksDatasetSpec` against a SQL connection engine."""
+    """Register or materialize a Databricks dataset against a SQL engine."""
 
     def register_view(
         self,
@@ -106,15 +108,14 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
             or not hasattr(con, "execute")
         ):
             raise CheckConfigurationError(
-                f"{type(self).__name__} requires a SQL connection engine supporting .execute(query)."
+                f"{type(self).__name__} requires a SQL connection engine "
+                "supporting .execute(query)."
             )
         source = DatabricksDatasetSource.from_spec(spec)
         source.register_view(con, view_name)
 
 
-class DatasetLoaderRegistry(
-    BaseRegistry[type[BaseDatasetSpec], Callable[..., BaseDatasetLoader]]
-):
+class DatasetLoaderRegistry(BaseRegistry[type[BaseDatasetSpec], Callable[..., BaseDatasetLoader]]):
     """Maps specs to trusted loader factories; DuckDB factories enforce source policy."""
 
     def __init__(self, *, register_placeholders: bool = True) -> None:
@@ -126,13 +127,9 @@ class DatasetLoaderRegistry(
         """Register each known dataset specification with its dedicated loader."""
         self.register(CsvDatasetSpec, CsvDatasetLoader, allow_override=True)
         self.register(DuckDBDatasetSpec, DuckDBDatasetLoader, allow_override=True)
-        self.register(
-            DatabricksDatasetSpec, DatabricksDatasetLoader, allow_override=True
-        )
+        self.register(DatabricksDatasetSpec, DatabricksDatasetLoader, allow_override=True)
 
-    def get_loader(
-        self, spec: BaseDatasetSpec, **loader_kwargs: Any
-    ) -> BaseDatasetLoader:
+    def get_loader(self, spec: BaseDatasetSpec, **loader_kwargs: Any) -> BaseDatasetLoader:
         """Resolve and instantiate the most specific registered loader factory."""
         for cls in type(spec).__mro__:
             if cls in self._registry:

@@ -101,7 +101,8 @@ def validate_sample_size(
 
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(
-            f"sample_size must be a positive integer or None, got {type(value).__name__}: {value!r}."
+            f"sample_size must be a positive integer or None, "
+            f"got {type(value).__name__}: {value!r}."
         )
 
     if value == 0:
@@ -130,9 +131,7 @@ class BaseDatasetSpec(_SpecModel):
     """Base contract defining source-agnostic ingestion semantics."""
 
     name: Identifier
-    sample_size: (
-        Annotated[StrictInt, Field(ge=1, le=DEFAULT_MAX_SAMPLE_SIZE)] | None
-    ) = None
+    sample_size: Annotated[StrictInt, Field(ge=1, le=DEFAULT_MAX_SAMPLE_SIZE)] | None = None
     columns: tuple[ColumnName, ...] | None = None
 
     @field_validator("sample_size", mode="before")
@@ -142,9 +141,7 @@ class BaseDatasetSpec(_SpecModel):
         return validate_sample_size(value, max_sample_size=DEFAULT_MAX_SAMPLE_SIZE)
 
 
-CsvFilterValue: TypeAlias = (
-    StrictInt | StrictStr | tuple[StrictInt | StrictStr, ...]
-)
+CsvFilterValue: TypeAlias = StrictInt | StrictStr | tuple[StrictInt | StrictStr, ...]
 
 
 class CsvFilter(_SpecModel):
@@ -165,9 +162,7 @@ class CsvFilter(_SpecModel):
         elif isinstance(self.value, tuple):
             raise ValueError("CSV equality filters require a scalar value.")
         elif self.case_insensitive and not isinstance(self.value, str):
-            raise ValueError(
-                "case_insensitive CSV filters require a string equality value."
-            )
+            raise ValueError("case_insensitive CSV filters require a string equality value.")
         return self
 
 
@@ -220,12 +215,8 @@ class DatabricksFilter(_SpecModel):
 
     @model_validator(mode="after")
     def _validate_case_insensitive(self) -> Self:
-        if self.case_insensitive and (
-            self.operator != "=" or not isinstance(self.value, str)
-        ):
-            raise ValueError(
-                "Case-insensitive Databricks filters require string equality."
-            )
+        if self.case_insensitive and (self.operator != "=" or not isinstance(self.value, str)):
+            raise ValueError("Case-insensitive Databricks filters require string equality.")
         return self
 
 
@@ -320,14 +311,10 @@ class CrossTableComparisonCheckSpec(_CheckSpecBase):
     metadata_fields: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
     compare_columns: tuple[ColumnName, ...] = ()
     target_environment: TargetEnvironment | None = None
-    environment_catalogs: dict[TargetEnvironment, Identifier] = Field(
-        default_factory=dict
-    )
+    environment_catalogs: dict[TargetEnvironment, Identifier] = Field(default_factory=dict)
     baseline_schema: Identifier | None = None
     fuzzy_tolerance: Annotated[float, Field(ge=0.0, le=1.0)] = 0.8
-    max_sample_values: Annotated[int, Field(ge=1, le=100)] = (
-        DEFAULT_MAX_OFFENDING_VALUES
-    )
+    max_sample_values: Annotated[int, Field(ge=1, le=100)] = DEFAULT_MAX_OFFENDING_VALUES
 
     @property
     def effective_compare_columns(self) -> tuple[ColumnName, ...]:
@@ -345,7 +332,8 @@ class CrossTableComparisonCheckSpec(_CheckSpecBase):
         overlap = set(self.dedup_key_fields) & set(self.effective_compare_columns)
         if overlap:
             raise ValueError(
-                f"dedup_key_fields cannot overlap with metadata_fields or compare_columns: {sorted(overlap)}"
+                "dedup_key_fields cannot overlap with metadata_fields "
+                f"or compare_columns: {sorted(overlap)}"
             )
         return self
 
@@ -357,9 +345,7 @@ class ClusterDetectionCheckSpec(_CheckSpecBase):
     columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)] | None = None
     exclude_columns: tuple[ColumnName, ...] = ()
     include_cluster_values: bool = True
-    max_offending_values: Annotated[int, Field(ge=1, le=100)] = (
-        DEFAULT_MAX_OFFENDING_VALUES
-    )
+    max_offending_values: Annotated[int, Field(ge=1, le=100)] = DEFAULT_MAX_OFFENDING_VALUES
     min_similarity_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.7
     max_distinct_threshold: Annotated[int, Field(ge=2)] | None = None
 

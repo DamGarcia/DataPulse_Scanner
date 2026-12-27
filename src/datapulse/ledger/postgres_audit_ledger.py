@@ -20,7 +20,7 @@ _DB_SETTING_KEYS = ("DB_HOST", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_PORT")
 
 
 def _sanitize_json_value(value: Any) -> Any:
-    """Recursively replace non-finite floats so JSONB/TEXT serialization never emits NaN/Infinity."""
+    """Replace non-finite floats before JSONB or TEXT serialization."""
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     if isinstance(value, dict):
@@ -49,9 +49,8 @@ def resolve_postgres_dsn(
         return postgres_dsn.strip()
 
     file_values = dotenv_values(env_file) if env_file.is_file() else {}
-    configured_dsn = (
-        os.environ.get("DATAPULSE_POSTGRES_DSN")
-        or file_values.get("DATAPULSE_POSTGRES_DSN")
+    configured_dsn = os.environ.get("DATAPULSE_POSTGRES_DSN") or file_values.get(
+        "DATAPULSE_POSTGRES_DSN"
     )
     if configured_dsn and configured_dsn.strip():
         return configured_dsn.strip()
@@ -67,17 +66,13 @@ def resolve_postgres_dsn(
     missing = [key for key in _DB_SETTING_KEYS if key not in settings]
     if missing:
         raise CheckConfigurationError(
-            "PostgreSQL connection settings are incomplete; missing "
-            + ", ".join(missing)
-            + "."
+            "PostgreSQL connection settings are incomplete; missing " + ", ".join(missing) + "."
         )
 
     try:
         port = int(settings["DB_PORT"] or "")
     except ValueError as exc:
-        raise CheckConfigurationError(
-            "DB_PORT must be an integer from 1 to 65535."
-        ) from exc
+        raise CheckConfigurationError("DB_PORT must be an integer from 1 to 65535.") from exc
     if not 1 <= port <= 65535:
         raise CheckConfigurationError("DB_PORT must be an integer from 1 to 65535.")
 
@@ -103,9 +98,7 @@ class PostgresAuditLedgerRepository:
         schema_name: str = "datapulse_audit",
     ) -> None:
         if not dsn or not dsn.strip():
-            raise CheckConfigurationError(
-                "PostgreSQL DSN/connection string must be non-empty."
-            )
+            raise CheckConfigurationError("PostgreSQL DSN/connection string must be non-empty.")
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema_name) is None:
             raise CheckConfigurationError("Invalid PostgreSQL schema_name.")
         self.dsn = dsn.strip()
@@ -141,9 +134,7 @@ class PostgresAuditLedgerRepository:
                     if hasattr(cur, "close"):
                         cur.close()
         except Exception as exc:
-            raise CheckExecutionError(
-                f"Failed to migrate PostgreSQL audit ledger: {exc}"
-            ) from exc
+            raise CheckExecutionError(f"Failed to migrate PostgreSQL audit ledger: {exc}") from exc
 
     def set_ledger_identity(self, ledger_id: str) -> None:
         """Claim an unassigned identity or confirm the existing identity."""
@@ -174,9 +165,7 @@ class PostgresAuditLedgerRepository:
                     if hasattr(cur, "close"):
                         cur.close()
         except Exception as exc:
-            raise CheckExecutionError(
-                "Failed to set PostgreSQL ledger identity."
-            ) from exc
+            raise CheckExecutionError("Failed to set PostgreSQL ledger identity.") from exc
         if not claimed:
             raise CheckConfigurationError(
                 "PostgreSQL ledger already has a different approved identity."
@@ -197,9 +186,7 @@ class PostgresAuditLedgerRepository:
                         cur.execute("SELECT current_database(), inet_server_port()")
                         row = cur.fetchone()
                         if not row:
-                            raise CheckExecutionError(
-                                "PostgreSQL server identity is unavailable."
-                            )
+                            raise CheckExecutionError("PostgreSQL server identity is unavailable.")
                         return (
                             None,
                             str(row[0]).strip(),
@@ -219,13 +206,9 @@ class PostgresAuditLedgerRepository:
                     if hasattr(cur, "close"):
                         cur.close()
         except Exception as exc:
-            raise CheckExecutionError(
-                "Failed to read PostgreSQL ledger identity."
-            ) from exc
+            raise CheckExecutionError("Failed to read PostgreSQL ledger identity.") from exc
         if not row:
-            raise CheckExecutionError(
-                "PostgreSQL ledger identity marker is missing."
-            )
+            raise CheckExecutionError("PostgreSQL ledger identity marker is missing.")
         return (
             str(row[0]).strip(),
             str(row[1]).strip(),
@@ -236,9 +219,7 @@ class PostgresAuditLedgerRepository:
         """Read the stable ledger marker and current server/database identity."""
         ledger_id, database, port = self.ledger_identity_state()
         if ledger_id is None:
-            raise CheckExecutionError(
-                "PostgreSQL ledger identity marker is missing."
-            )
+            raise CheckExecutionError("PostgreSQL ledger identity marker is missing.")
         return ledger_id, database, port
 
     def latest_baseline(
@@ -461,7 +442,8 @@ class PostgresAuditLedgerRepository:
                             (lineage_key,),
                         )
                         cur.execute(
-                            f"SELECT COALESCE(MAX(version), 0) FROM {self.schema_name}.schema_baseline "
+                            f"SELECT COALESCE(MAX(version), 0) "
+                            f"FROM {self.schema_name}.schema_baseline "
                             "WHERE dataset_name = %s AND environment = %s AND catalog = %s "
                             "AND source_relation = %s",
                             (
@@ -496,28 +478,20 @@ class PostgresAuditLedgerRepository:
                                 stamped.created_by,
                                 stamped.origin.value,
                                 _to_iso_timestamp(stamped.created_at),
-                                json.dumps(
-                                    _sanitize_json_value(
-                                        stamped.model_dump(mode="json")
-                                    )
-                                ),
+                                json.dumps(_sanitize_json_value(stamped.model_dump(mode="json"))),
                             ),
                         )
 
                     for item in validation_run.results:
                         assert isinstance(item, CheckResult)
                         item_status = getattr(item.status, "value", str(item.status))
-                        item_severity = getattr(
-                            item.severity, "value", str(item.severity)
-                        )
+                        item_severity = getattr(item.severity, "value", str(item.severity))
                         item_reason = (
                             getattr(item.reason_code, "value", str(item.reason_code))
                             if item.reason_code is not None
                             else None
                         )
-                        metrics_json = json.dumps(
-                            _sanitize_json_value(dict(item.metrics or {}))
-                        )
+                        metrics_json = json.dumps(_sanitize_json_value(dict(item.metrics or {})))
                         cur.execute(
                             insert_check_sql,
                             (

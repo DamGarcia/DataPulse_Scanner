@@ -40,9 +40,7 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
         self._register_builtins()
         self._discover_plugins(ENTRY_POINT_GROUP, reject_duplicates=True)
 
-    def register(
-        self, key: str, handler: type[BaseCheck], *, allow_override: bool = False
-    ) -> None:
+    def register(self, key: str, handler: type[BaseCheck], *, allow_override: bool = False) -> None:
         """Register a check without replacing an existing type."""
         if key in self._registry:
             existing = self._registry[key]
@@ -60,9 +58,7 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
             BaseCheck.validate_lifecycle(handler)
         super().register(key, handler, allow_override=allow_override)
 
-    def validate_specs(
-        self, specs: Iterable[CheckSpec]
-    ) -> tuple[CheckResolutionIssue, ...]:
+    def validate_specs(self, specs: Iterable[CheckSpec]) -> tuple[CheckResolutionIssue, ...]:
         """Report unresolved check types without constructing or evaluating checks."""
         issues: list[CheckResolutionIssue] = []
         for spec in specs:
@@ -72,8 +68,7 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
             plugin_failures = self._plugin_failures_for(spec.type)
             if plugin_failures:
                 causes = "; ".join(
-                    f"{failure.exception_type}: {failure.message}"
-                    for failure in plugin_failures
+                    f"{failure.exception_type}: {failure.message}" for failure in plugin_failures
                 )
                 issues.append(
                     CheckResolutionIssue(
@@ -91,9 +86,7 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
             try:
                 check_cls = self.resolve(spec.type)
             except KeyError:
-                discovery_failure = self._plugin_discovery_failure_for(
-                    ENTRY_POINT_GROUP
-                )
+                discovery_failure = self._plugin_discovery_failure_for(ENTRY_POINT_GROUP)
                 if discovery_failure is not None:
                     issues.append(
                         CheckResolutionIssue(
@@ -118,9 +111,7 @@ class CheckRegistry(BaseRegistry[str, type[BaseCheck]]):
                     )
                 )
             else:
-                if not isinstance(check_cls, type) or not issubclass(
-                    check_cls, BaseCheck
-                ):
+                if not isinstance(check_cls, type) or not issubclass(check_cls, BaseCheck):
                     issues.append(
                         CheckResolutionIssue(
                             check_name=spec.name,

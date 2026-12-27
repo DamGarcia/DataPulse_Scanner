@@ -15,9 +15,7 @@ class ReportWriter:
         self.reports_dir = Path(reports_dir)
         self.reports_dir.mkdir(parents=True, exist_ok=True)
 
-    def write_check_status(
-        self, result: CheckResult, suite_run_id: str | None = None
-    ) -> Path:
+    def write_check_status(self, result: CheckResult, suite_run_id: str | None = None) -> Path:
         """Persist an individual check outcome to disk as JSON."""
         run_folder = self.reports_dir
         if suite_run_id:

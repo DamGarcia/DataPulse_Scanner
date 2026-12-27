@@ -1,4 +1,4 @@
-"""HTML report generator leveraging package-scoped Jinja2 templates with character & word diffing."""
+"""Generate HTML reports from Jinja templates and text diffs."""
 
 from __future__ import annotations
 
@@ -47,12 +47,8 @@ _INDICATORS = (
         ("new_value_count",),
         "values",
     ),
-    _IndicatorSpec(
-        "Fuzzy Variants", "cross_table_comparison", ("fuzzy_match_count",), "values"
-    ),
-    _IndicatorSpec(
-        "Inconsistency Clusters", "cluster_detection", ("cluster_count",), "clusters"
-    ),
+    _IndicatorSpec("Fuzzy Variants", "cross_table_comparison", ("fuzzy_match_count",), "values"),
+    _IndicatorSpec("Inconsistency Clusters", "cluster_detection", ("cluster_count",), "clusters"),
     _IndicatorSpec("Near-Match Typos", "levenshtein_match", ("pair_count",), "pairs"),
     _IndicatorSpec(
         "Whitespace Issues",
@@ -144,9 +140,7 @@ class _Indicator:
 
     @property
     def unit_label(self) -> str:
-        return (
-            self.unit[:-1] if self.count == 1 and self.unit.endswith("s") else self.unit
-        )
+        return self.unit[:-1] if self.count == 1 and self.unit.endswith("s") else self.unit
 
     @property
     def level(self) -> str:
@@ -285,16 +279,18 @@ def _finding_rows(results: Sequence[CheckResult]) -> list[_Finding]:
                     sample,
                     field=text(sample, "column" if is_cluster else "field"),
                     issue="Cluster" if is_cluster else text(sample, "issue_type"),
-                    value_a=text(
-                        sample, "canonical_value" if is_cluster else "value_a"
-                    ),
+                    value_a=text(sample, "canonical_value" if is_cluster else "value_a"),
                     value_b=", ".join(str(value) for value in variants)
                     if is_cluster and isinstance(variants, list)
                     else ("Not reported" if is_cluster else text(sample, "value_b")),
                     detail=(
-                        f"Variants: {text(sample, 'variant_count')} · Rows: {text(sample, 'total_rows')}"
+                        f"Variants: {text(sample, 'variant_count')} · "
+                        f"Rows: {text(sample, 'total_rows')}"
                         if is_cluster
-                        else f"Edit distance: {text(sample, 'edit_distance')} · Difference: {text(sample, 'pct_difference')}%"
+                        else (
+                            f"Edit distance: {text(sample, 'edit_distance')} · "
+                            f"Difference: {text(sample, 'pct_difference')}%"
+                        )
                     ),
                 )
         elif check_type == "domain_rule_scan":
@@ -347,13 +343,10 @@ def _health_indicators(results: Sequence[CheckResult]) -> list[_Indicator]:
                 if spec.requires_comparison:
                     comparison = metrics.get("baseline_check_status")
                     supported = (
-                        isinstance(comparison, dict)
-                        and comparison.get("uom_comparison") == "ran"
+                        isinstance(comparison, dict) and comparison.get("uom_comparison") == "ran"
                     )
                 else:
-                    scanned_fields = {
-                        value for value in fields if isinstance(value, str)
-                    }
+                    scanned_fields = {value for value in fields if isinstance(value, str)}
                     supported = bool(spec.fields.intersection(scanned_fields))
                     indicator.incomplete |= not spec.fields.issubset(scanned_fields)
                 if not supported:
@@ -364,12 +357,8 @@ def _health_indicators(results: Sequence[CheckResult]) -> list[_Indicator]:
                 if spec.check_type == "cross_table_comparison":
                     statuses = metrics.get("status_counts")
                     if not isinstance(statuses, dict) or not any(
-                        isinstance(value, int)
-                        and not isinstance(value, bool)
-                        and value > 0
-                        for value in (
-                            statuses.get(status) for status in ("PASS", "WARN", "FAIL")
-                        )
+                        isinstance(value, int) and not isinstance(value, bool) and value > 0
+                        for value in (statuses.get(status) for status in ("PASS", "WARN", "FAIL"))
                     ):
                         indicator.incomplete = True
                         continue
@@ -418,14 +407,10 @@ def render_inline_diff(
     str_b = _display_text(value_b)
 
     seq_a: Sequence[str] = (
-        list(str_a)
-        if mode == "char"
-        else [t for t in _TOKEN_SPLIT_RE.split(str_a) if t]
+        list(str_a) if mode == "char" else [t for t in _TOKEN_SPLIT_RE.split(str_a) if t]
     )
     seq_b: Sequence[str] = (
-        list(str_b)
-        if mode == "char"
-        else [t for t in _TOKEN_SPLIT_RE.split(str_b) if t]
+        list(str_b) if mode == "char" else [t for t in _TOKEN_SPLIT_RE.split(str_b) if t]
     )
 
     matcher = SequenceMatcher(None, seq_a, seq_b)
@@ -446,9 +431,7 @@ def render_inline_diff(
                 parts_b.append(f'<mark class="diff-added">{seg_b}</mark>')
         elif tag == "delete":
             if seg_a:
-                parts_a.append(
-                    f'<mark class="diff-removed diff-deleted">{seg_a}</mark>'
-                )
+                parts_a.append(f'<mark class="diff-removed diff-deleted">{seg_a}</mark>')
         elif tag == "insert":
             if seg_b:
                 parts_b.append(f'<mark class="diff-added">{seg_b}</mark>')
