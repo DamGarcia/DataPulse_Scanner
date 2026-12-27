@@ -30,12 +30,17 @@ from datapulse.context.sources.duckdb_source import (
 from datapulse.spec.specifications import CsvDatasetSpec, DuckDBDatasetSpec
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
+
 
 def _create_duckdb_file(
     db_path: Path,
-    sql: str = "CREATE TABLE items (id INT, name VARCHAR); INSERT INTO items VALUES (1, 'alpha'), (2, 'beta');",
+    sql: str = (
+        "CREATE TABLE items (id INT, name VARCHAR); "
+        "INSERT INTO items VALUES (1, 'alpha'), (2, 'beta');"
+    ),
 ) -> str:
     con = duckdb.connect(str(db_path))
     try:
@@ -71,6 +76,7 @@ def _make_approved_db(
 # Enum definitions and defaults
 # ---------------------------------------------------------------------------
 
+
 class TestSqlAuthorTrustLevelEnum:
     def test_sql_author_trust_level_enum_values_and_defaults(self) -> None:
         assert SqlAuthorTrustLevel.UNTRUSTED_USER.value == "untrusted_user"
@@ -83,13 +89,13 @@ class TestSqlAuthorTrustLevelEnum:
 # Execution timeout validation
 # ---------------------------------------------------------------------------
 
+
 class TestValidateMaxExecutionSeconds:
     @pytest.mark.parametrize("raw_val,expected", [(1, 1.0), (2.5, 2.5), (0.001, 0.001)])
-    def test_validate_max_execution_seconds_accepts_positive_finite(self,
-        raw_val: int | float, expected: float
+    def test_validate_max_execution_seconds_accepts_positive_finite(
+        self, raw_val: int | float, expected: float
     ) -> None:
         assert validate_max_execution_seconds(raw_val) == expected
-
 
     @pytest.mark.parametrize(
         "bad_val",
@@ -116,6 +122,7 @@ class TestValidateMaxExecutionSeconds:
 # Watchdog timer lifecycle (unit)
 # ---------------------------------------------------------------------------
 
+
 class TestExecuteWithTimeout:
     def test_execute_with_timeout_configures_and_cancels_timer(self) -> None:
         con = MagicMock()
@@ -136,6 +143,7 @@ class TestExecuteWithTimeout:
 # ---------------------------------------------------------------------------
 # Policy dataclass defaults and validation
 # ---------------------------------------------------------------------------
+
 
 class TestPolicyDataclasses:
     def test_policy_dataclasses_defaults_and_immutability(self) -> None:
@@ -169,7 +177,6 @@ class TestPolicyDataclasses:
         assert prov_pol.allowed_owner_uids is None
         assert prov_pol.allow_read_write_attach is False
 
-
     def test_sql_execution_policy_rejects_invalid_timeout(self) -> None:
         with pytest.raises(ValueError, match="max_execution_seconds"):
             SqlExecutionPolicy(max_execution_seconds=0)
@@ -178,6 +185,7 @@ class TestPolicyDataclasses:
 # ---------------------------------------------------------------------------
 # Custom SQL authorization and sandbox enforcement
 # ---------------------------------------------------------------------------
+
 
 class TestEnforceSqlPolicy:
     def test_enforce_sql_policy_rejects_disabled_or_untrusted_author(self) -> None:
@@ -197,7 +205,6 @@ class TestEnforceSqlPolicy:
                 author_trust_level=SqlAuthorTrustLevel.UNTRUSTED_USER,
                 dataset_name="orders",
             )
-
 
     def test_enforce_sql_policy_validates_limits_and_executes_pragmas(self) -> None:
         con = MagicMock()
@@ -242,9 +249,10 @@ class TestEnforceSqlPolicy:
 # File descriptor SHA-256 hashing
 # ---------------------------------------------------------------------------
 
+
 class TestComputeFdSha256:
-    def test_compute_fd_sha256_pread_and_fallback(self,
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_compute_fd_sha256_pread_and_fallback(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         payload = b"x" * (2 * 1024 * 1024 + 123)
         expected = hashlib.sha256(payload).hexdigest()
@@ -267,9 +275,11 @@ class TestComputeFdSha256:
 # Database path validation and containment
 # ---------------------------------------------------------------------------
 
+
 class TestResolveApprovedDatabasePath:
     def test_resolve_approved_database_path_success_and_denials(
-        self, tmp_path: Path,
+        self,
+        tmp_path: Path,
     ) -> None:
         approved_dir, db_file, _, path_policy, _ = _make_approved_db(tmp_path)
 
@@ -290,9 +300,7 @@ class TestResolveApprovedDatabasePath:
         with pytest.raises(ValueError, match="Invalid database path"):
             _resolve_approved_database_path("   ", path_policy=path_policy)
         with pytest.raises(ValueError, match="Invalid database path"):
-            _resolve_approved_database_path(
-                f"{db_file}\x00.duckdb", path_policy=path_policy
-            )
+            _resolve_approved_database_path(f"{db_file}\x00.duckdb", path_policy=path_policy)
 
         outside_db = tmp_path / "outside.duckdb"
         _create_duckdb_file(outside_db)
@@ -304,7 +312,10 @@ class TestResolveApprovedDatabasePath:
         with pytest.raises(PermissionError, match="disallowed extension"):
             _resolve_approved_database_path(bad_ext, path_policy=path_policy)
 
-    def test_resolve_approved_database_path_rejects_symlink_when_disallowed(self, tmp_path: Path,) -> None:
+    def test_resolve_approved_database_path_rejects_symlink_when_disallowed(
+        self,
+        tmp_path: Path,
+    ) -> None:
         approved_dir = tmp_path / "approved"
         approved_dir.mkdir()
         target = approved_dir / "db.duckdb"
@@ -323,8 +334,8 @@ class TestResolveApprovedDatabasePath:
         with pytest.raises(PermissionError, match="Symbolic links are prohibited"):
             _resolve_approved_database_path(link, path_policy=policy)
 
-
-    def test_resolve_approved_database_path_detects_inode_race_and_closes_fd(self,
+    def test_resolve_approved_database_path_detects_inode_race_and_closes_fd(
+        self,
         tmp_path: Path,
     ) -> None:
         _, db_file, _, path_policy, _ = _make_approved_db(tmp_path)
@@ -339,7 +350,8 @@ class TestResolveApprovedDatabasePath:
             close_mock.assert_called_once()
 
     def test_resolve_approved_database_path_rejects_symlink_when_disallowed_mocked(
-    self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         approved_dir = tmp_path / "approved"
         approved_dir.mkdir()
         db_file = approved_dir / "db.duckdb"
@@ -362,17 +374,18 @@ class TestResolveApprovedDatabasePath:
         with pytest.raises(PermissionError, match="Symbolic links are prohibited"):
             _resolve_approved_database_path(db_file, path_policy=policy)
 
+
 # ---------------------------------------------------------------------------
 # Database provenance, ownership, permissions, and integrity verification
 # ---------------------------------------------------------------------------
 
+
 class TestVerifyDatabaseProvenance:
     def test_verify_database_provenance_success_and_failures(
-        self, tmp_path: Path,
+        self,
+        tmp_path: Path,
     ) -> None:
-        _, db_file, sha256, _, prov_policy = _make_approved_db(
-            tmp_path, producer="curated_etl"
-        )
+        _, db_file, sha256, _, prov_policy = _make_approved_db(tmp_path, producer="curated_etl")
         fd = os.open(db_file, os.O_RDONLY)
         try:
             rec = _verify_database_provenance(
@@ -395,9 +408,7 @@ class TestVerifyDatabaseProvenance:
                     resolved_db_path=db_file,
                     pinned_fd=fd,
                     read_only=True,
-                    provenance_policy=DatabaseProvenancePolicy(
-                        allow_external_databases=False
-                    ),
+                    provenance_policy=DatabaseProvenancePolicy(allow_external_databases=False),
                     source_producer="curated_etl",
                     expected_sha256=sha256,
                 )
@@ -448,7 +459,6 @@ class TestVerifyDatabaseProvenance:
         finally:
             os.close(fd)
 
-
     @pytest.mark.parametrize(
         "extra_mode,expected_msg",
         [
@@ -456,8 +466,8 @@ class TestVerifyDatabaseProvenance:
             (stat.S_IWGRP, "group-writable"),
         ],
     )
-    def test_verify_database_provenance_rejects_group_and_world_writable(self,
-        tmp_path: Path, extra_mode: int, expected_msg: str
+    def test_verify_database_provenance_rejects_group_and_world_writable(
+        self, tmp_path: Path, extra_mode: int, expected_msg: str
     ) -> None:
         approved_dir = tmp_path / "approved"
         approved_dir.mkdir()
@@ -504,9 +514,11 @@ class TestVerifyDatabaseProvenance:
         finally:
             os.close(fd)
 
+
 # ---------------------------------------------------------------------------
 # Database audit record generation and audit sink invocation
 # ---------------------------------------------------------------------------
+
 
 class TestAuditRecordFieldsAndSinkInvocation:
     def test_audit_record_fields_and_sink_invocation(self, tmp_path: Path) -> None:
@@ -565,9 +577,11 @@ class TestAuditRecordFieldsAndSinkInvocation:
         finally:
             os.close(fd)
 
+
 # ---------------------------------------------------------------------------
 # Deterministic database alias generation
 # ---------------------------------------------------------------------------
+
 
 class TestBuildDatabaseAlias:
     def test_build_database_alias_is_deterministic_and_scoped(self, tmp_path: Path) -> None:
@@ -586,6 +600,7 @@ class TestBuildDatabaseAlias:
 # Database attachment, alias collisions, and TOCTOU protection (unit)
 # ---------------------------------------------------------------------------
 
+
 class TestAttachDuckDBDatabase:
     def test_attach_duckdb_database_alias_collision_unit(self, tmp_path: Path) -> None:
         db_file = (tmp_path / "primary.duckdb").resolve()
@@ -597,9 +612,7 @@ class TestAttachDuckDBDatabase:
         alias = _build_database_alias(dataset_name, db_file)
 
         con = MagicMock()
-        con.execute.return_value.fetchall.return_value = [
-            (alias, str(other_file), True)
-        ]
+        con.execute.return_value.fetchall.return_value = [(alias, str(other_file), True)]
 
         fd = os.open(db_file, os.O_RDONLY)
         try:
@@ -672,13 +685,16 @@ class TestAttachDuckDBDatabase:
             os.close(fd)
             con.close()
 
+
 # ---------------------------------------------------------------------------
 # Source construction and type validation
 # ---------------------------------------------------------------------------
 
+
 class TestDuckDBDatasetSourceConstruction:
     def test_from_spec_accepts_duckdb_spec_and_rejects_other_specs(
-        self, tmp_path: Path,
+        self,
+        tmp_path: Path,
     ) -> None:
         spec = DuckDBDatasetSpec(name="users", table_name="users")
         src = DuckDBDatasetSource.from_spec(spec)
@@ -693,6 +709,7 @@ class TestDuckDBDatasetSourceConstruction:
 # ---------------------------------------------------------------------------
 # Invalid or incomplete dataset specifications
 # ---------------------------------------------------------------------------
+
 
 class TestInvalidOrIncompleteDuckDBSpecs:
     def test_invalid_or_incomplete_duckdb_specs(self) -> None:

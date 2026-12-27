@@ -43,17 +43,17 @@ from datapulse.spec.specifications import (
 )
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
+
 
 class _SpyLoader(BaseDatasetLoader):
     def __init__(self, fn: Callable[[Any, duckdb.DuckDBPyConnection, str], None]) -> None:
         super().__init__()
         self._fn = fn
 
-    def register_view(
-        self, spec: Any, con: duckdb.DuckDBPyConnection, view_name: str
-    ) -> None:
+    def register_view(self, spec: Any, con: duckdb.DuckDBPyConnection, view_name: str) -> None:
         self._fn(spec, con, view_name)
 
 
@@ -248,9 +248,7 @@ def test_databricks_missing_columns_do_not_execute_check_query() -> None:
             name="data", catalog="main", schema="quality", table_name="records"
         ),
         checks=(
-            NotNullCheckSpec(
-                name="required", type="not_null", columns=("missing_a", "missing_b")
-            ),
+            NotNullCheckSpec(name="required", type="not_null", columns=("missing_a", "missing_b")),
         ),
     )
     run = ExecutionEngine(
@@ -279,9 +277,7 @@ def test_existing_suite_preserves_its_audit_fingerprint() -> None:
         checks=(NotNullCheckSpec(name="required", type="not_null", columns=("name",)),),
     )
 
-    run = ExecutionEngine(loader_registry=_registry_with_loader(register_view)).execute_suite(
-        suite
-    )
+    run = ExecutionEngine(loader_registry=_registry_with_loader(register_view)).execute_suite(suite)
 
     assert run.spec_sha256 == "95f70b21d898d0319e3b50abaaf1abf3220918d7d01a4fb12081781ff26146ec"
 
@@ -333,7 +329,9 @@ def test_plugin_column_selection_changes_legacy_audit_fingerprint() -> None:
     legacy_run = engine.execute_suite(legacy)
     selected_run = engine.execute_suite(selected)
 
-    assert legacy_run.spec_sha256 == "a5738e2e0012de5f7e0472c04977112463f2cfb2caca8c827aca1e445b38609b"
+    assert (
+        legacy_run.spec_sha256 == "a5738e2e0012de5f7e0472c04977112463f2cfb2caca8c827aca1e445b38609b"
+    )
     assert selected_run.spec_sha256 != legacy_run.spec_sha256
 
 
@@ -501,13 +499,8 @@ class TestDuckDBConnectionAndRegistryIntegration:
     ) -> None:
         db_path = tmp_path / "DuckDB_TestDB.db"
         with duckdb.connect(str(db_path)) as con:
-            con.execute(
-                "CREATE TABLE stability_results "
-                "(dedup_key VARCHAR, vendor VARCHAR)"
-            )
-            con.execute(
-                "INSERT INTO stability_results VALUES ('key-1', 'Example')"
-            )
+            con.execute("CREATE TABLE stability_results (dedup_key VARCHAR, vendor VARCHAR)")
+            con.execute("INSERT INTO stability_results VALUES ('key-1', 'Example')")
 
         loader_registry = DatasetLoaderRegistry()
         loader_registry.register(
@@ -663,6 +656,7 @@ class TestDuckDBConnectionAndRegistryIntegration:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _patch_ctx(monkeypatch)
+
         def _load_view(spec: Any, con: duckdb.DuckDBPyConnection, view: str) -> None:
             del spec
             con.execute(f"CREATE OR REPLACE TEMP VIEW {view} AS SELECT 42 AS id")
@@ -691,9 +685,7 @@ class TestDuckDBConnectionAndRegistryIntegration:
                 closed["flag"] = True
                 self._inner.close()
 
-        monkeypatch.setattr(
-            duckdb, "connect", lambda *a, **kw: _ConnProxy(orig_connect(*a, **kw))
-        )
+        monkeypatch.setattr(duckdb, "connect", lambda *a, **kw: _ConnProxy(orig_connect(*a, **kw)))
 
         def _fail(spec: Any, con: duckdb.DuckDBPyConnection, view: str) -> None:
             raise RuntimeError("loader failure")
@@ -702,6 +694,7 @@ class TestDuckDBConnectionAndRegistryIntegration:
         with pytest.raises(RuntimeError, match="loader failure"):
             failing_engine._open_initialized_connection(suite, suite.dataset, "view_err")
         assert closed["flag"] is True
+
 
 class TestCheckExecutionFailFastAndTimeoutIntegration:
     def test_interrupt_fail_fast_and_connection_recycling(
@@ -724,7 +717,9 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
             def pre_check(self, context: Any) -> None:
                 return None
 
-            def run_check(self, context: Any) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
+            def run_check(
+                self, context: Any
+            ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
                 return (CheckStatus.PASSED, None, "ok", {})
 
         class _FakeReg:
@@ -770,12 +765,9 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
             def close(self) -> None:
                 self._inner.close()
 
-        monkeypatch.setattr(
-            duckdb, "connect", lambda *a, **kw: _ConnSpy(real_connect(*a, **kw))
-        )
+        monkeypatch.setattr(duckdb, "connect", lambda *a, **kw: _ConnSpy(real_connect(*a, **kw)))
 
-        def _timeout_once(
-        con: Any, op: Any, *, max_execution_seconds: float) -> Any:
+        def _timeout_once(con: Any, op: Any, *, max_execution_seconds: float) -> Any:
             calls["n"] += 1
             if calls["n"] == 1:
                 raise duckdb.InterruptException("first check interrupted")
@@ -805,6 +797,7 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
             "execute_with_timeout",
             lambda con, op, *, max_execution_seconds: op(con),
         )
+
         def _load_view(_spec: Any, con: duckdb.DuckDBPyConnection, view: str) -> None:
             con.execute(f"CREATE OR REPLACE TEMP VIEW {view} AS SELECT 1 AS id")
 
@@ -823,9 +816,7 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
                 closed["flag"] = True
                 self._inner.close()
 
-        monkeypatch.setattr(
-            duckdb, "connect", lambda *a, **kw: _Conn(real_connect(*a, **kw))
-        )
+        monkeypatch.setattr(duckdb, "connect", lambda *a, **kw: _Conn(real_connect(*a, **kw)))
 
         ledger = MagicMock()
         ledger.latest_baseline.side_effect = RuntimeError("ledger down")

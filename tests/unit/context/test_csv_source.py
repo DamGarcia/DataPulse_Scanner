@@ -36,9 +36,7 @@ def test_csv_source_applies_case_insensitive_and_membership_filters(
     connection = duckdb.connect(":memory:")
     try:
         CsvDatasetSource.from_spec(spec).register_view(connection, "records_view")
-        rows = connection.execute(
-            "SELECT request_id, mkv_number FROM records_view"
-        ).fetchall()
+        rows = connection.execute("SELECT request_id, mkv_number FROM records_view").fetchall()
     finally:
         connection.close()
 

@@ -92,9 +92,7 @@ def test_pin_delta_snapshot_rejects_missing_version() -> None:
 def test_build_relation_query_uses_the_pinned_version() -> None:
     query = build_databricks_relation_query(_spec(version=42))
 
-    assert query == (
-        "SELECT * FROM `analytics`.`quality`.`results` VERSION AS OF 42"
-    )
+    assert query == ("SELECT * FROM `analytics`.`quality`.`results` VERSION AS OF 42")
 
 
 def test_build_relation_query_preserves_case_insensitive_mkv_filter() -> None:
@@ -115,8 +113,6 @@ def test_build_relation_query_preserves_case_insensitive_mkv_filter() -> None:
 
 
 def test_databricks_session_user_fails_closed_when_missing() -> None:
-    assert get_databricks_session_user(_Engine([("user@example.com",)])) == (
-        "user@example.com"
-    )
+    assert get_databricks_session_user(_Engine([("user@example.com",)])) == ("user@example.com")
     with pytest.raises(CheckExecutionError, match="no authenticated principal"):
         get_databricks_session_user(_Engine([(None,)]))
