@@ -33,7 +33,8 @@ Verifies:
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
 
 from __future__ import annotations
@@ -41,7 +42,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-import pandas as pd
 import pytest
 from pydantic import TypeAdapter
 
@@ -113,18 +113,8 @@ def _mock_ctx(
         describe_rows=[(c,) for c in columns],
         **conn_kwargs,
     )
-    ctx = build_runtime_context(
-        conn, view_name or DIALECT_VIEW_NAMES[dialect], dialect=dialect
-    )
+    ctx = build_runtime_context(conn, view_name or DIALECT_VIEW_NAMES[dialect], dialect=dialect)
     return ctx, conn
-
-
-class _DfCursor:
-    def __init__(self, df: Any) -> None:
-        self._df = df
-
-    def df(self) -> Any:
-        return self._df
 
 
 class _RowsCursor:
@@ -137,7 +127,7 @@ class _RowsCursor:
 
 
 class _NoApiCursor:
-    """Exposes neither .df() nor .fetchall()."""
+    """Exposes neither cursor API needed by aggregate checks."""
 
 
 # ============================================================================
@@ -184,9 +174,7 @@ class TestValidateThreshold:
 
     @pytest.mark.parametrize("raw", [-0.0001, -1, 1.0001, 2])
     def test_out_of_range(self, raw):
-        with pytest.raises(
-            CheckConfigurationError, match=r"^max_null_ratio must be between"
-        ):
+        with pytest.raises(CheckConfigurationError, match=r"^max_null_ratio must be between"):
             _validate_threshold(raw)
 
 
@@ -225,14 +213,10 @@ class TestNormalizeColumns:
         with pytest.raises(CheckConfigurationError, match="must be strings"):
             _normalize_columns(bad)
 
-    @pytest.mark.parametrize(
-        "bad", [None, 5, b"abc", bytearray(b"abc"), {"a"}, iter(["a"])]
-    )
+    @pytest.mark.parametrize("bad", [None, 5, b"abc", bytearray(b"abc"), {"a"}, iter(["a"])])
     def test_non_sequence_input(self, bad):
         # bytes IS a Sequence but is excluded; sets are unordered, iterators consumable
-        with pytest.raises(
-            CheckConfigurationError, match="column name string or a sequence"
-        ):
+        with pytest.raises(CheckConfigurationError, match="column name string or a sequence"):
             _normalize_columns(bad)
 
 
@@ -254,47 +238,47 @@ class TestExtractSingleRow:
             _extract_single_row(None, self.COLS)
 
     def test_cursor_without_any_supported_api(self):
-        with pytest.raises(CheckExecutionError, match=r"\.df\(\) or \.fetchall\(\)"):
+        with pytest.raises(CheckExecutionError, match=r"\.fetchall\(\)"):
             _extract_single_row(_NoApiCursor(), self.COLS)
 
-    # --- DataFrame path -----------------------------------------------------
-    def test_df_happy_path_ignores_extra_columns(self):
-
-        cur = _DfCursor(
-            pd.DataFrame([{"total_row_count": 5, "null_count_1": 2, "z": 9}])
+    def test_rows_happy_path_ignores_extra_columns(self):
+        cur = _RowsCursor(
+            [(5, 2, 9)],
+            description=[("total_row_count",), ("null_count_1",), ("z",)],
         )
         assert _extract_single_row(cur, self.COLS) == {
             "total_row_count": 5,
             "null_count_1": 2,
         }
 
-    def test_df_none(self):
+    def test_rows_none(self):
         with pytest.raises(CheckExecutionError, match="no result"):
-            _extract_single_row(_DfCursor(None), self.COLS)
+            _extract_single_row(_RowsCursor(None), self.COLS)
 
-    def test_df_empty(self):
-
+    def test_fetchall_empty(self):
         with pytest.raises(CheckExecutionError, match="no result"):
-            _extract_single_row(_DfCursor(pd.DataFrame(columns=self.COLS)), self.COLS)
+            _extract_single_row(_RowsCursor([]), self.COLS)
 
-    def test_df_multiple_rows(self):
-
-        cur = _DfCursor(
-            pd.DataFrame({"total_row_count": [1, 2], "null_count_1": [0, 0]})
+    def test_rows_multiple_rows(self):
+        cur = _RowsCursor(
+            [(1, 0), (2, 0)],
+            description=[("total_row_count",), ("null_count_1",)],
         )
         with pytest.raises(CheckExecutionError, match="2 rows; expected exactly 1"):
             _extract_single_row(cur, self.COLS)
 
-    def test_df_missing_columns(self):
-
-        cur = _DfCursor(pd.DataFrame([{"total_row_count": 5}]))
+    def test_rows_missing_columns(self):
+        cur = _RowsCursor(
+            [(5,)],
+            description=[("total_row_count",)],
+        )
         with pytest.raises(
             CheckExecutionError, match=r"missing expected columns: \['null_count_1'\]"
         ):
             _extract_single_row(cur, self.COLS)
 
     # --- fetchall path ------------------------------------------------------
-    def test_rows_empty(self):
+    def test_fetchall_empty_duplicate_api(self):
         with pytest.raises(CheckExecutionError, match="no result"):
             _extract_single_row(_RowsCursor([]), self.COLS)
 
@@ -355,7 +339,11 @@ class TestConstruction:
 
     def test_columns_is_keyword_only(self):
         with pytest.raises(TypeError):
-            NotNullCheck("n", Severity.CRITICAL, "id")  # type: ignore[call-arg, misc]  # pylint: disable=too-many-function-args,missing-kwoa
+            NotNullCheck(
+                "n",
+                Severity.CRITICAL,
+                "id",
+            )  # type: ignore[call-arg, misc]
 
     def test_helper_errors_surface_at_construction(self, make_check):
         # One representative per helper; exhaustive cases live in the helper suites
@@ -385,9 +373,7 @@ class TestConstruction:
         assert make_check(columns=" a\n").columns == ("a",)
 
     @pytest.mark.parametrize("name", ["my check", "1abc", "a-b"])
-    def test_check_name_must_be_a_valid_identifier_at_construction(
-        self, make_check, name
-    ):
+    def test_check_name_must_be_a_valid_identifier_at_construction(self, make_check, name):
         with pytest.raises(ValueError):
             make_check(name=name)
 
@@ -422,9 +408,7 @@ class TestFromSpec:
 
     def test_plugin_spec_rejected(self):
         plugin = PluginCheckSpec(type="custom", name="p")
-        with pytest.raises(
-            TypeError, match="expects NotNullCheckSpec, got PluginCheckSpec"
-        ):
+        with pytest.raises(TypeError, match="expects NotNullCheckSpec, got PluginCheckSpec"):
             NotNullCheck.from_spec(plugin)
 
     def test_unexpected_runtime_deps_listed_sorted(self):
@@ -489,9 +473,7 @@ class TestPreCheck:
     @pytest.mark.parametrize("dialect", DIALECTS)
     def test_describes_the_dialect_quoted_relation(self, make_check, dialect):
         expected_relation = (
-            "`catalog`.`schema`.`target_view`"
-            if dialect == "databricks"
-            else '"target_view"'
+            "`catalog`.`schema`.`target_view`" if dialect == "databricks" else '"target_view"'
         )
         expected_query = (
             f"DESCRIBE {expected_relation}"
@@ -513,9 +495,7 @@ class TestPreCheck:
     def test_driver_failure_is_wrapped_with_cause(self, make_check):
         boom = RuntimeError("catalog down")
         ctx, _ = _mock_ctx(error=boom)
-        with pytest.raises(
-            CheckExecutionError, match="Failed to inspect schema"
-        ) as exc:
+        with pytest.raises(CheckExecutionError, match="Failed to inspect schema") as exc:
             make_check().pre_check(ctx)
         assert exc.value.__cause__ is boom
 
@@ -738,9 +718,7 @@ class TestEvaluateOutcomes:
         assert result.metrics["evaluated_columns"] == ["included"]
 
     @pytest.mark.parametrize("dialect", DIALECTS)
-    def test_missing_columns_include_complete_schema_without_data_query(
-        self, make_check, dialect
-    ):
+    def test_missing_columns_include_complete_schema_without_data_query(self, make_check, dialect):
         ctx, conn = _mock_ctx(columns=("id", "name"), dialect=dialect)
 
         result = make_check(columns=("missing_a", "id", "missing_b")).evaluate(ctx)
@@ -766,9 +744,7 @@ class TestEvaluateOutcomes:
         assert result.check_name == "not_null_aggregate_check"
         assert result.check_type == "NotNullCheck"
         assert result.severity is severity
-        assert result.metrics["evaluated_columns"] == [
-            "id"
-        ]  # tuple coerced to JSON list
+        assert result.metrics["evaluated_columns"] == ["id"]  # tuple coerced to JSON list
 
     def test_fail(self, make_check):
         ctx, _ = _mock_ctx(result=(10, 5))
@@ -850,9 +826,7 @@ class TestEvaluateOutcomes:
     def test_run_stage_faults_map_to_engine_error(self, make_check, conn_kwargs):
         ctx, _ = _mock_ctx(**conn_kwargs)
         result = make_check().evaluate(ctx)
-        assert_check_outcome(
-            result, status=CheckStatus.ERROR, reason_code=ReasonCode.ENGINE_ERROR
-        )
+        assert_check_outcome(result, status=CheckStatus.ERROR, reason_code=ReasonCode.ENGINE_ERROR)
         assert result.metrics["failed_stage"] == "run_check"
         assert result.message.startswith("Check execution failed")
 
@@ -880,18 +854,14 @@ class TestEvaluateTelemetry:
         assert CheckResult.model_validate_json(result.model_dump_json()) == result
 
     @pytest.mark.parametrize("scenario", SCENARIOS)
-    def test_check_metric_keys_never_collide_with_reserved_keys(
-        self, make_check, scenario
-    ):
+    def test_check_metric_keys_never_collide_with_reserved_keys(self, make_check, scenario):
         # A collision would be silently dropped by assemble_metrics
         ctx, _ = _mock_ctx(**SCENARIOS[scenario])
         metrics = make_check().run_check(ctx)[3]
         assert not set(metrics) & RESERVED_METRIC_KEYS
         assert not set(metrics) & DIAGNOSTIC_KEYS
 
-    def test_secrets_in_rejected_identifiers_are_redacted_from_the_result(
-        self, make_check
-    ):
+    def test_secrets_in_rejected_identifiers_are_redacted_from_the_result(self, make_check):
         # Reaches evaluate() only via post-construction mutation, but then the
         # identifier is echoed into an exception: it must not leak into the result.
         ctx, _ = _mock_ctx(result=(10, 0))
@@ -912,9 +882,7 @@ class TestEvaluateSeverityAndExitCodes:
         blocking = sev is Severity.CRITICAL
         assert result.severity is sev
         assert result.is_blocking is blocking
-        assert derive_exit_code([result]) is (
-            ExitCode.CHECKS_FAILED if blocking else ExitCode.OK
-        )
+        assert derive_exit_code([result]) is (ExitCode.CHECKS_FAILED if blocking else ExitCode.OK)
 
     @pytest.mark.parametrize("sev", list(Severity))
     def test_missing_column_blocks_only_when_critical(self, sev):
@@ -945,15 +913,11 @@ class TestAgainstRealDuckDB:
         make_check(columns=["batch_id", "patient_code"]).pre_check(csv_ctx)
 
     def test_complete_columns_pass_at_zero_threshold(self, make_check, csv_ctx):
-        status, reason, *_ = make_check(
-            columns=["batch_id", "confidence_score"]
-        ).run_check(csv_ctx)
+        status, reason, *_ = make_check(columns=["batch_id", "confidence_score"]).run_check(csv_ctx)
         assert (status, reason) == (CheckStatus.PASSED, None)
 
     def test_null_column_fails_at_zero_threshold(self, make_check, csv_ctx):
-        status, reason, _, metrics = make_check(columns="patient_code").run_check(
-            csv_ctx
-        )
+        status, reason, _, metrics = make_check(columns="patient_code").run_check(csv_ctx)
         assert (status, reason) == (
             CheckStatus.FAILED,
             ReasonCode.NULL_THRESHOLD_EXCEEDED,
@@ -977,9 +941,7 @@ class TestAgainstRealDuckDB:
         assert list(metrics["failing_columns"]) == ["patient_code"]
 
     def test_empty_relation_passes(self, con, make_check):
-        create_view(
-            con, "SELECT NULL::INTEGER AS id, NULL::VARCHAR AS name WHERE false"
-        )
+        create_view(con, "SELECT NULL::INTEGER AS id, NULL::VARCHAR AS name WHERE false")
         ctx = build_runtime_context(engine=con, view_name="target_view")
         status, _, message, metrics = make_check(columns=["id", "name"]).run_check(ctx)
         assert status is CheckStatus.PASSED
@@ -1041,17 +1003,13 @@ class TestAgainstRealDuckDB:
                 "max_null_ratio": 0.5,
             }
         )
-        result = NotNullCheck.from_spec(spec).evaluate(
-            build_runtime_context(con, "target_view")
-        )
-        assert_check_outcome(
-            result, status=CheckStatus.PASSED, reason_code=None
-        )  # 0.5 !> 0.5
+        result = NotNullCheck.from_spec(spec).evaluate(build_runtime_context(con, "target_view"))
+        assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)  # 0.5 !> 0.5
         assert result.check_name == "nn"
 
 
 # ============================================================================
-#  Databricks path (DatabricksSparkAdapter -> .df()), no cluster required
+#  Databricks path (DatabricksSparkAdapter cursor), no cluster required
 # ============================================================================
 class TestDatabricksSparkAdapterPath:
     @staticmethod
@@ -1076,17 +1034,13 @@ class TestDatabricksSparkAdapterPath:
     )
     def test_outcomes_via_spark_proxy(self, make_check, nulls, status, reason):
         ctx, _ = self._ctx(nulls)
-        assert_check_outcome(
-            make_check().evaluate(ctx), status=status, reason_code=reason
-        )
+        assert_check_outcome(make_check().evaluate(ctx), status=status, reason_code=reason)
 
     def test_queries_use_backtick_relation(self, make_check):
         ctx, spark = self._ctx(0)
         make_check().evaluate(ctx)
         assert spark.executed_queries[0] == "DESCRIBE `catalog`.`schema`.`target_view`"
-        assert spark.executed_queries[1].endswith(
-            " FROM `catalog`.`schema`.`target_view`"
-        )
+        assert spark.executed_queries[1].endswith(" FROM `catalog`.`schema`.`target_view`")
 
 
 # ============================================================================
@@ -1104,7 +1058,7 @@ class TestRegressionCases:
             _validate_threshold(10**400)
 
     def test_integer_detection_is_not_fooled_by_type_names(self):
-        class interval_like:  # noqa: N801 - deliberately named to trip the heuristic  # pylint: disable=invalid-name,too-few-public-methods
+        class interval_like:  # noqa: N801
             pass
 
         assert _is_strict_int(interval_like()) is False
