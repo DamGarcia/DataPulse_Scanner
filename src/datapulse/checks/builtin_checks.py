@@ -64,9 +64,7 @@ class UniqueCountCheck(BaseCheck):
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
         if not isinstance(spec, UniqueCheckSpec):
-            raise TypeError(
-                f"{cls.__name__} requires UniqueCheckSpec, got {type(spec).__name__}."
-            )
+            raise TypeError(f"{cls.__name__} requires UniqueCheckSpec, got {type(spec).__name__}.")
 
         cls._validate_runtime_deps(runtime_deps)
 
@@ -158,18 +156,14 @@ class UniqueCountCheck(BaseCheck):
                 or isinstance(query_result[0], bool)
                 or query_result[0] < 0
             ):
-                raise CheckExecutionError(
-                    "Duplicate count query returned an invalid result."
-                )
+                raise CheckExecutionError("Duplicate count query returned an invalid result.")
 
             duplicate_count = query_result[0]
 
         except CheckExecutionError:
             raise
         except Exception as exc:
-            raise CheckExecutionError(
-                "Failed to execute duplicate count query."
-            ) from exc
+            raise CheckExecutionError("Failed to execute duplicate count query.") from exc
 
         passed = duplicate_count <= self.max_allowed_duplicates
 

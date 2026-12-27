@@ -1,4 +1,5 @@
-"""Evaluates uniqueness constraints across SQL engines using distinct aggregate counts."""
+"""Evaluates uniqueness constraints across SQL engines
+using distinct aggregate counts."""
 
 from __future__ import annotations
 
@@ -26,10 +27,12 @@ _MAX_DUPLICATE_SAMPLES: int = 5
 
 
 def _validate_columns(columns: Sequence[Any]) -> list[str]:
-    """Validate each column with the shared strict rule, surfacing failures as ValueError.
+    """Validate each column with the shared strict rule,
+    surfacing failures as ValueError.
 
-    This check's public contract is ValueError for bad column names, while the
-    shared sql_utils helper raises CheckConfigurationError; convert at the boundary.
+    This check's public contract is ValueError for bad column names,
+    while the shared sql_utils helper
+    raises CheckConfigurationError; convert at the boundary.
     """
     try:
         return [validate_identifier(col, kind="column") for col in columns]
@@ -38,7 +41,8 @@ def _validate_columns(columns: Sequence[Any]) -> list[str]:
 
 
 class SqlUniqueCheck(BaseCheck):
-    """Evaluates that target columns or column combinations satisfy uniqueness thresholds."""
+    """Evaluates that target columns or column combinations
+    satisfy uniqueness thresholds."""
 
     def __init__(
         self,
@@ -49,9 +53,7 @@ class SqlUniqueCheck(BaseCheck):
     ) -> None:
         super().__init__(name=name, severity=severity)
         if not columns:
-            raise ValueError(
-                "At least one column must be supplied for uniqueness evaluation."
-            )
+            raise ValueError("At least one column must be supplied for uniqueness evaluation.")
 
         validated_columns = _validate_columns(columns)
 
@@ -71,9 +73,7 @@ class SqlUniqueCheck(BaseCheck):
         """Instantiate ``SqlUniqueCheck`` from a validated ``UniqueCheckSpec``."""
         cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
         if not isinstance(spec, UniqueCheckSpec):
-            raise TypeError(
-                f"{cls.__name__} expects UniqueCheckSpec, got {type(spec).__name__}."
-            )
+            raise TypeError(f"{cls.__name__} expects UniqueCheckSpec, got {type(spec).__name__}.")
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -120,8 +120,7 @@ class SqlUniqueCheck(BaseCheck):
         relation_sql = context.format_relation()
         quote_char = "`" if context.dialect == "databricks" else '"'
         quoted_columns = [
-            quote_column(col, strict_naming=False, quote_char=quote_char)
-            for col in self.columns
+            quote_column(col, strict_naming=False, quote_char=quote_char) for col in self.columns
         ]
         columns_csv = ", ".join(quoted_columns)
         columns_label = sanitize_text(", ".join(self.columns))
@@ -163,7 +162,8 @@ class SqlUniqueCheck(BaseCheck):
             self._log_query_failed(context, start_time, CheckExecutionError)
             raise CheckExecutionError(
                 sanitize_text(
-                    f"Uniqueness query on relation '{context.virtual_table_identifier}' "
+                    "Uniqueness query on relation "
+                    f"'{context.virtual_table_identifier}' "
                     "returned an empty or incomplete result row."
                 ),
                 details={
@@ -178,7 +178,8 @@ class SqlUniqueCheck(BaseCheck):
             self._log_query_failed(context, start_time, CheckExecutionError)
             raise CheckExecutionError(
                 sanitize_text(
-                    f"Uniqueness query on relation '{context.virtual_table_identifier}' "
+                    "Uniqueness query on relation "
+                    f"'{context.virtual_table_identifier}' "
                     "returned NULL aggregate counts."
                 ),
                 details={
@@ -209,7 +210,8 @@ class SqlUniqueCheck(BaseCheck):
                 None,
                 sanitize_text(
                     f"Columns ({columns_label}) satisfy uniqueness within threshold "
-                    f"({duplicate_count} duplicate(s); max allowed: {self.max_allowed_duplicates})."
+                    f"({duplicate_count} duplicate(s); "
+                    f"max allowed: {self.max_allowed_duplicates})."
                 ),
                 {
                     "total_rows": int(total_rows),
@@ -249,7 +251,7 @@ class SqlUniqueCheck(BaseCheck):
 
         duplicate_samples: list[dict[str, Any]] = [
             {str(key): value for key, value in row.items()}
-            for row in sample_df.to_dict(orient="records")
+            for row in sample_df
         ]
 
         logger.warning(
@@ -289,7 +291,8 @@ class SqlUniqueCheck(BaseCheck):
             CheckStatus.FAILED,
             ReasonCode.DUPLICATES_FOUND,
             sanitize_text(
-                f"Detected {duplicate_count} duplicate record(s) on columns ({columns_label}) "
+                f"Detected {duplicate_count} duplicate record(s) "
+                f"on columns ({columns_label}) "
                 f"(exceeds max_allowed_duplicates={self.max_allowed_duplicates})."
             ),
             metrics,

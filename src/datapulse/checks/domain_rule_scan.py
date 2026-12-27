@@ -32,8 +32,7 @@ class DomainRuleScanCheck(BaseCheck):
         cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
         if not isinstance(spec, DomainRuleScanCheckSpec):
             raise TypeError(
-                f"{cls.__name__} expects DomainRuleScanCheckSpec, "
-                f"got {type(spec).__name__}."
+                f"{cls.__name__} expects DomainRuleScanCheckSpec, got {type(spec).__name__}."
             )
         return cls(
             name=spec.name,
