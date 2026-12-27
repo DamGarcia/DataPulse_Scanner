@@ -1,173 +1,60 @@
-# DataPulse
+# DataPulse Scanner
 
-DataPulse is a data-quality scanner for tabular datasets. It can run checks over
-local CSV files, DuckDB datasets, and Databricks SQL Warehouse tables, persist
-audit history to a shared PostgreSQL ledger, and serve a local FastAPI scanner UI.
+DataPulse Scanner evaluates tabular data quality and displays the findings in a
+browser-based report. It can scan CSV files, local DuckDB datasets, or
+Databricks tables and records validation runs in a shared PostgreSQL audit
+ledger.
 
-The `datapulse run` command accepts `--html-report <path>` to export a standalone
-health report. Its indicators summarize reported findings from compatible checks;
-`Not assessed` means the necessary check or data was unavailable, and `Partial`
-means the displayed count does not cover every applicable check or field. Counts
-may overlap across checks. The gate outcome is shown separately from check results.
-Select an indicator to filter the reported samples, or search and filter the
-findings table by indicator and check status. Samples may be truncated; the full
-check diagnostics remain available below the findings table.
+Use DataPulse to:
 
-## Windows desktop prototype
+- compare a target dataset with a comparison baseline;
+- identify missing data, duplicates, drift, schema changes, pattern anomalies,
+  and near-matching values;
+- review check results and supporting findings;
+- download a standalone HTML report;
+- preserve validation-run history in an approved audit ledger.
 
-The desktop prototype opens the Databricks scanner in the user's browser from a
-Windows application window. It does not use a local DuckDB dataset or require
-Docker, Python, or a terminal on the user's machine. Keep the application window
-open while scanning; select **Exit** to stop its local service.
+## Choose how to run DataPulse
 
-The launcher reads per-user configuration from
-`%USERPROFILE%\Documents\DataPulse`. Create that folder and place these files
-there before launch:
+| Method | Best for | Requires |
+|---|---|---|
+| Browser UI with CSV files | Trying the supplied sample or scanning local CSVs | Python 3.11+, PostgreSQL |
+| Browser UI with Databricks | Scanning approved Databricks tables | Python 3.11+, PostgreSQL, Databricks access |
+| Windows desktop application | Organizations that distribute an approved Databricks scanner | DataPulse Windows bundle and per-user configuration |
+| Command line | Automated or reproducible suite runs | Python 3.11+, suite configuration, PostgreSQL |
 
-- `scanner-profile.yml`: the approved Databricks profile described below.
-- `ledger_target.yml`: the approved PostgreSQL ledger target policy described below.
-- `.env`: that user's PostgreSQL connection settings, unless supplied through
-  their process environment. Until the organization establishes its preferred
-  authentication method, keep credentials in this per-user file, do not
-  distribute shared passwords or embed secrets in the executable, and protect
-  the file using appropriate Windows permissions.
+## Install
 
-Users should obtain the approved profile and ledger policy from the
-organization's designated DataPulse deployment owner; this repository does not
-identify that owner or generate a profile for each user. Users should not invent
-or independently change profile values: the profile must match the revision
-activated through the trusted release process. The organization must establish
-who owns profile approval and publication before deploying the scanner.
-
-The database must already be migrated, and the profile must be activated through
-the trusted release process. The target policy must match both the connection
-settings and the ledger identity. Databricks uses the existing browser-based SSO
-flow. The default request ID column is `era_document_id`; a provisioned process
-environment may set `DATAPULSE_REQUEST_ID_COLUMN` if needed. Deployments using
-the previous default must set it to `request_id` to preserve their behavior.
-
-To build the prototype on Windows, from a development environment:
+Run these commands from the repository root on Windows PowerShell:
 
 ```powershell
-python -m pip install -e ".[windows-build]"
-python -m PyInstaller --onedir --windowed --name DataPulseScanner `
-  --exclude-module duckdb --collect-all datapulse --collect-all databricks `
-  --distpath .\dist --workpath .\build\windows-prototype\work `
-  --specpath .\build\windows-prototype .\src\datapulse\ui\windows_launcher.py
-```
-
-Distribute the complete `dist\DataPulseScanner` folder, not only the executable.
-Users can create a desktop shortcut to `DataPulseScanner.exe`. This prototype
-is not an installer and has not been validated against your organization's
-Databricks and PostgreSQL authentication or distribution policies.
-
-## Local FastAPI UI with CSV files
-
-The UI requires a PostgreSQL audit-ledger database. From the repository root,
-install the development dependencies, apply the schema once, and start the UI:
-
-```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
-datapulse ledger migrate --ledger-policy .\ledger_target.yml --env-file .env
-datapulse-ui --ledger-policy .\ledger_target.yml --env-file .env --target-csv stability_data.csv --baseline-csv stability_result.csv --request-id-column test_id
 ```
 
-The default env file is `.env`. It may contain either `DATAPULSE_POSTGRES_DSN`
-or all five connection settings: `DB_HOST`, `DB_NAME`, `DB_USER`,
-`DB_PASSWORD`, and `DB_PORT`. An explicit `--postgres-dsn` or the
-`DATAPULSE_POSTGRES_DSN` process variable takes precedence. Keep credentials
-out of source control.
+Python 3.12 or 3.13 can also be used. Install the Databricks connector instead
+of the development extras when a Databricks-only environment is being prepared:
 
-Open `http://127.0.0.1:8765`. For the supplied sample files, try MKV
-`MKV-810001`, request ID `110001`, and source system `LIMS`. The sample CSVs use
-`test_id` for numeric IDs; the default UI column is `era_document_id`. Use
-`--request-id-column` to select the numeric ID column shared by the target and
-comparison datasets. To preserve the previous default, pass
-`--request-id-column request_id`. Keep real
-database credentials in the ignored `.env` file or environment; do not commit them.
+```powershell
+python -m pip install -e ".[databricks]"
+```
 
-After a scan, the UI shows the health report with all executed checks and reported
-samples. Select an indicator or use the available filters to narrow the results.
-Indicators and diagnostics identify incomplete or unavailable data; sample limits
-still apply. Use **Download HTML report** to save a standalone copy through your
-browser. The scan API no longer accepts `html_report_path`; CLI report export via
-`--html-report` remains available.
+Confirm the commands are available:
 
-## Check suite preflight and execution
+```powershell
+datapulse --help
+datapulse-ui --help
+```
 
-Use `datapulse run config.yaml --dry-run` to validate a YAML or JSON suite and
-resolve its check types. Preflight reports all type-resolution errors and exits
-with code 2 if any are found. It does not open the dataset, construct or evaluate
-checks, or persist a Validation Run. Plugin discovery imports installed plugin
-modules, so their module-level code may run even during preflight. Preflight does
-not validate plugin constructor parameters or dataset-dependent prerequisites.
+## Prepare the audit ledger
 
-A normal run requires an approved ledger target. It resolves every check type
-before opening the dataset, then prepares the dataset and baseline and constructs
-all evaluators before evaluating any check. Type-resolution or evaluator
-construction errors prevent all evaluations and are recorded as error results;
-a newly profiled baseline candidate is not saved. `--fail-fast` applies only
-during evaluation. Dataset-dependent `pre_check` validation remains part of each
-check's evaluation. If some checks have no result, the CLI reports their count
-without assuming whether setup or fail-fast stopped the run.
+The browser UI and normal command-line runs require an accessible PostgreSQL
+audit ledger. Obtain a ledger policy and database credentials from the
+designated deployment owner.
 
-### CLI exit-code contract
-
-The process exit code is the gate outcome: `0` means no blocking failures,
-`1` means one or more CRITICAL checks failed, and `2` means a specification,
-configuration, dataset, engine, ledger, or other run-level error occurred. A
-run-level error takes precedence over a CRITICAL check failure. Warnings and
-non-critical check failures do not block the gate.
-
-The `datapulse-ui` command is a long-lived server rather than a suite-gate
-process. Startup or server errors exit with `2`; individual scan outcomes are
-returned through the UI/API and do not change the server process exit code.
-Reporting and console-output failures are diagnostic only and do not replace
-the exit code already determined for the command.
-
-Not-null, cluster detection, Levenshtein, and pattern anomaly checks can omit
-`columns` to evaluate available columns. Cluster detection and Levenshtein also
-apply their built-in field exclusion policies. Use `exclude_columns` to omit
-specific columns, or set `columns` to an explicit list. Explicitly selected
-columns that are not excluded must exist; missing columns produce a
-`FAILED / COLUMN_MISSING` result with missing and available names in
-`metrics.error_details`. Dataset setup and schema inspection can execute SQL
-before checks run, but a check with missing required columns does not execute
-its data query.
-
-Levenshtein's `max_distinct_threshold` applies to each evaluated column. If a
-column exceeds the limit, the check returns `ERROR` rather than passing with
-incomplete coverage. The column, limit, and observed lower bound are available
-in `metrics.error_details`, along with any earlier near-match findings.
-Numeric drift also returns `ERROR` when a required column lacks an observable
-baseline or runtime mean; partial metrics identify unevaluated columns and retain
-any drift findings from columns already evaluated.
-
-Plugin authors register a `BaseCheck` subclass in the `datapulse.checks` entry
-point group under the configured check type. Implement `pre_check` and
-`run_check`, and optionally `post_check`; do not override or replace `evaluate`.
-The shared lifecycle runs these hooks in order and skips execution and post-check
-when `pre_check` fails. Existing plugins that override `evaluate` must move that
-logic into the hooks. A custom `from_spec` must return an instance of its check
-class. Each type must be unique: a conflict
-between built-in and plugin checks or between plugins stops check registry
-initialization and identifies both sources. Rename or remove the conflicting
-entry point before running DataPulse. Unknown types report `UNKNOWN_CHECK_TYPE`;
-referenced plugin loading, discovery,
-or registration failures report `PLUGIN_LOAD_FAILED`. Raise
-`CheckConfigurationError` from `from_spec` for invalid plugin configuration to
-report `CONFIGURATION_INVALID`; other plugin construction failures report
-`PLUGIN_LOAD_FAILED`. Constructor validation runs during a normal run, not
-preflight.
-
-Plugin specs can use top-level `columns` and `exclude_columns` for the same
-selection behavior. Plugins can read `context.selected_columns`; column names
-hidden in plugin-specific `params` are not validated automatically.
-
-## Shared ledger target policy
-
-The UI, ledger commands, and non-dry-run CLI scans require `--ledger-policy`
-with a reviewed, credential-free YAML file:
+The policy is credential-free and identifies one approved ledger:
 
 ```yaml
 ledger_id: shared-production
@@ -176,108 +63,286 @@ port: 5432
 database: datapulse
 ```
 
-The migration command writes this identity marker to the shared ledger:
+Save this policy as `ledger_target.yml` locally. Keep credentials in an ignored
+`.env` file or process environment, never in the policy or source files.
+
+An `.env` file can contain either a DSN or separate connection settings:
+
+```dotenv
+DATAPULSE_POSTGRES_DSN=postgresql://user:password@host:5432/datapulse
+```
+
+Or:
+
+```dotenv
+DB_HOST=your-postgres-host
+DB_NAME=datapulse
+DB_USER=your-user
+DB_PASSWORD=your-password
+DB_PORT=5432
+```
+
+Apply the database migration once:
 
 ```powershell
 datapulse ledger migrate --ledger-policy .\ledger_target.yml --env-file .env
 ```
 
-The policy file must contain exactly the four shown keys, with non-empty string
-values and an integer port. Migration can claim an unassigned ledger identity or
-confirm the same identity; it will not silently reassign an existing ledger.
+Migration requires an appropriate database role. Ask the database owner before
+running it.
 
-The UI, `datapulse run`, and profile activation commands verify the resolved DSN
-and ledger identity marker before use:
+## Run the browser UI with CSV files
+
+The supplied sample data is already in the repository root:
+
+- `stability_data.csv`: target dataset
+- `stability_result.csv`: comparison baseline
+
+Start the UI:
 
 ```powershell
-datapulse-ui --ledger-policy .\ledger_target.yml --env-file .env --profile .\scanner-profile.yml
-datapulse run config.yaml --ledger-policy .\ledger_target.yml --env-file .env
-datapulse ledger activate-profile .\scanner-profile.yml --revision <approved-commit> --ledger-policy .\ledger_target.yml --env-file .env
+datapulse-ui `
+  --ledger-policy .\ledger_target.yml `
+  --env-file .env `
+  --target-csv .\stability_data.csv `
+  --baseline-csv .\stability_result.csv `
+  --request-id-column test_id
 ```
 
-## Local FastAPI UI with Databricks
+Open <http://127.0.0.1:8765>.
 
-The Databricks UI mode reads only direct Delta tables named by a version-controlled
-profile. The profile contains relation names and warehouse connection coordinates,
-not credentials:
+### Run a sample scan
 
-```yaml
-profile_name: stability
-server_hostname: your-workspace-host
-http_path: /sql/1.0/warehouses/your-warehouse-id
-environments:
-  DEV:
-    target:
-      dataset_name: stability_results
-      catalog: analytics_dev
-      schema_name: quality
-      table_name: stability_results
-    comparison:
-      dataset_name: stability_result
-      catalog: analytics_dev
-      schema_name: quality
-      table_name: stability_result
+1. Select an environment: **DEV**, **TEST**, **UAT**, or **PROD**.
+2. Enter the MKV number, for example `MKV-810001`.
+3. Enter one or more positive request IDs separated by commas, for example
+   `110001`.
+4. Optionally select a source system. The sample CSV uses `LIMS`.
+5. Select **Run scan**.
+
+The request-ID field uses positive integers. The `--request-id-column` option
+must name the matching numeric column in both CSV files. The supplied sample
+uses `test_id`; deployments based on an earlier convention may use
+`era_document_id` or `request_id`.
+
+To keep the server running on another loopback address or port:
+
+```powershell
+datapulse-ui --host 127.0.0.1 --port 9000 --ledger-policy .\ledger_target.yml --env-file .env
 ```
 
-Install the Databricks connector and migrate the shared ledger. Each person must
-connect as their own PostgreSQL identity; the exact Merck authentication method
-must be supplied by the organization's database/authentication owners:
+The host must be a loopback address. Stop the server with `Ctrl+C`.
+
+### Review and download results
+
+After a scan:
+
+- select a health indicator to filter findings;
+- use the finding filters to narrow results;
+- expand diagnostics for check-level detail;
+- select **Download HTML report** to save a standalone report.
+
+Health indicators summarize compatible check findings:
+
+- **Assessed**: the necessary check and source data were available.
+- **Not assessed**: the necessary check or data was unavailable.
+- **Partial**: the report shows incomplete coverage or truncated samples.
+- **Clean**: an assessed indicator has zero reported findings.
+
+Finding counts can overlap across checks and indicators. Use the gate outcome,
+check statuses, and diagnostics rather than finding counts alone.
+
+## Run the browser UI with Databricks
+
+Databricks mode requires an approved, version-controlled profile and an active
+PostgreSQL ledger entry for that profile.
+
+Install the connector and migrate the ledger:
 
 ```powershell
 python -m pip install -e ".[databricks]"
 datapulse ledger migrate --ledger-policy .\ledger_target.yml --env-file .env
-datapulse ledger activate-profile .\scanner-profile.yml --revision <approved-commit> --ledger-policy .\ledger_target.yml --env-file .env
-datapulse-ui --profile .\scanner-profile.yml --ledger-policy .\ledger_target.yml --env-file .env --request-id-column request_id
 ```
 
-The activation command is intended for a trusted release job using the
-`datapulse_profile_publisher` PostgreSQL role. It records the approved profile
-hash and source-control revision in the shared ledger. Scanner users only read
-that registry; a stale or unregistered local profile blocks scans. The user must
-update their checkout after a profile change.
-
-Use a migration/owner role distinct from every scanner login; scanner roles must
-not own the schema/tables or inherit owner/superuser privileges. A database
-administrator must provision the scanner, Steward, and profile-publisher roles,
-then grant the scanner role only the operations it needs. For example:
-
-```sql
-GRANT USAGE ON SCHEMA datapulse_audit TO datapulse_scanner;
-GRANT SELECT, INSERT ON datapulse_audit.validation_run TO datapulse_scanner;
-GRANT SELECT, INSERT ON datapulse_audit.check_result TO datapulse_scanner;
-GRANT SELECT, INSERT ON datapulse_audit.drift_event TO datapulse_scanner;
-GRANT SELECT ON datapulse_audit.schema_baseline TO datapulse_scanner;
-GRANT SELECT ON datapulse_audit.active_scanner_profile TO datapulse_scanner;
-GRANT EXECUTE ON FUNCTION datapulse_audit.append_schema_baseline(
-  TEXT, TEXT, TEXT, TEXT, INTEGER, UUID, TEXT, TEXT, TIMESTAMPTZ, JSONB
-) TO datapulse_scanner;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA datapulse_audit TO datapulse_scanner;
-GRANT USAGE ON SCHEMA datapulse_audit TO datapulse_profile_publisher;
-GRANT EXECUTE ON FUNCTION datapulse_audit.activate_scanner_profile(
-  TEXT, TEXT, TEXT
-) TO datapulse_profile_publisher;
-```
-
-Do not grant scanner identities direct writes to `schema_baseline` or the profile
-registry. Grant later baseline-update authority through membership in
-`datapulse_baseline_steward`; grant profile activation only to the release
-publisher. The deployment migration revokes direct baseline-table modification
-grants. Databricks group-to-PostgreSQL role provisioning remains an organizational
-setup task; the local scanner does not grant itself Steward access.
-
-For each scan, DataPulse checks the configured relations are Delta tables, resolves
-their latest versions, and queries those exact versions. The ledger records the
-target/comparison relation and version, Databricks `session_user()`, profile hash,
-and PostgreSQL writer identity. First-run baseline profiling uses the full
-unfiltered target relation; subsequent UI checks may use the requested filters.
-
-## Tests
-
-Install the project and development dependencies, then run:
+A trusted release job activates an approved profile:
 
 ```powershell
-python -m pip install -e ".[dev]"
-python -m pytest
-ruff check src/ tests/
-mypy --strict src/
+datapulse ledger activate-profile .\scanner-profile.yml `
+  --revision <approved-commit> `
+  --ledger-policy .\ledger_target.yml `
+  --env-file .env
 ```
+
+Start the scanner with that profile:
+
+```powershell
+datapulse-ui `
+  --profile .\scanner-profile.yml `
+  --ledger-policy .\ledger_target.yml `
+  --env-file .env `
+  --request-id-column request_id
+```
+
+Open <http://127.0.0.1:8765>, then select the environment and enter the MKV
+number and request IDs.
+
+The profile contains approved catalog, schema, table, and warehouse coordinates;
+it should not contain credentials. Databricks authentication uses the configured
+workspace browser or organizational SSO flow. Obtain the profile and ledger
+policy from the deployment owner; do not independently replace profile values.
+
+## Run a suite from the command line
+
+A suite is a YAML or JSON file that defines a target dataset and the checks to
+run. This repository includes a DuckDB example at `config.yaml`.
+
+Validate a suite before opening the dataset:
+
+```powershell
+datapulse run config.yaml --dry-run
+```
+
+Dry-run preflight validates the suite and resolves check types. It does not
+execute checks or record a validation run.
+
+Run the suite and save reports:
+
+```powershell
+datapulse run config.yaml `
+  --ledger-policy .\ledger_target.yml `
+  --env-file .env `
+  --html-report .\reports\scan-report.html `
+  --json-dir .\JSON\reports
+```
+
+Useful run options:
+
+| Option | Purpose |
+|---|---|
+| `--environment DEV` | Select DEV, TEST, UAT, or PROD metadata |
+| `--catalog LOCAL` | Identify a Unity Catalog or `LOCAL` source |
+| `--fail-fast` | Stop after the first infrastructure or engine `ERROR` |
+| `--baseline-update` | Create the next schema baseline atomically with the run |
+| `--html-report <path>` | Write a standalone HTML report |
+| `--json-dir <path>` | Write per-check JSON status artifacts |
+
+For an external DuckDB database, the CLI requires provenance settings:
+
+```powershell
+datapulse run config.yaml `
+  --ledger-policy .\ledger_target.yml `
+  --env-file .env `
+  --dataset-sha256 <database-file-sha256>
+```
+
+To use a separate local comparison database:
+
+```powershell
+datapulse run config.yaml `
+  --ledger-policy .\ledger_target.yml `
+  --env-file .env `
+  --baseline-db .\baseline.db `
+  --baseline-table stability_results `
+  --baseline-sha256 <baseline-file-sha256>
+```
+
+### Suite exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | No check blocked the quality gate |
+| `1` | One or more `CRITICAL` checks failed |
+| `2` | Configuration, dataset, engine, ledger, or other run-level error |
+
+Warnings and non-critical check failures do not block the gate. A run-level
+error takes precedence over a critical check failure.
+
+## Use the Windows desktop application
+
+The Windows desktop bundle opens the Databricks scanner in the default browser
+from a small application window.
+
+The organization should provide a complete `DataPulseScanner` folder and the
+approved configuration files. Create this per-user folder:
+
+```text
+%USERPROFILE%\Documents\DataPulse\
+```
+
+Place the approved files in that folder:
+
+- `scanner-profile.yml`
+- `ledger_target.yml`
+- `.env`
+
+The `.env` file contains the user's PostgreSQL connection settings. It may use
+`DATAPULSE_POSTGRES_DSN` or the `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`,
+and `DB_PORT` settings shown above.
+
+Start `DataPulseScanner.exe`, wait for **Scanner is running**, and use
+**Open Scanner** if the browser does not open automatically. Keep the
+application window open while scanning. Select **Exit** to stop the local
+service.
+
+The desktop application does not require Python or Docker on the user's
+machine. The default request-ID column is `era_document_id`; set
+`DATAPULSE_REQUEST_ID_COLUMN=request_id` in the process environment when a
+deployment uses that earlier convention.
+
+## Command-line reference
+
+Run built-in help:
+
+```powershell
+datapulse --help
+datapulse run --help
+datapulse ledger --help
+datapulse-ui --help
+```
+
+Ledger commands:
+
+```powershell
+datapulse ledger migrate --ledger-policy .\ledger_target.yml --env-file .env
+datapulse ledger activate-profile .\scanner-profile.yml --revision <approved-commit> --ledger-policy .\ledger_target.yml --env-file .env
+```
+
+## Troubleshooting
+
+### The UI or CLI says a PostgreSQL DSN is missing
+
+Set `DATAPULSE_POSTGRES_DSN` in `.env`, provide `--postgres-dsn`, or supply all
+five `DB_*` connection settings.
+
+### The ledger policy is rejected
+
+The policy must contain exactly `ledger_id`, `host`, `port`, and `database`,
+with non-empty string values and an integer port.
+
+### A CSV or report is not found
+
+Confirm the path from the repository root or use an absolute Windows path.
+The target and comparison CSV files must exist before the UI starts.
+
+### Request IDs are rejected
+
+Enter comma-separated positive integers. Confirm that `--request-id-column`
+names a column present in both datasets.
+
+### The Databricks profile is stale or unregistered
+
+Update the checkout and obtain a newly activated approved profile. The scanner
+blocks stale or unregistered profiles instead of substituting local defaults.
+
+### Credentials appear in a command or file
+
+Remove the credential and use `.env` or a process environment. `.env` should
+remain excluded from source control and should be protected with appropriate
+Windows permissions.
+
+## Reporting and privacy
+
+Reports can contain data values and request identifiers. Store downloaded HTML
+reports and JSON diagnostics according to the organization's data-handling
+policy. Audit-ledger credentials, Databricks credentials, and other secrets
+must not be committed to this repository.
