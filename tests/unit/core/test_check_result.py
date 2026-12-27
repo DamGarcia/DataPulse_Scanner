@@ -33,7 +33,8 @@ from datapulse.core.common import (
 from tests.unit.unit_test_utils import assert_check_outcome
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name,
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
 
 # ---------------------------------------------------------------------------
@@ -366,9 +367,7 @@ class TestCheckResultReasonValidation:
         assert set(ALLOWED_REASONS) == set(CheckStatus)
 
     def test_allowed_reasons_are_frozen_sets(self) -> None:
-        assert all(
-            isinstance(reasons, frozenset) for reasons in ALLOWED_REASONS.values()
-        )
+        assert all(isinstance(reasons, frozenset) for reasons in ALLOWED_REASONS.values())
 
 
 # ===========================================================================

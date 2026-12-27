@@ -30,8 +30,10 @@ from datapulse.core.schema_baseline import (
 )
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name,
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
+
 
 class TestBaselineOrigin:
     def test_declares_expected_origins(self) -> None:

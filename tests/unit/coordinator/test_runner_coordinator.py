@@ -1,4 +1,4 @@
-"""Unit and component tests for SuiteRunCoordinator, ArtifactWriteSummary, and CoordinatedRunResult."""
+"""Unit and component tests for suite coordination and run artifacts."""
 
 from __future__ import annotations
 
@@ -19,8 +19,10 @@ from datapulse.core.common import CheckStatus, Severity
 from datapulse.spec.specifications import CsvDatasetSpec, RowCountCheckSpec, SuiteSpec
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
+
 
 class _StubLedger:
     def latest_baseline(
@@ -154,13 +156,9 @@ class TestSuiteRunCoordinatorInit:
 
 
 class TestExecuteAndPersist:
-    def test_persistence_failure_propagates_without_artifacts(
-        self, tmp_path: Path
-    ) -> None:
+    def test_persistence_failure_propagates_without_artifacts(self, tmp_path: Path) -> None:
         suite = _make_suite(tmp_path)
-        engine = _StubExecutionEngine(
-            execution_error=RuntimeError("ledger persistence failed")
-        )
+        engine = _StubExecutionEngine(execution_error=RuntimeError("ledger persistence failed"))
         coord = SuiteRunCoordinator(
             audit_ledger=_StubLedger(),
             engine=engine,  # type: ignore[arg-type]
@@ -190,9 +188,7 @@ class TestExecuteAndPersist:
             json_paths=(),
             warnings=(),
         )
-        assert engine.calls == [
-            {"suite": suite, "dataset_spec": None, "fail_fast": True}
-        ]
+        assert engine.calls == [{"suite": suite, "dataset_spec": None, "fail_fast": True}]
 
     def test_writes_html_and_json_artifacts_when_requested(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -212,13 +208,10 @@ class TestExecuteAndPersist:
 
             def generate(self, results: list[CheckResult], exit_code: int) -> str:
                 return (
-                    f"<html>{self.suite_name}:{self.target_path}:"
-                    f"{exit_code}:{len(results)}</html>"
+                    f"<html>{self.suite_name}:{self.target_path}:{exit_code}:{len(results)}</html>"
                 )
 
-        monkeypatch.setattr(
-            coordinator_module, "HtmlReportGenerator", _StubHtmlGenerator
-        )
+        monkeypatch.setattr(coordinator_module, "HtmlReportGenerator", _StubHtmlGenerator)
 
         html_out = tmp_path / "reports" / "health_report.html"
         json_dir = tmp_path / "json_reports"
@@ -237,9 +230,7 @@ class TestExecuteAndPersist:
         assert isinstance(suite.dataset, CsvDatasetSpec)
         assert str(suite.dataset.path) in html_text
 
-        expected_json = (
-            json_dir / str(expected_run.run_id) / "row_count_check_status.json"
-        )
+        expected_json = json_dir / str(expected_run.run_id) / "row_count_check_status.json"
         assert outcome.artifacts.json_paths == (expected_json,)
         assert expected_json.exists()
 

@@ -11,16 +11,16 @@ import pytest
 from datapulse.core.registry import BaseRegistry  # adjust import path as needed
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name,
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name,
 # ruff: noqa: D101, D102, D103, D107, D105
+
 
 class TestInitialization:
     """Verify initial state and optional entry-point discovery."""
 
     def test_initializes_empty_without_plugin_discovery(self) -> None:
-        with patch(
-            "datapulse.core.registry.importlib.metadata.entry_points"
-        ) as mock_eps:
+        with patch("datapulse.core.registry.importlib.metadata.entry_points") as mock_eps:
             reg: BaseRegistry[str, type] = BaseRegistry(namespace="checks")
 
         assert reg._registry == {}
@@ -114,9 +114,7 @@ class TestPluginDiscoveryAndFailureHandling:
             SimpleNamespace(name="plugin_a", load=lambda: handler_a),
             SimpleNamespace(name="plugin_b", load=lambda: handler_b),
         ]
-        mock_eps = MagicMock(
-            return_value=SimpleNamespace(select=MagicMock(return_value=eps))
-        )
+        mock_eps = MagicMock(return_value=SimpleNamespace(select=MagicMock(return_value=eps)))
 
         with patch("datapulse.core.registry.importlib.metadata.entry_points", mock_eps):
             reg: BaseRegistry[str, type] = BaseRegistry(
@@ -139,9 +137,7 @@ class TestPluginDiscoveryAndFailureHandling:
             SimpleNamespace(name="broken_plugin", load=broken_load),
             SimpleNamespace(name="healthy_plugin", load=lambda: good_handler),
         ]
-        mock_eps = MagicMock(
-            return_value=SimpleNamespace(select=MagicMock(return_value=eps))
-        )
+        mock_eps = MagicMock(return_value=SimpleNamespace(select=MagicMock(return_value=eps)))
 
         with (
             patch("datapulse.core.registry.importlib.metadata.entry_points", mock_eps),
@@ -168,9 +164,7 @@ class TestPluginDiscoveryAndFailureHandling:
             SimpleNamespace(name="duplicate_plugin", load=lambda: first_handler),
             SimpleNamespace(name="duplicate_plugin", load=lambda: second_handler),
         ]
-        mock_eps = MagicMock(
-            return_value=SimpleNamespace(select=MagicMock(return_value=eps))
-        )
+        mock_eps = MagicMock(return_value=SimpleNamespace(select=MagicMock(return_value=eps)))
 
         with patch("datapulse.core.registry.importlib.metadata.entry_points", mock_eps):
             reg: BaseRegistry[str, type] = BaseRegistry(
@@ -190,9 +184,7 @@ class TestPluginDiscoveryAndFailureHandling:
         existing_handler = type("Existing", (), {})
         conflicting_handler = type("Conflicting", (), {})
         eps = [SimpleNamespace(name="dup_check", load=lambda: conflicting_handler)]
-        mock_eps = MagicMock(
-            return_value=SimpleNamespace(select=MagicMock(return_value=eps))
-        )
+        mock_eps = MagicMock(return_value=SimpleNamespace(select=MagicMock(return_value=eps)))
 
         reg: BaseRegistry[str, object] = BaseRegistry(namespace="checks")
         reg.register("dup_check", existing_handler)

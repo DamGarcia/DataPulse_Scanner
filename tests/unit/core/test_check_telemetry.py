@@ -1,4 +1,3 @@
-
 """Unit tests for telemetry normalization, diagnostics, and secret redaction.
 
 Verifies:
@@ -100,7 +99,5 @@ def test_error_diagnostics_do_not_expose_credentials(
         summary_metrics=None,
     )
 
-    assert secret.split("=", maxsplit=1)[1] not in str(
-        diagnostics["error_message"]
-    )
+    assert secret.split("=", maxsplit=1)[1] not in str(diagnostics["error_message"])
     assert "[REDACTED]" in str(diagnostics["error_message"])

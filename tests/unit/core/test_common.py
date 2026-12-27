@@ -35,8 +35,10 @@ from datapulse.core.common import (
 )
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name,
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
+
 
 class _IdentifierHolder(BaseModel):
     ident: Identifier
@@ -204,9 +206,7 @@ class TestCoreEnumsAndExitConversion:
             pytest.param(ExitCode.RUN_ERROR, 2, id="run_error_to_2"),
         ],
     )
-    def test_exit_code_numeric_conversion(
-        self, code: ExitCode, expected_int: int
-    ) -> None:
+    def test_exit_code_numeric_conversion(self, code: ExitCode, expected_int: int) -> None:
         via_method = code.to_int()
         via_helper = exit_code_to_int(code)
         assert via_method == expected_int

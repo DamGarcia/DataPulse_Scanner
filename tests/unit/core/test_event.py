@@ -22,8 +22,10 @@ from datapulse.core.events import (  # adjust import path to match package layou
 )
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name,
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
+
 
 class TestEventEnumDefinitions:
     """Verify domain event enum memberships and exact string values."""
@@ -113,10 +115,9 @@ class TestEventEnumDefinitions:
             ),
         ],
     )
-
     def test_event_members_and_values(
         self, enum_cls: type[StrEnum], expected: dict[str, str]
-        ) -> None:
+    ) -> None:
         actual = {member.name: member.value for member in enum_cls}
         assert actual == expected
 
@@ -176,7 +177,6 @@ class TestLogFieldDefinitions:
             ),
         ],
     )
-
     def test_log_field_members_and_values(
         self, field_enum: type[StrEnum], expected: dict[str, str]
     ) -> None:

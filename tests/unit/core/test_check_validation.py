@@ -21,8 +21,10 @@ from datapulse.core.check_validation import (
 )
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name,
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
+
 
 # ---------------------------------------------------------------------------
 # validate_non_negative_int: valid inputs & boundaries
@@ -121,9 +123,7 @@ class TestValidateRowBoundsCombinationsAndOrdering:
             pytest.param(100, 5, id="min_well_above_max"),
         ],
     )
-    def test_rejects_inverted_bounds_ordering(
-        self, min_rows: int, max_rows: int
-    ) -> None:
+    def test_rejects_inverted_bounds_ordering(self, min_rows: int, max_rows: int) -> None:
         with pytest.raises(ValueError, match=r"^min_rows cannot exceed max_rows\.$"):
             validate_row_bounds(min_rows, max_rows)
 
@@ -136,31 +136,15 @@ class TestValidateRowBoundsInvalidAndPrecedence:
         ("min_rows", "max_rows", "expected_pattern"),
         [
             # Negative bounds
-            pytest.param(
-                -1, None, r"^min_rows must be non-negative\.$", id="neg_min_only"
-            ),
-            pytest.param(
-                None, -1, r"^max_rows must be non-negative\.$", id="neg_max_only"
-            ),
-            pytest.param(
-                -1, 5, r"^min_rows must be non-negative\.$", id="neg_min_valid_max"
-            ),
-            pytest.param(
-                0, -1, r"^max_rows must be non-negative\.$", id="valid_min_neg_max"
-            ),
+            pytest.param(-1, None, r"^min_rows must be non-negative\.$", id="neg_min_only"),
+            pytest.param(None, -1, r"^max_rows must be non-negative\.$", id="neg_max_only"),
+            pytest.param(-1, 5, r"^min_rows must be non-negative\.$", id="neg_min_valid_max"),
+            pytest.param(0, -1, r"^max_rows must be non-negative\.$", id="valid_min_neg_max"),
             # Type errors on min_rows / max_rows
-            pytest.param(
-                True, 5, r"^min_rows must be an integer, got bool\.$", id="bool_min"
-            ),
-            pytest.param(
-                0, False, r"^max_rows must be an integer, got bool\.$", id="bool_max"
-            ),
-            pytest.param(
-                "1", 5, r"^min_rows must be an integer, got str\.$", id="str_min"
-            ),
-            pytest.param(
-                0, 2.5, r"^max_rows must be an integer, got float\.$", id="float_max"
-            ),
+            pytest.param(True, 5, r"^min_rows must be an integer, got bool\.$", id="bool_min"),
+            pytest.param(0, False, r"^max_rows must be an integer, got bool\.$", id="bool_max"),
+            pytest.param("1", 5, r"^min_rows must be an integer, got str\.$", id="str_min"),
+            pytest.param(0, 2.5, r"^max_rows must be an integer, got float\.$", id="float_max"),
             # Precedence: min_rows checked before max_rows
             pytest.param(
                 -1,

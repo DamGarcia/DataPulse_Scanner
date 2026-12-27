@@ -19,7 +19,6 @@ import math
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-import pandas as pd
 import pytest
 
 from datapulse.core.baseline_profiler import (
@@ -32,7 +31,8 @@ from datapulse.core.check_exceptions import CheckExecutionError, CheckValidation
 from datapulse.core.schema_baseline import BaselineOrigin
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name,
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
 
 # ---------------------------------------------------------------------------
@@ -43,9 +43,7 @@ from datapulse.core.schema_baseline import BaselineOrigin
 @pytest.fixture
 def execution_context() -> Mock:
     context = Mock()
-    context.suite_specification = SimpleNamespace(
-        dataset=SimpleNamespace(name="test_dataset")
-    )
+    context.suite_specification = SimpleNamespace(dataset=SimpleNamespace(name="test_dataset"))
     context.get_column_types.return_value = {
         "amount": "DOUBLE",
     }
@@ -56,9 +54,9 @@ def execution_context() -> Mock:
 def make_result_frame(
     row_count: int,
     **statistics: float | int | None,
-) -> pd.DataFrame:
+) -> list[dict[str, float | int | None]]:
     """Create a mocked SQL aggregate result."""
-    return pd.DataFrame([{"row_count": row_count, **statistics}])
+    return [{"row_count": row_count, **statistics}]
 
 
 # ---------------------------------------------------------------------------

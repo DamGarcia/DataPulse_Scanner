@@ -40,9 +40,7 @@ from tests.unit.unit_test_utils import (
 
 def _seed_contract_view(con: Any) -> None:
     """Seed the BaseCheck contract module's relevant sample view."""
-    con.execute(
-        "CREATE TABLE source_data (id INTEGER, name VARCHAR, department VARCHAR)"
-    )
+    con.execute("CREATE TABLE source_data (id INTEGER, name VARCHAR, department VARCHAR)")
     con.execute(
         """
         INSERT INTO source_data VALUES
@@ -129,9 +127,7 @@ def test_plugin_spec_missing_columns_fail_before_plugin_hooks(con) -> None:
 
     result = check.evaluate(build_runtime_context(con, "target_view"))
 
-    assert_check_outcome(
-        result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
-    )
+    assert_check_outcome(result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING)
     assert result.metrics["error_details"]["missing_columns"] == [
         "missing_a",
         "missing_b",
@@ -152,9 +148,7 @@ def test_plugin_spec_missing_columns_fail_before_plugin_hooks(con) -> None:
         (("id", "missing"), ("missing",), ["id"]),
     ],
 )
-def test_plugin_receives_resolved_column_selection(
-    con, columns, exclusions, expected
-) -> None:
+def test_plugin_receives_resolved_column_selection(con, columns, exclusions, expected) -> None:
     class SelectionCheck(_StubCheck):
         def run_check(self, context: QualityGateExecutionContext):
             return CheckStatus.PASSED, None, "ok", {"columns": context.selected_columns}
@@ -162,9 +156,7 @@ def test_plugin_receives_resolved_column_selection(
     _seed_contract_view(con)
     spec = make_plugin_spec(columns=columns, exclude_columns=exclusions)
 
-    result = SelectionCheck.from_spec(spec).evaluate(
-        build_runtime_context(con, "target_view")
-    )
+    result = SelectionCheck.from_spec(spec).evaluate(build_runtime_context(con, "target_view"))
 
     assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
     assert result.metrics["columns"] == expected
