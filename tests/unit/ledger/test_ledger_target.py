@@ -47,10 +47,7 @@ def test_verify_ledger_target_rejects_wrong_target_without_echoing_dsn() -> None
 def test_load_ledger_target_policy(tmp_path: Path) -> None:
     path = tmp_path / "ledger-target.yml"
     path.write_text(
-        "ledger_id: shared-prod\n"
-        "host: ledger.example.com\n"
-        "port: 5432\n"
-        "database: datapulse\n",
+        "ledger_id: shared-prod\nhost: ledger.example.com\nport: 5432\ndatabase: datapulse\n",
         encoding="utf-8",
     )
 

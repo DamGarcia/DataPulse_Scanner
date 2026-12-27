@@ -75,7 +75,10 @@ def test_uninitialized_identity_is_allowed_only_for_migration_preflight() -> Non
         "ledger_id: shared-prod\nhost: ledger.example.com\nport: null\ndatabase: datapulse\n",
         "ledger_id: 123\nhost: ledger.example.com\nport: 5432\ndatabase: datapulse\n",
         "ledger_id: shared-prod\nhost: ledger.example.com\nport: '5432'\ndatabase: datapulse\n",
-        "ledger_id: shared-prod\nhost: ledger.example.com\nport: 5432\ndatabase: datapulse\nextra: true\n",
+        (
+            "ledger_id: shared-prod\nhost: ledger.example.com\n"
+            "port: 5432\ndatabase: datapulse\nextra: true\n"
+        ),
         "ledger_id: unassigned\nhost: ledger.example.com\nport: 5432\ndatabase: datapulse\n",
     ],
 )

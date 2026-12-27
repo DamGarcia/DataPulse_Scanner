@@ -39,6 +39,6 @@ def test_validate_sample_size_rejects_bad_values(bad: object) -> None:
 
 
 def test_validate_sample_size_accepts_none_and_valid() -> None:
-    """Test that validate_sample_size returns None for None and returns the value for valid sample sizes."""
+    """Test that validate_sample_size accepts None and valid sizes."""
     assert validate_sample_size(None) is None
     assert validate_sample_size(10) == 10

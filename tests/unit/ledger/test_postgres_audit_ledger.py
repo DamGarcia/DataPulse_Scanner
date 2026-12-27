@@ -100,16 +100,13 @@ def test_record_validation_run_rejects_profile_changed_during_run() -> None:
         "postgresql://db",
         connection_factory=lambda _dsn: conn,
     )
-    run = _run().model_copy(
-        update={"profile_name": "stability", "profile_sha256": "a" * 64}
-    )
+    run = _run().model_copy(update={"profile_name": "stability", "profile_sha256": "a" * 64})
 
     with pytest.raises(CheckExecutionError, match="profile changed during the run"):
         repo.record_validation_run(run)
 
     assert not any(
-        "INSERT INTO datapulse_audit.validation_run" in sql
-        for sql, _params in conn.cur.calls
+        "INSERT INTO datapulse_audit.validation_run" in sql for sql, _params in conn.cur.calls
     )
     assert conn.commits == 0
 
@@ -159,8 +156,7 @@ def test_explicit_schema_migration_executes_postgres_ddl_and_commits() -> None:
     ]
     assert len(migration_scripts) == 3
     assert all(
-        f"version {version}" in script
-        for version, script in enumerate(migration_scripts, start=1)
+        f"version {version}" in script for version, script in enumerate(migration_scripts, start=1)
     )
     assert "VALUES (3, 'stable shared-ledger identity marker')" in migration_scripts[2]
     assert conn.commits == 3

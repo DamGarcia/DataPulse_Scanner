@@ -36,10 +36,7 @@ class _PostgresIdentityLedger(PostgresAuditLedgerRepository):
 
 def _write_policy(path: Path) -> None:
     path.write_text(
-        "ledger_id: shared-prod\n"
-        "host: ledger.example.com\n"
-        "port: 5432\n"
-        "database: datapulse\n",
+        "ledger_id: shared-prod\nhost: ledger.example.com\nport: 5432\ndatabase: datapulse\n",
         encoding="utf-8",
     )
 
@@ -62,9 +59,7 @@ def _create_app(
 
 def test_postgres_scanner_requires_ledger_target_policy() -> None:
     with pytest.raises(CheckConfigurationError, match="target policy is required"):
-        _create_app(
-            postgres_dsn="postgresql://scanner@ledger.example.com:5432/datapulse"
-        )
+        _create_app(postgres_dsn="postgresql://scanner@ledger.example.com:5432/datapulse")
 
 
 def test_fastapi_app_accepts_approved_postgres_identity(tmp_path: Path) -> None:
@@ -73,9 +68,7 @@ def test_fastapi_app_accepts_approved_postgres_identity(tmp_path: Path) -> None:
 
     app = _create_app(
         postgres_dsn="postgresql://scanner@ledger.example.com:5432/datapulse",
-        audit_ledger_repository=_PostgresIdentityLedger(
-            ("shared-prod", "datapulse", 5432)
-        ),
+        audit_ledger_repository=_PostgresIdentityLedger(("shared-prod", "datapulse", 5432)),
         ledger_policy_path=policy_path,
     )
 

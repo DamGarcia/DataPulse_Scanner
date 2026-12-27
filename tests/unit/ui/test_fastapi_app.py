@@ -28,8 +28,7 @@ def test_local_ui_startup_reports_check_type_collisions(
         encoding="utf-8",
     )
     (metadata / "entry_points.txt").write_text(
-        "[datapulse.checks]\n"
-        "row_count = datapulse.checks.builtin_checks:RowCountCheck\n",
+        "[datapulse.checks]\nrow_count = datapulse.checks.builtin_checks:RowCountCheck\n",
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
@@ -56,8 +55,7 @@ def test_ui_launcher_reports_check_type_collisions(
         encoding="utf-8",
     )
     (metadata / "entry_points.txt").write_text(
-        "[datapulse.checks]\n"
-        "row_count = datapulse.checks.builtin_checks:RowCountCheck\n",
+        "[datapulse.checks]\nrow_count = datapulse.checks.builtin_checks:RowCountCheck\n",
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
@@ -65,10 +63,14 @@ def test_ui_launcher_reports_check_type_collisions(
     result = CliRunner().invoke(
         launcher_app,
         [
-            "--postgres-dsn", "postgresql://localhost/datapulse",
-            "--ledger-policy", str(tmp_path / "policy.yml"),
-            "--target-csv", str(_UI_FIXTURE_DIR / "target.csv"),
-            "--baseline-csv", str(_UI_FIXTURE_DIR / "baseline.csv"),
+            "--postgres-dsn",
+            "postgresql://localhost/datapulse",
+            "--ledger-policy",
+            str(tmp_path / "policy.yml"),
+            "--target-csv",
+            str(_UI_FIXTURE_DIR / "target.csv"),
+            "--baseline-csv",
+            str(_UI_FIXTURE_DIR / "baseline.csv"),
         ],
     )
 
@@ -88,9 +90,7 @@ def test_ui_server_startup_failure_uses_run_error_exit_code(
         monkeypatch.setattr(
             ui_launcher,
             "create_local_scanner_app",
-            lambda **_kwargs: (_ for _ in ()).throw(
-                RuntimeError("scanner setup unavailable")
-            ),
+            lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("scanner setup unavailable")),
         )
     else:
         monkeypatch.setattr(
@@ -101,9 +101,7 @@ def test_ui_server_startup_failure_uses_run_error_exit_code(
         monkeypatch.setattr(
             ui_launcher.uvicorn,
             "run",
-            lambda *_args, **_kwargs: (_ for _ in ()).throw(
-                OSError("server socket unavailable")
-            ),
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("server socket unavailable")),
         )
 
     result = CliRunner().invoke(
@@ -137,15 +135,17 @@ def test_ui_launcher_passes_default_and_explicit_request_id_column(
 ) -> None:
     received: dict[str, Any] = {}
     factory = "create_databricks_scanner_app" if databricks else "create_local_scanner_app"
-    monkeypatch.setattr(
-        ui_launcher, factory, lambda **kwargs: received.update(kwargs) or object()
-    )
+    monkeypatch.setattr(ui_launcher, factory, lambda **kwargs: received.update(kwargs) or object())
     monkeypatch.setattr(ui_launcher.uvicorn, "run", lambda *_args, **_kwargs: None)
     args = [
-        "--postgres-dsn", "postgresql://localhost/datapulse",
-        "--ledger-policy", str(tmp_path / "policy.yml"),
-        "--target-csv", str(_UI_FIXTURE_DIR / "target.csv"),
-        "--baseline-csv", str(_UI_FIXTURE_DIR / "baseline.csv"),
+        "--postgres-dsn",
+        "postgresql://localhost/datapulse",
+        "--ledger-policy",
+        str(tmp_path / "policy.yml"),
+        "--target-csv",
+        str(_UI_FIXTURE_DIR / "target.csv"),
+        "--baseline-csv",
+        str(_UI_FIXTURE_DIR / "baseline.csv"),
         *option,
     ]
     if databricks:

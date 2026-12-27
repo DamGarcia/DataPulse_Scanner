@@ -86,8 +86,7 @@ def test_databricks_ui_startup_reports_check_type_collisions(
         encoding="utf-8",
     )
     (metadata / "entry_points.txt").write_text(
-        "[datapulse.checks]\n"
-        "row_count = datapulse.checks.builtin_checks:RowCountCheck\n",
+        "[datapulse.checks]\nrow_count = datapulse.checks.builtin_checks:RowCountCheck\n",
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))

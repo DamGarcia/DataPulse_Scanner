@@ -29,9 +29,7 @@ def test_main_uses_documents_for_user_configuration(
     monkeypatch.setattr(
         windows_launcher,
         "DesktopLauncher",
-        lambda _root, config_directory: received.update(
-            config_directory=config_directory
-        ),
+        lambda _root, config_directory: received.update(config_directory=config_directory),
     )
     monkeypatch.setattr(windows_launcher.Path, "home", lambda: tmp_path)
 
@@ -121,9 +119,7 @@ def test_desktop_starts_loopback_service_and_shuts_down(
     monkeypatch.setattr(windows_launcher.tk, "Button", Widget)
     monkeypatch.setattr(windows_launcher.tk, "StringVar", Widget)
     opened: list[str] = []
-    monkeypatch.setattr(
-        windows_launcher.webbrowser, "open", lambda url: opened.append(url) or True
-    )
+    monkeypatch.setattr(windows_launcher.webbrowser, "open", lambda url: opened.append(url) or True)
     launcher = windows_launcher.DesktopLauncher(Root(), tmp_path)  # type: ignore[arg-type]
     try:
         deadline = time.monotonic() + 10
@@ -154,6 +150,15 @@ class NoDuckDB(importlib.abc.MetaPathFinder):
             raise ModuleNotFoundError("DuckDB is not installed")
         return None
 
+class RowCursor:
+    description = [("row_count",)]
+
+    def fetchone(self):
+        return (1,)
+
+    def fetchall(self):
+        return [(1,)]
+
 sys.meta_path.insert(0, NoDuckDB())
 from datapulse.coordinator import execution_engine as module
 from datapulse.core.check_result import CheckResult
@@ -161,8 +166,23 @@ from datapulse.core.common import CheckStatus, Severity
 from datapulse.spec.specifications import DatabricksDatasetSpec, RowCountCheckSpec, SuiteSpec
 from datapulse.ui.windows_launcher import create_desktop_app
 
-target = DatabricksDatasetSpec(name="target", catalog="main", schema="quality", table_name="results")
-suite = SuiteSpec(name="test", dataset=target, checks=(RowCountCheckSpec(name="count", type="row_count", min_rows=1),))
+target = DatabricksDatasetSpec(
+    name="target",
+    catalog="main",
+    schema="quality",
+    table_name="results",
+)
+suite = SuiteSpec(
+    name="test",
+    dataset=target,
+    checks=(
+        RowCountCheckSpec(
+            name="count",
+            type="row_count",
+            min_rows=1,
+        ),
+    ),
+)
 ledger = MagicMock()
 engine = module.ExecutionEngine(
     audit_ledger=ledger, databricks_engine_factory=lambda: object(),
@@ -170,7 +190,20 @@ engine = module.ExecutionEngine(
 )
 module.pin_delta_snapshot = lambda spec, connection: spec.model_copy(update={"version": 1})
 module.get_databricks_session_user = lambda connection: "user"
-engine._open_initialized_connection = lambda *args: (object(), SimpleNamespace(dialect="databricks"))
+row_engine = SimpleNamespace(execute=lambda query: RowCursor())
+engine._open_initialized_connection = lambda *args: (
+    row_engine,
+    SimpleNamespace(
+        dialect="databricks",
+        con=row_engine,
+        engine=row_engine,
+        virtual_table_identifier="main.quality.results",
+        format_relation=lambda relation=None: (
+            relation or "main.quality.results"
+        ),
+        get_table_columns=lambda: {"count": "BIGINT"},
+    ),
+)
 engine._resolve_baseline = lambda *args, **kwargs: (None, False)
 engine._evaluate_spec = lambda spec, context, active_baseline=None: CheckResult(
     check_name="count", check_type="row_count", severity=Severity.CRITICAL,

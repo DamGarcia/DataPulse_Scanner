@@ -4,8 +4,10 @@ Provides:
     - Standardized DuckDB and Databricks target-view names.
     - Shared SQL query classifiers for DESCRIBE and PRAGMA table_info statements.
     - Conversion of DESCRIBE-style metadata rows into DuckDB PRAGMA result shapes.
-    - A configurable MockConnection supporting metadata queries, aggregate results, cursor operations, and execution errors.
-    - Fake Spark DataFrame and Spark session implementations for Databricks adapter testing without a cluster.
+    - A configurable MockConnection supporting metadata queries,
+      aggregate results, cursor operations, and execution errors.
+    - Fake Spark DataFrame and Spark session implementations for
+      Databricks adapter testing without a cluster.
     - Runtime execution context factories using the production context initializer.
     - DuckDB-specific runtime context construction.
     - Canonical CheckResult outcome assertions for status, reason code, and execution duration.
@@ -14,8 +16,6 @@ Provides:
 from __future__ import annotations
 
 from typing import Any, cast
-
-import pandas as pd
 
 from datapulse.context.runtime_execution_context import (
     DatabricksSparkAdapter,
@@ -76,12 +76,8 @@ class MockConnection:
     ) -> None:
         """Initialize the connection test double and its canned result sets."""
         self.result = result
-        self.describe_rows = (
-            describe_rows if describe_rows is not None else [("id", "BIGINT")]
-        )
-        self.rows = (
-            rows if rows is not None else ([result] if result is not None else [])
-        )
+        self.describe_rows = describe_rows if describe_rows is not None else [("id", "BIGINT")]
+        self.rows = rows if rows is not None else ([result] if result is not None else [])
         self.error = error
         self.run_error = run_error
         self.executed_queries: list[str] = []
@@ -144,12 +140,11 @@ class MockConnection:
 class _FakeSparkDataFrame:
     """Minimal slice of a PySpark DataFrame used by `_SparkCursorProxy`."""
 
-    def __init__(
-        self, rows: list[tuple[Any, ...]], columns: list[str] | None = None
-    ) -> None:
+    def __init__(self, rows: list[tuple[Any, ...]], columns: list[str] | None = None) -> None:
         """Initialize the fake frame with rows and optional column names."""
         self._rows = rows
         self._columns = columns
+        self.columns = columns or []
 
     def take(self, n: int) -> list[tuple[Any, ...]]:
         """Return up to ``n`` rows from the fake Spark DataFrame."""
@@ -159,15 +154,11 @@ class _FakeSparkDataFrame:
         """Return all rows from the fake Spark DataFrame."""
         return list(self._rows)
 
-    def toPandas(self) -> pd.DataFrame:  # noqa: N802 - mirrors the PySpark API
-        """Convert the fake Spark DataFrame to a pandas DataFrame."""
-        return pd.DataFrame(self._rows, columns=self._columns)
-
 
 class FakeSparkSession:
     """Spark stand-in: DESCRIBE returns canned rows, anything else the aggregate row.
 
-    Lets the Databricks code path (`DatabricksSparkAdapter` -> `.df()`) run in CI
+    Lets the Databricks code path (`DatabricksSparkAdapter` -> cursor methods) run in CI
     without a cluster.
     """
 
@@ -186,9 +177,7 @@ class FakeSparkSession:
         self.executed_queries.append(query)
         if _is_describe(query):
             return _FakeSparkDataFrame(list(self._describe_rows))
-        return _FakeSparkDataFrame(
-            [tuple(self._aggregate.values())], list(self._aggregate)
-        )
+        return _FakeSparkDataFrame([tuple(self._aggregate.values())], list(self._aggregate))
 
 
 def create_view(con: Any, select_sql: str, view_name: str = "target_view") -> None:
