@@ -57,7 +57,7 @@ def _format_literal(value: Any) -> str:
 
 
 def build_databricks_relation_query(spec: DatabricksDatasetSpec) -> str:
-    """Build a read-only SELECT query from a DatabricksDatasetSpec with filters and sample bounds."""
+    """Build a filtered, bounded read-only relation query."""
     relation = quote_relation(
         f"{spec.catalog}.{spec.schema_name}.{spec.table_name}",
         quote_char="`",
@@ -66,8 +66,7 @@ def build_databricks_relation_query(spec: DatabricksDatasetSpec) -> str:
         relation += f" VERSION AS OF {spec.version}"
     if spec.columns:
         projected = ", ".join(
-            quote_column(col, strict_naming=False, quote_char="`")
-            for col in spec.columns
+            quote_column(col, strict_naming=False, quote_char="`") for col in spec.columns
         )
     else:
         projected = "*"
@@ -96,8 +95,7 @@ class DatabricksDatasetSource(DatasetSource):
         del kwargs
         if not isinstance(spec, DatabricksDatasetSpec):
             raise TypeError(
-                f"{cls.__name__} expects DatabricksDatasetSpec, "
-                f"got {type(spec).__name__}."
+                f"{cls.__name__} expects DatabricksDatasetSpec, got {type(spec).__name__}."
             )
         return cls(spec=spec)
 
@@ -115,8 +113,7 @@ class DatabricksDatasetSource(DatasetSource):
             con.execute(sql)
         except Exception as exc:
             raise CheckExecutionError(
-                f"Failed to register Databricks view '{view_name}' "
-                f"for '{self.spec.name}': {exc}"
+                f"Failed to register Databricks view '{view_name}' for '{self.spec.name}': {exc}"
             ) from exc
 
 
@@ -133,9 +130,7 @@ def pin_delta_snapshot(
         detail_cursor = engine.execute(f"DESCRIBE DETAIL {relation}")
         detail = detail_cursor.fetchone()
         if not detail:
-            raise CheckExecutionError(
-                f"Databricks returned no table details for '{relation}'."
-            )
+            raise CheckExecutionError(f"Databricks returned no table details for '{relation}'.")
         table_format = str(detail[0]).strip().lower()
         if table_format != "delta":
             raise CheckConfigurationError(
@@ -166,15 +161,11 @@ def get_databricks_session_user(engine: Any) -> str:
         cursor = engine.execute("SELECT session_user()")
         row = cursor.fetchone()
     except Exception as exc:
-        raise CheckExecutionError(
-            f"Unable to obtain Databricks session_user(): {exc}"
-        ) from exc
+        raise CheckExecutionError(f"Unable to obtain Databricks session_user(): {exc}") from exc
 
     actor = str(row[0]).strip() if row and row[0] is not None else ""
     if not actor:
-        raise CheckExecutionError(
-            "Databricks session_user() returned no authenticated principal."
-        )
+        raise CheckExecutionError("Databricks session_user() returned no authenticated principal.")
     return actor
 
 
@@ -186,10 +177,7 @@ def _render_filter_clause(flt: DatabricksFilter) -> str:
             raise CheckConfigurationError(
                 "Case-insensitive Databricks filters require string equality."
             )
-        return (
-            f"LOWER(TRIM(CAST({col_sql} AS STRING))) = "
-            f"LOWER({_format_literal(flt.value)})"
-        )
+        return f"LOWER(TRIM(CAST({col_sql} AS STRING))) = LOWER({_format_literal(flt.value)})"
     if flt.operator == "IN":
         if not isinstance(flt.value, Sequence) or isinstance(flt.value, (str, bytes)):
             raise CheckConfigurationError(

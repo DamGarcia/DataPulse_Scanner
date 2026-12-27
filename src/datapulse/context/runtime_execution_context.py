@@ -6,8 +6,6 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, Protocol, Self, cast, runtime_checkable
 
-import pandas as pd
-
 from datapulse.core.check_exceptions import (
     CheckConfigurationError,
     CheckExecutionError,
@@ -29,9 +27,7 @@ class SqlExecutionEngine(Protocol):
 
     def execute(self, query: str) -> Any:
         """Execute a read-only SQL query and return a cursor or result handle."""
-        raise NotImplementedError(
-            "SqlExecutionEngine.execute must be implemented by adapters."
-        )
+        raise NotImplementedError("SqlExecutionEngine.execute must be implemented by adapters.")
 
 
 class DatabricksSparkAdapter:
@@ -50,6 +46,12 @@ class _SparkCursorProxy:
 
     def __init__(self, spark_df: Any) -> None:
         self._spark_df = spark_df
+        column_names = getattr(spark_df, "columns", None)
+        self.description = (
+            [(str(name), None, None, None, None, None, None) for name in column_names]
+            if isinstance(column_names, (list, tuple))
+            else None
+        )
 
     def fetchone(self) -> tuple[Any, ...] | None:
         """Return the first row of the result set as a tuple, or None if empty."""
@@ -59,10 +61,6 @@ class _SparkCursorProxy:
     def fetchall(self) -> list[tuple[Any, ...]]:
         """Return all rows of the result set as a list of tuples."""
         return [tuple(row) for row in self._spark_df.collect()]
-
-    def df(self) -> pd.DataFrame:
-        """Return the result set as a Pandas DataFrame."""
-        return self._spark_df.toPandas()
 
 
 def _describe_data_rows(rows: list[Any]) -> list[Any]:
@@ -98,7 +96,7 @@ class QualityGateExecutionContext:
 
     @property
     def con(self) -> SqlExecutionEngine:
-        """Backwards-compatible alias for check implementations calling `context.con.execute(...)`."""
+        """Provide the backwards-compatible execution-context alias."""
         return self.engine
 
     @property
@@ -107,15 +105,13 @@ class QualityGateExecutionContext:
         return self.engine
 
     def format_relation(self, relation_name: str | None = None) -> str:
-        """Validate and quote a 1-part view or 3-part `catalog.schema.table` for the active dialect."""
-        target = (
-            self.virtual_table_identifier if relation_name is None else relation_name
-        )
+        """Validate and quote a relation for the active SQL dialect."""
+        target = self.virtual_table_identifier if relation_name is None else relation_name
         quote_char = "`" if self.dialect == "databricks" else '"'
         return quote_relation(target, quote_char=quote_char)
 
-    def execute_sql_query(self, sql_query: str) -> pd.DataFrame:
-        """Execute SQL against the active engine and return the result as a DataFrame."""
+    def execute_sql_query(self, sql_query: str) -> list[dict[str, Any]]:
+        """Execute SQL and return rows as column-name mappings."""
         try:
             cursor = cast(Any, self.engine).execute(sql_query)
         except CheckExecutionError:
@@ -129,22 +125,20 @@ class QualityGateExecutionContext:
             raise CheckExecutionError(
                 f"Engine returned None for query on relation '{self.virtual_table_identifier}'."
             )
-        if hasattr(cursor, "df"):
-            return cursor.df()
         if not hasattr(cursor, "fetchall"):
             raise CheckExecutionError(
-                f"Engine returned {type(cursor).__name__}; expected .df() or .fetchall()."
+                f"Engine returned {type(cursor).__name__}; expected .fetchall()."
             )
         rows = cursor.fetchall()
         columns = (
-            [desc[0] for desc in cursor.description]
-            if getattr(cursor, "description", None)
-            else []
+            [desc[0] for desc in cursor.description] if getattr(cursor, "description", None) else []
         )
-        return pd.DataFrame(rows, columns=columns)
+        if not columns:
+            return [{str(i): value for i, value in enumerate(row)} for row in rows]
+        return [dict(zip(columns, row, strict=True)) for row in rows]
 
     def _fetch_relation_rows(self, query: str, error_context: str) -> list[Any]:
-        """Validate target relation outside try/except and run a metadata query with error wrapping."""
+        """Validate the relation and wrap metadata-query failures."""
         self.format_relation()
         try:
             cursor = self.engine.execute(query)
@@ -152,13 +146,17 @@ class QualityGateExecutionContext:
                 raise CheckExecutionError(
                     f"Engine returned {type(cursor).__name__}; expected a cursor with .fetchall()."
                 )
-            return cursor.fetchall()
+            rows = cast(Any, cursor.fetchall())
+            if not isinstance(rows, list):
+                raise CheckExecutionError(
+                    f"Engine returned {type(rows).__name__}; expected a list of rows."
+                )
+            return rows
         except CheckExecutionError:
             raise
         except Exception as exc:
             raise CheckExecutionError(
-                f"{error_context} for relation '{self.virtual_table_identifier}'. "
-                f"Cause: {exc}"
+                f"{error_context} for relation '{self.virtual_table_identifier}'. Cause: {exc}"
             ) from exc
 
     def _inspect_relation_columns(self, error_context: str) -> list[tuple[str, str]]:
@@ -208,11 +206,13 @@ class QualityGateExecutionContext:
         for col_name, raw_dtype in pairs:
             if not raw_dtype:
                 raise CheckExecutionError(
-                    f"Missing data type for column '{col_name}' in relation '{self.virtual_table_identifier}'."
+                    f"Missing data type for column '{col_name}' in relation "
+                    f"'{self.virtual_table_identifier}'."
                 )
             if col_name in column_types:
                 raise CheckExecutionError(
-                    f"Duplicate column '{col_name}' found while inspecting relation '{self.virtual_table_identifier}'."
+                    f"Duplicate column '{col_name}' found while inspecting relation "
+                    f"'{self.virtual_table_identifier}'."
                 )
             column_types[col_name] = raw_dtype
         return column_types
@@ -226,12 +226,8 @@ class QualityGateExecutionContext:
         self, columns: Sequence[str], *, available_columns: Collection[str] | None = None
     ) -> None:
         """Validate required column names against the effective dataset schema."""
-        available = (
-            self.get_table_columns() if available_columns is None else available_columns
-        )
-        missing = list(
-            dict.fromkeys(column for column in columns if column not in available)
-        )
+        available = self.get_table_columns() if available_columns is None else available_columns
+        missing = list(dict.fromkeys(column for column in columns if column not in available))
         if missing:
             if len(missing) == 1:
                 message = (
@@ -307,7 +303,7 @@ class QualityGateExecutionContext:
         dialect: EngineDialect = "duckdb",
         approved_relation: str | None = None,
     ) -> QualityGateExecutionContext:
-        """Initialize the execution context for either local DuckDB or distributed Databricks runs."""
+        """Initialize a local DuckDB or distributed Databricks context."""
         if not isinstance(connection, SqlExecutionEngine):
             raise CheckConfigurationError(
                 f"Engine must expose execute(); got {type(connection).__name__}. "

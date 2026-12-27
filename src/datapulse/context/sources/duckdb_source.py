@@ -76,8 +76,7 @@ def validate_max_execution_seconds(timeout_seconds: float) -> float:
         or timeout_seconds <= 0.0
     ):
         raise ValueError(
-            "max_execution_seconds must be a positive finite number, "
-            f"got {timeout_seconds!r}."
+            f"max_execution_seconds must be a positive finite number, got {timeout_seconds!r}."
         )
     return float(timeout_seconds)
 
@@ -246,9 +245,7 @@ def _resolve_approved_database_path(
 
     candidate = Path(raw_database_path)
     if not path_policy.allow_symlinks and candidate.is_symlink():
-        raise PermissionError(
-            "Symbolic links are prohibited for database paths."
-        )
+        raise PermissionError("Symbolic links are prohibited for database paths.")
 
     resolved_target = candidate.resolve(strict=True)
 
@@ -268,9 +265,7 @@ def _resolve_approved_database_path(
             approved_roots.append(root_path.resolve(strict=True))
 
     if not any(resolved_target.is_relative_to(root) for root in approved_roots):
-        raise PermissionError(
-            "Database path is outside all approved data directories."
-        )
+        raise PermissionError("Database path is outside all approved data directories.")
 
     open_flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
     if not path_policy.allow_symlinks:
@@ -286,19 +281,13 @@ def _resolve_approved_database_path(
             )
 
         if not os.access(resolved_target, os.R_OK):
-            raise PermissionError(
-                "Insufficient read permissions for database"
-            )
+            raise PermissionError("Insufficient read permissions for database")
         if not read_only and not os.access(resolved_target, os.W_OK):
-            raise PermissionError(
-                "Insufficient write permissions for read-write database"
-            )
+            raise PermissionError("Insufficient write permissions for read-write database")
 
         path_stat = os.stat(resolved_target)
         if (st.st_dev, st.st_ino) != (path_stat.st_dev, path_stat.st_ino):
-            raise RuntimeError(
-                "Filesystem race condition detected while opening database"
-            )
+            raise RuntimeError("Filesystem race condition detected while opening database")
     except Exception:
         os.close(fd)
         raise
@@ -345,21 +334,18 @@ def _verify_database_provenance(
     st = os.fstat(pinned_fd)
     if provenance_policy.reject_world_writable and (st.st_mode & stat.S_IWOTH):
         raise PermissionError(
-            f"Rejected external database: file is world-writable "
-            f"(mode {oct(st.st_mode)})."
+            f"Rejected external database: file is world-writable (mode {oct(st.st_mode)})."
         )
     if provenance_policy.reject_group_writable and (st.st_mode & stat.S_IWGRP):
         raise PermissionError(
-            f"Rejected external database: file is group-writable "
-            f"(mode {oct(st.st_mode)})."
+            f"Rejected external database: file is group-writable (mode {oct(st.st_mode)})."
         )
     if (
         provenance_policy.allowed_owner_uids is not None
         and st.st_uid not in provenance_policy.allowed_owner_uids
     ):
         raise PermissionError(
-            f"Rejected external database: owner UID {st.st_uid} "
-            "is not in allowed_owner_uids."
+            f"Rejected external database: owner UID {st.st_uid} is not in allowed_owner_uids."
         )
 
     actual_sha256 = _compute_fd_sha256(pinned_fd)
@@ -439,7 +425,8 @@ def _attach_duckdb_database(
 
         if resolved_existing != expected_path_str:
             raise RuntimeError(
-                f"DuckDB catalog alias collision for {alias!r}: already attached to a different path."
+                f"DuckDB catalog alias collision for {alias!r}: "
+                "already attached to a different path."
             )
         if bool(existing_readonly) != bool(read_only):
             raise RuntimeError(
@@ -458,9 +445,7 @@ def _attach_duckdb_database(
     post_stat = os.stat(resolved_db_path)
     if (fd_stat.st_dev, fd_stat.st_ino) != (post_stat.st_dev, post_stat.st_ino):
         con.execute(f"DETACH {quoted_alias}")
-        raise RuntimeError(
-            "TOCTOU race detected during ATTACH; catalog detached."
-        )
+        raise RuntimeError("TOCTOU race detected during ATTACH; catalog detached.")
 
     return alias
 
@@ -475,9 +460,7 @@ class DuckDBDatasetSource(DatasetSource):
     sql_policy: SqlExecutionPolicy = field(default_factory=SqlExecutionPolicy)
     author_trust_level: SqlAuthorTrustLevel = SqlAuthorTrustLevel.UNTRUSTED_USER
     path_policy: DatabasePathPolicy = field(default_factory=DatabasePathPolicy)
-    provenance_policy: DatabaseProvenancePolicy = field(
-        default_factory=DatabaseProvenancePolicy
-    )
+    provenance_policy: DatabaseProvenancePolicy = field(default_factory=DatabaseProvenancePolicy)
     source_producer: str | None = None
     expected_sha256: str | None = None
     audit_sink: Callable[[DatabaseAuditRecord], None] | None = None
@@ -487,9 +470,7 @@ class DuckDBDatasetSource(DatasetSource):
     def from_spec(cls, spec: BaseDatasetSpec, **kwargs: Any) -> Self:
         """Construct a DuckDBDatasetSource from a validated DuckDBDatasetSpec."""
         if not isinstance(spec, DuckDBDatasetSpec):
-            raise TypeError(
-                f"{cls.__name__} expects DuckDBDatasetSpec, got {type(spec).__name__}."
-            )
+            raise TypeError(f"{cls.__name__} expects DuckDBDatasetSpec, got {type(spec).__name__}.")
         return cls(spec=spec, **kwargs)
 
     def register_view(self, con: duckdb.DuckDBPyConnection, view_name: str) -> None:
@@ -550,9 +531,7 @@ class DuckDBDatasetSource(DatasetSource):
             max_sample_size=self.max_sample_size,
         )
         limit_clause = (
-            f" LIMIT {validated_sample_size}"
-            if validated_sample_size is not None
-            else ""
+            f" LIMIT {validated_sample_size}" if validated_sample_size is not None else ""
         )
 
         if self.spec.table_name is not None:
