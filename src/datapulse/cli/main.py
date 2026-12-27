@@ -83,7 +83,8 @@ def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
     run_result: Run = outcome.run
     table = Table(
         title=(
-            f"Suite: {run_result.suite_name}  ·  Dataset: {run_result.dataset_name}  ·  "
+            f"Suite: {run_result.suite_name}  ·  "
+            f"Dataset: {run_result.dataset_name}  ·  "
             f"Run: {run_result.run_id}"
         )
     )
@@ -159,7 +160,7 @@ def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
     if missing_results > 0:
         safe_console_print(
             console,
-            f"[yellow]{missing_results} of {planned_checks} checks have no result.[/yellow]"
+            f"[yellow]{missing_results} of {planned_checks} checks have no result.[/yellow]",
         )
 
     safe_console_print(console, "[dim]Audit ledger persisted:[/dim] PostgreSQL")
@@ -171,7 +172,7 @@ def _render_run(outcome: CoordinatedRunResult, planned_checks: int) -> None:
         safe_console_print(
             console,
             f"[dim]JSON check artifacts ({len(outcome.artifacts.json_paths)}):[/dim] "
-            f"{outcome.artifacts.json_paths[0].parent}"
+            f"{outcome.artifacts.json_paths[0].parent}",
         )
 
 
@@ -184,7 +185,7 @@ def version() -> None:
             "[bold cyan]DataPulse[/bold cyan] Engine [green]v0.1.0[/green]\n"
             "[dim]Out-of-core Data Quality & Observability Gate[/dim]",
             border_style="cyan",
-        )
+        ),
     )
     raise typer.Exit(code=_to_posix(ExitCode.OK))
 
@@ -213,22 +214,15 @@ def migrate_ledger(
     try:
         postgres_dsn = resolve_postgres_dsn(postgres_dsn, env_file=env_file)
     except CheckConfigurationError as exc:
-        safe_console_print(
-            err_console,
-            f"[bold red]Ledger configuration error:[/bold red] {exc}"
-        )
+        safe_console_print(err_console, f"[bold red]Ledger configuration error:[/bold red] {exc}")
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
     if not postgres_dsn or not postgres_dsn.strip():
         safe_console_print(
-            err_console,
-            "[bold red]PostgreSQL audit ledger configuration is required[/bold red]"
+            err_console, "[bold red]PostgreSQL audit ledger configuration is required[/bold red]"
         )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR))
     if ledger_policy is None:
-        safe_console_print(
-            err_console,
-            "[bold red]Ledger target policy is required[/bold red]"
-        )
+        safe_console_print(err_console, "[bold red]Ledger target policy is required[/bold red]")
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR))
     try:
         ledger = PostgresAuditLedgerRepository(postgres_dsn)
@@ -237,7 +231,7 @@ def migrate_ledger(
     except Exception as exc:
         safe_console_print(
             err_console,
-            f"[bold red]Ledger migration error ({type(exc).__name__}):[/bold red] {exc}"
+            f"[bold red]Ledger migration error ({type(exc).__name__}):[/bold red] {exc}",
         )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
@@ -299,13 +293,10 @@ def activate_profile(
         )
         safe_console_print(
             console,
-            f"[green]Activated profile {profile.profile_name!r} "
-            f"at revision {revision}.[/green]"
+            f"[green]Activated profile {profile.profile_name!r} at revision {revision}.[/green]",
         )
     except (CheckConfigurationError, CheckExecutionError) as exc:
-        safe_console_print(
-            err_console, f"[bold red]Profile activation error:[/bold red] {exc}"
-        )
+        safe_console_print(err_console, f"[bold red]Profile activation error:[/bold red] {exc}")
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
 
@@ -378,7 +369,10 @@ def run(
     baseline_db: Path | None = typer.Option(
         None,
         "--baseline-db",
-        help="Optional read-only local DuckDB database containing baseline tables (e.g., stability_results).",
+        help=(
+            "Optional read-only local DuckDB database containing baseline tables "
+            "(e.g., stability_results)."
+        ),
         resolve_path=True,
     ),
     baseline_table: str = typer.Option(
@@ -402,30 +396,25 @@ def run(
     try:
         suite = load_suite(config_path)
     except ValueError as exc:
-        safe_console_print(
-            err_console, f"[bold red]Configuration error:[/bold red] {exc}"
-        )
+        safe_console_print(err_console, f"[bold red]Configuration error:[/bold red] {exc}")
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
     if dry_run:
         try:
             resolution_issues = CheckRegistry().validate_specs(suite.checks)
         except DuplicateRegistrationError as exc:
-            safe_console_print(
-                err_console, "Suite preflight failed:", str(exc), markup=False
-            )
+            safe_console_print(err_console, "Suite preflight failed:", str(exc), markup=False)
             raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
         if resolution_issues:
             safe_console_print(
-                err_console,
-                f"[bold red]Suite preflight failed:[/bold red] {config_path.name}"
+                err_console, f"[bold red]Suite preflight failed:[/bold red] {config_path.name}"
             )
             for issue in resolution_issues:
                 safe_console_print(
                     err_console,
                     f"  checks[{issue.check_name!r}].type "
                     f"({issue.check_type!r}): {issue.reason_code.value} - "
-                    f"{issue.message}"
+                    f"{issue.message}",
                 )
             raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR))
 
@@ -434,7 +423,7 @@ def run(
             console,
             f"[green]✓[/green] Suite [bold]{suite.name}[/bold] is valid: "
             f"{len(suite.checks)} checks against dataset [bold]{suite.dataset.name}[/bold]."
-            f"\n[dim](exit code {exit_code})[/dim]"
+            f"\n[dim](exit code {exit_code})[/dim]",
         )
         raise typer.Exit(code=_to_posix(ExitCode.OK))
 
@@ -447,18 +436,14 @@ def run(
                 "provide --postgres-dsn or DATAPULSE_POSTGRES_DSN."
             )
         if ledger_policy is None:
-            raise ValueError(
-                "Ledger target policy is required: provide --ledger-policy."
-            )
+            raise ValueError("Ledger target policy is required: provide --ledger-policy.")
         ledger = approve_ledger_target(
             PostgresAuditLedgerRepository(postgres_dsn),
             ledger_policy,
         )
 
         primary_database = (
-            suite.dataset.database
-            if isinstance(suite.dataset, DuckDBDatasetSpec)
-            else None
+            suite.dataset.database if isinstance(suite.dataset, DuckDBDatasetSpec) else None
         )
         primary_is_external_duckdb = primary_database is not None
 
@@ -580,7 +565,7 @@ def run(
     except Exception as exc:  # noqa: BLE001 - engine or ledger failure maps to RUN_ERROR
         safe_console_print(
             err_console,
-            f"[bold red]Execution/ledger error ({type(exc).__name__}):[/bold red] {exc}"
+            f"[bold red]Execution/ledger error ({type(exc).__name__}):[/bold red] {exc}",
         )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
@@ -592,9 +577,7 @@ def run(
     try:
         _render_run(outcome, planned_checks=len(suite.checks))
     except Exception as exc:  # noqa: BLE001 - reporting must never change the verdict
-        safe_console_print(
-            err_console, f"[yellow]Report rendering failed:[/yellow] {exc}"
-        )
+        safe_console_print(err_console, f"[yellow]Report rendering failed:[/yellow] {exc}")
 
     raise typer.Exit(code=exit_status)
 

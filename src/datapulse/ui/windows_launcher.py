@@ -39,9 +39,7 @@ def create_desktop_app(config_directory: Path) -> FastAPI:
     return create_databricks_scanner_app(
         profile_path=profile,
         postgres_dsn=dsn,
-        request_id_column=os.environ.get(
-            "DATAPULSE_REQUEST_ID_COLUMN", DEFAULT_REQUEST_ID_COLUMN
-        ),
+        request_id_column=os.environ.get("DATAPULSE_REQUEST_ID_COLUMN", DEFAULT_REQUEST_ID_COLUMN),
         ledger_policy_path=policy,
     )
 
@@ -79,9 +77,7 @@ class DesktopLauncher:
                 listener.bind(("127.0.0.1", 0))
                 listener.listen(128)
                 self.url = f"http://127.0.0.1:{listener.getsockname()[1]}"
-                self.server = uvicorn.Server(
-                    uvicorn.Config(app, log_config=None, access_log=False)
-                )
+                self.server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
                 if self.stopping.is_set():
                     return
                 self.server.run(sockets=[listener])
@@ -108,9 +104,7 @@ class DesktopLauncher:
             self.open_button.config(state=tk.NORMAL)
             self.open_browser()
         elif not self.worker.is_alive():
-            messagebox.showerror(
-                "DataPulse Scanner", "The scanner service stopped unexpectedly."
-            )
+            messagebox.showerror("DataPulse Scanner", "The scanner service stopped unexpectedly.")
             self.root.destroy()
             return
         self.root.after(100, self._poll)

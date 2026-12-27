@@ -119,6 +119,7 @@ def _build_local_suite(
         ),
     )
 
+
 # pylint: disable-next=too-many-arguments
 def create_local_scanner_app(
     *,
@@ -137,9 +138,7 @@ def create_local_scanner_app(
     try:
         validate_sql_identifier(request_id_column)
     except CheckConfigurationError as exc:
-        raise ValueError(
-            "request_id_column must be a valid SQL column identifier."
-        ) from exc
+        raise ValueError("request_id_column must be a valid SQL column identifier.") from exc
 
     CheckRegistry()
 
@@ -251,9 +250,7 @@ def create_databricks_scanner_app(
     try:
         validate_sql_identifier(request_id_column)
     except CheckConfigurationError as exc:
-        raise ValueError(
-            "request_id_column must be a valid SQL column identifier."
-        ) from exc
+        raise ValueError("request_id_column must be a valid SQL column identifier.") from exc
 
     CheckRegistry()
 
@@ -265,9 +262,7 @@ def create_databricks_scanner_app(
     if revision_reader is None and isinstance(ledger, PostgresAuditLedgerRepository):
         revision_reader = ledger
     if revision_reader is None:
-        raise ValueError(
-            "A PostgreSQL profile revision reader is required for Databricks scans."
-        )
+        raise ValueError("A PostgreSQL profile revision reader is required for Databricks scans.")
 
     databricks_config = profile.warehouse_config()
 
@@ -326,11 +321,7 @@ def create_databricks_scanner_app(
         finally:
             if hasattr(engine, "close"):
                 engine.close()
-        return tuple(
-            str(row[0])
-            for row in rows
-            if row and row[0] is not None
-        )
+        return tuple(str(row[0]) for row in rows if row and row[0] is not None)
 
     def validate_profile_revision() -> None:
         _, current_profile_sha256 = load_scanner_profile(profile_path)
@@ -390,7 +381,10 @@ def serve(
     request_id_column: str = typer.Option(
         DEFAULT_REQUEST_ID_COLUMN,
         "--request-id-column",
-        help="Column containing numeric request IDs in both datasets (use test_id for the supplied sample CSVs).",
+        help=(
+            "Column containing numeric request IDs in both datasets "
+            "(use test_id for the supplied sample CSVs)."
+        ),
     ),
     baseline_csv: Path = typer.Option(
         Path("stability_result.csv"),
@@ -471,8 +465,7 @@ def serve(
     except Exception as exc:
         safe_console_print(
             err_console,
-            f"[bold red]Scanner startup failed "
-            f"({type(exc).__name__}):[/bold red] {exc}",
+            f"[bold red]Scanner startup failed ({type(exc).__name__}):[/bold red] {exc}",
         )
         raise typer.Exit(code=exit_code_to_int(ExitCode.RUN_ERROR)) from exc
 
@@ -481,8 +474,7 @@ def serve(
     except Exception as exc:
         safe_console_print(
             err_console,
-            f"[bold red]Scanner server failed "
-            f"({type(exc).__name__}):[/bold red] {exc}",
+            f"[bold red]Scanner server failed ({type(exc).__name__}):[/bold red] {exc}",
         )
         raise typer.Exit(code=exit_code_to_int(ExitCode.RUN_ERROR)) from exc
 

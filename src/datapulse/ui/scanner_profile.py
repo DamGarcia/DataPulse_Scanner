@@ -94,9 +94,7 @@ def load_scanner_profile(path: Path) -> tuple[ScannerProfile, str]:
     try:
         content = path.read_bytes()
     except OSError as exc:
-        raise CheckConfigurationError(
-            f"Unable to read scanner profile at '{path}': {exc}"
-        ) from exc
+        raise CheckConfigurationError(f"Unable to read scanner profile at '{path}': {exc}") from exc
 
     try:
         parsed = yaml.safe_load(content)

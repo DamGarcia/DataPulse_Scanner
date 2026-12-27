@@ -32,31 +32,80 @@ _HTML_TEMPLATE = """<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>DataPulse Scanner</title>
   <style>
-    :root { font-family: system-ui, sans-serif; color: #172343; background: #f0f2f6; color-scheme: light; }
+    :root {
+      font-family: system-ui, sans-serif;
+      color: #172343;
+      background: #f0f2f6;
+      color-scheme: light;
+    }
     * { box-sizing: border-box; }
     body { margin: 0; line-height: 1.5; }
     main { max-width: 1600px; margin: auto; padding: 20px; }
-    .header { background: #202c80; color: white; border-radius: 10px; padding: 24px 30px; }
+    .header {
+      background: #202c80;
+      color: white;
+      border-radius: 10px;
+      padding: 24px 30px;
+    }
     h1, h2, p { margin: 0; }
     h1 { font-size: 1.6rem; line-height: 1.2; }
     h2 { font-size: 1.1rem; }
     .header p { color: #e2e8ff; margin-top: 6px; }
-    .card { margin-top: 20px; background: white; border: 1px solid #dfe4ec; border-radius: 10px; padding: 22px; }
+    .card {
+      margin-top: 20px;
+      background: white;
+      border: 1px solid #dfe4ec;
+      border-radius: 10px;
+      padding: 22px;
+    }
     .intro { color: #52617a; margin-top: 4px; }
-    form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; margin-top: 18px; max-width: 900px; }
+    form {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px 18px;
+      margin-top: 18px;
+      max-width: 900px;
+    }
     label { display: grid; gap: 5px; font-weight: 600; }
-    select, input, button { font: inherit; min-height: 44px; border: 1px solid #aeb9ca; border-radius: 5px; padding: 8px 10px; }
+    select, input, button {
+      font: inherit;
+      min-height: 44px;
+      border: 1px solid #aeb9ca;
+      border-radius: 5px;
+      padding: 8px 10px;
+    }
     select, input { width: 100%; background: white; color: #172343; }
     button { cursor: pointer; font-weight: 700; }
     .primary { background: #202c80; color: white; border-color: #202c80; }
     .primary:hover { background: #172260; }
     button:disabled { opacity: .65; cursor: wait; }
     :focus-visible { outline: 3px solid #2966ca; outline-offset: 3px; }
-    .error { color: #982631; background: #fde4e5; border: 1px solid #eeb7bd; padding: 12px; border-radius: 5px; margin-top: 16px; }
-    .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .error {
+      color: #982631;
+      background: #fde4e5;
+      border: 1px solid #eeb7bd;
+      padding: 12px;
+      border-radius: 5px;
+      margin-top: 16px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
     .secondary { background: white; color: #202c80; border-color: #8096c8; }
     .secondary:hover { background: #eef2fa; }
-    iframe { display: block; width: 100%; min-height: 550px; border: 1px solid #dfe4ec; border-radius: 8px; margin-top: 14px; background: white; }
+    iframe {
+      display: block;
+      width: 100%;
+      min-height: 550px;
+      border: 1px solid #dfe4ec;
+      border-radius: 8px;
+      margin-top: 14px;
+      background: white;
+    }
     [hidden] { display: none !important; }
     @media (max-width: 700px) {
       main { padding: 12px; }
@@ -90,10 +139,12 @@ _HTML_TEMPLATE = """<!doctype html>
       </select></label>
 
       <label for="mkv_number">MKV number (must include mk or v)
-      <input id="mkv_number" name="mkv_number" type="text" placeholder="e.g., mk1042 or v205" required /></label>
+      <input id="mkv_number" name="mkv_number" type="text"
+        placeholder="e.g., mk1042 or v205" required /></label>
 
       <label for="request_ids">Request IDs (comma-separated positive integers)
-      <input id="request_ids" name="request_ids" type="text" placeholder="e.g., 1001, 1002" required /></label>
+      <input id="request_ids" name="request_ids" type="text"
+        placeholder="e.g., 1001, 1002" required /></label>
 
       <button type="submit" class="primary" id="run-scan">Run scan</button>
     </form>
@@ -146,8 +197,11 @@ _HTML_TEMPLATE = """<!doctype html>
         return;
       }
       try {
-        const mkvVal = encodeURIComponent(document.getElementById("mkv_number").value || "");
-        const resp = await fetch(`/api/source-systems?environment=${encodeURIComponent(envSelect.value)}&mkv_number=${mkvVal}`);
+        const query = new URLSearchParams({
+          environment: envSelect.value,
+          mkv_number: document.getElementById("mkv_number").value || "",
+        });
+        const resp = await fetch(`/api/source-systems?${query}`);
         const data = await resp.json();
         if (!resp.ok) {
           showError(data.detail || "Failed to load source systems.");
@@ -261,9 +315,9 @@ def create_scanner_app(
             postgres_dsn,
             schema_name=postgres_schema_name,
         )
-    if (
-        ledger_policy_path is None
-        and (postgres_dsn or isinstance(audit_ledger, PostgresAuditLedgerRepository))
+    if ledger_policy_path is None and (
+        postgres_dsn or isinstance(audit_ledger,
+                                   PostgresAuditLedgerRepository)
     ):
         raise CheckConfigurationError(
             "Ledger target policy is required for PostgreSQL audit ledgers."
@@ -286,9 +340,7 @@ def create_scanner_app(
     ) -> tuple[str, ...]:
         env_key = environment.strip().upper()
         if env_key not in VALID_ENVIRONMENTS:
-            raise HTTPException(
-                status_code=400, detail="Unsupported environment selected."
-            )
+            raise HTTPException(status_code=400, detail="Unsupported environment selected.")
         try:
             values = source_systems_provider(env_key, mkv_number)
         except CheckValidationError:
