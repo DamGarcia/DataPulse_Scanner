@@ -4,10 +4,12 @@ Verifies:
     - SQL identifier validation, including valid naming patterns and unsafe input rejection.
     - Default configuration, custom names, severity, and column ordering.
     - Defensive copying of configured columns and duplicate-threshold initialization.
-    - Constructor validation of empty columns, invalid identifiers, names, thresholds, and severity values.
+    - Constructor validation of empty columns, invalid identifiers,
+      names, thresholds, and severity values.
     - Construction from declarative UniqueCheckSpec configurations.
     - Specification type enforcement, default propagation, and unexpected dependency rejection.
-    - Discriminated specification parsing and rejection of invalid or misspelled configuration fields.
+    - Discriminated specification parsing and rejection of invalid or
+      misspelled configuration fields.
     - Dialect-specific relation and column validation during pre-check execution.
     - Metadata-only schema inspection without executing aggregate data scans.
     - Evaluation-started event logging and missing-column event reporting.
@@ -28,18 +30,21 @@ Verifies:
     - Duplicate-sample query failure handling and query-failure event reporting.
     - Preservation of configured columns during check execution.
     - Post-check pass-through behavior and result identity preservation.
-    - Lifecycle outcome mapping for missing columns, missing datasets, configuration errors, and engine failures.
+    - Lifecycle outcome mapping for missing columns, missing datasets,
+      configuration errors, and engine failures.
     - Short-circuiting after pre-check failures and prevention of aggregate scans.
     - Post-check exception handling and rejection of invalid post-check return types.
     - Stage timing completeness, reserved metric isolation, and JSON serialization round-trips.
     - Severity-based blocking behavior and pipeline exit-code derivation.
     - End-to-end DuckDB uniqueness evaluation for single and composite keys.
     - CSV-backed uniqueness evaluation, including NULL-related duplicate behavior.
-    - Databricks adapter integration for unique outcomes, duplicate detection, and missing-column handling.
+    - Databricks adapter integration for unique outcomes, duplicate detection,
+      and missing-column handling.
 """
 
 # Test method, class, and local helper docstrings are not required by this suite.
-# pylint: disable=missing-function-docstring,missing-method-docstring,missing-class-docstring,redefined-outer-name
+# pylint: disable=missing-function-docstring,missing-method-docstring
+# pylint: disable=missing-class-docstring,redefined-outer-name
 # ruff: noqa: D101, D102, D103, D107, D105
 
 from __future__ import annotations
@@ -78,8 +83,7 @@ from tests.unit.unit_test_utils import (
 UNIQUE_VIEW_SQL = "SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) AS t(id, name)"
 # id 1 and id 2 each appear twice -> total=5, distinct(id)=3, duplicates=2
 DUPLICATE_VIEW_SQL = (
-    "SELECT * FROM (VALUES (1, 'a'), (1, 'b'), (2, 'c'), (2, 'd'), (3, 'e')) "
-    "AS t(id, name)"
+    "SELECT * FROM (VALUES (1, 'a'), (1, 'b'), (2, 'c'), (2, 'd'), (3, 'e')) AS t(id, name)"
 )
 DATABRICKS_RELATION = "main.default.orders"
 DESCRIBE_ROWS = [("id", "BIGINT"), ("name", "VARCHAR")]
@@ -96,9 +100,7 @@ _AGGREGATE_EVENTS = {
 def _events_from_caplog(caplog: pytest.LogCaptureFixture) -> list[str]:
     # This check logs the event name as the message and puts structured fields in `extra`
     return [
-        record.getMessage()
-        for record in caplog.records
-        if record.getMessage() in _AGGREGATE_EVENTS
+        record.getMessage() for record in caplog.records if record.getMessage() in _AGGREGATE_EVENTS
     ]
 
 
@@ -119,9 +121,7 @@ def _databricks_ctx(con: Any, *, view_name: str = DATABRICKS_RELATION):
     return build_runtime_context(con, view_name, dialect="databricks")
 
 
-def _mock_engine(
-    result: tuple[Any, ...] | None = (3, 3), **overrides: Any
-) -> MockConnection:
+def _mock_engine(result: tuple[Any, ...] | None = (3, 3), **overrides: Any) -> MockConnection:
     """MockConnection whose metadata passes pre_check and whose aggregate is canned."""
     return MockConnection(result=result, describe_rows=DESCRIBE_ROWS, **overrides)
 
@@ -343,9 +343,7 @@ class TestPreCheck:
             if dialect == "duckdb"
             else FakeSparkSession(describe_rows=DESCRIBE_ROWS, aggregate={})
         )
-        view_name = (
-            DIALECT_VIEW_NAMES["duckdb"] if dialect == "duckdb" else DATABRICKS_RELATION
-        )
+        view_name = DIALECT_VIEW_NAMES["duckdb"] if dialect == "duckdb" else DATABRICKS_RELATION
         context = build_runtime_context(engine, view_name, dialect=dialect)
         assert make_check(columns=["id", "name"]).pre_check(context) is None
 
@@ -356,8 +354,7 @@ class TestPreCheck:
         make_check().pre_check(_duckdb_ctx(conn))
         assert conn.executed_queries
         assert all(
-            "PRAGMA TABLE_INFO" in " ".join(q.upper().split())
-            for q in conn.executed_queries
+            "PRAGMA TABLE_INFO" in " ".join(q.upper().split()) for q in conn.executed_queries
         )
 
     def test_logs_evaluation_started_event(
@@ -367,9 +364,7 @@ class TestPreCheck:
     ):
         caplog.set_level(logging.DEBUG)
         make_check().pre_check(_duckdb_ctx(MockConnection(describe_rows=DESCRIBE_ROWS)))
-        assert UniqueConstraintEvent.EVALUATION_STARTED.value in _events_from_caplog(
-            caplog
-        )
+        assert UniqueConstraintEvent.EVALUATION_STARTED.value in _events_from_caplog(caplog)
 
     def test_missing_column_raises_validation_error_and_logs_event(
         self,
@@ -380,9 +375,7 @@ class TestPreCheck:
         conn = MockConnection(describe_rows=[("id", "BIGINT")])
         with pytest.raises(CheckValidationError, match="does not exist"):
             make_check(columns=["id", "email"]).pre_check(_duckdb_ctx(conn))
-        assert UniqueConstraintEvent.COLUMN_NOT_FOUND.value in _events_from_caplog(
-            caplog
-        )
+        assert UniqueConstraintEvent.COLUMN_NOT_FOUND.value in _events_from_caplog(caplog)
 
     def test_reports_every_missing_column_not_just_the_first(
         self, make_check: Callable[..., SqlUniqueCheck]
@@ -392,9 +385,7 @@ class TestPreCheck:
             make_check(columns=["id", "email", "phone"]).pre_check(_duckdb_ctx(conn))
         assert "['email', 'phone']" in exc_info.value.message
 
-    def test_column_lookup_is_case_sensitive(
-        self, make_check: Callable[..., SqlUniqueCheck]
-    ):
+    def test_column_lookup_is_case_sensitive(self, make_check: Callable[..., SqlUniqueCheck]):
         # Characterization: SQL engines resolve "ID" and "id" identically, but this
         # pre_check compares raw strings. SchemaRegressionCheck normalizes case; this
         # check does not. Update this test if the behavior is made consistent.
@@ -410,13 +401,9 @@ class TestPreCheck:
             make_check().pre_check(_duckdb_ctx(conn, view_name='bad"view'))
         assert conn.executed_queries == []
 
-    def test_two_part_relation_is_rejected(
-        self, make_check: Callable[..., SqlUniqueCheck]
-    ):
+    def test_two_part_relation_is_rejected(self, make_check: Callable[..., SqlUniqueCheck]):
         with pytest.raises(CheckConfigurationError, match="Invalid view name"):
-            make_check().pre_check(
-                _duckdb_ctx(MockConnection(), view_name="schema.table")
-            )
+            make_check().pre_check(_duckdb_ctx(MockConnection(), view_name="schema.table"))
 
     def test_revalidates_columns_mutated_after_construction(
         self, make_check: Callable[..., SqlUniqueCheck]
@@ -428,9 +415,7 @@ class TestPreCheck:
             check.pre_check(_duckdb_ctx(conn))
         assert conn.executed_queries == []
 
-    def test_empty_relation_raises_execution_error(
-        self, make_check: Callable[..., SqlUniqueCheck]
-    ):
+    def test_empty_relation_raises_execution_error(self, make_check: Callable[..., SqlUniqueCheck]):
         conn = MockConnection(describe_rows=[])
         with pytest.raises(CheckExecutionError):
             make_check().pre_check(_duckdb_ctx(conn))
@@ -482,9 +467,7 @@ class TestRunCheck:
         expected: CheckStatus,
     ):
         create_view(con, DUPLICATE_VIEW_SQL)  # exactly 2 duplicates
-        status, _, _, _ = make_check(max_allowed_duplicates=max_dups).run_check(
-            _duckdb_ctx(con)
-        )
+        status, _, _, _ = make_check(max_allowed_duplicates=max_dups).run_check(_duckdb_ctx(con))
         assert status is expected
 
     def test_composite_key_unique_even_when_each_column_repeats(
@@ -494,9 +477,7 @@ class TestRunCheck:
             con,
             "SELECT * FROM (VALUES (1, 'a'), (1, 'b'), (2, 'a')) AS t(id, name)",
         )
-        composite, _, _, _ = make_check(columns=["id", "name"]).run_check(
-            _duckdb_ctx(con)
-        )
+        composite, _, _, _ = make_check(columns=["id", "name"]).run_check(_duckdb_ctx(con))
         by_id, _, _, _ = make_check(columns=["id"]).run_check(_duckdb_ctx(con))
         by_name, _, _, _ = make_check(columns=["name"]).run_check(_duckdb_ctx(con))
         assert composite is CheckStatus.PASSED
@@ -558,9 +539,7 @@ class TestRunCheck:
         assert len(metrics["duplicate_samples"]) == _MAX_DUPLICATE_SAMPLES
         assert metrics["duplicate_count"] == 8
 
-    def test_pass_issues_no_sample_query(
-        self, make_check: Callable[..., SqlUniqueCheck]
-    ):
+    def test_pass_issues_no_sample_query(self, make_check: Callable[..., SqlUniqueCheck]):
         conn = _mock_engine(result=(3, 3))
         make_check().run_check(_duckdb_ctx(conn))
         assert len(conn.executed_queries) == 1
@@ -642,10 +621,7 @@ class TestRunCheck:
         records = _records_for(caplog, UniqueConstraintEvent.QUERY_FAILED)
         assert len(records) == 1
         # Only the exception class name is logged, never its text or any row data
-        assert (
-            getattr(records[0], UniqueConstraintLogField.ERROR_TYPE.value)
-            == "RuntimeError"
-        )
+        assert getattr(records[0], UniqueConstraintLogField.ERROR_TYPE.value) == "RuntimeError"
 
     def test_execution_error_is_reraised_without_double_wrapping(
         self, make_check: Callable[..., SqlUniqueCheck]
@@ -772,9 +748,7 @@ class TestEvaluateOutcomes:
     ):
         conn = MockConnection(describe_rows=[("id", "BIGINT")])
 
-        result = make_check(columns=["missing_a", "id", "missing_b"]).evaluate(
-            _duckdb_ctx(conn)
-        )
+        result = make_check(columns=["missing_a", "id", "missing_b"]).evaluate(_duckdb_ctx(conn))
 
         assert_check_outcome(
             result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
@@ -801,9 +775,7 @@ class TestEvaluateOutcomes:
     def test_invalid_relation_maps_to_configuration_invalid(
         self, make_check: Callable[..., SqlUniqueCheck]
     ):
-        result = make_check().evaluate(
-            _duckdb_ctx(MockConnection(), view_name='bad"view')
-        )
+        result = make_check().evaluate(_duckdb_ctx(MockConnection(), view_name='bad"view'))
         assert_check_outcome(
             result,
             status=CheckStatus.ERROR,
@@ -817,9 +789,7 @@ class TestEvaluateOutcomes:
     ):
         check = make_check()
         check.columns.append("bad col")
-        result = check.evaluate(
-            _duckdb_ctx(MockConnection(describe_rows=DESCRIBE_ROWS))
-        )
+        result = check.evaluate(_duckdb_ctx(MockConnection(describe_rows=DESCRIBE_ROWS)))
         assert_check_outcome(
             result,
             status=CheckStatus.ERROR,
@@ -832,13 +802,10 @@ class TestEvaluateOutcomes:
         conn = MockConnection(describe_rows=[("id", "BIGINT")], result=(3, 3))
         make_check(columns=["missing_col"]).evaluate(_duckdb_ctx(conn))
         assert all(
-            "PRAGMA TABLE_INFO" in " ".join(q.upper().split())
-            for q in conn.executed_queries
+            "PRAGMA TABLE_INFO" in " ".join(q.upper().split()) for q in conn.executed_queries
         )
 
-    def test_query_failure_maps_to_engine_error(
-        self, make_check: Callable[..., SqlUniqueCheck]
-    ):
+    def test_query_failure_maps_to_engine_error(self, make_check: Callable[..., SqlUniqueCheck]):
         conn = _mock_engine(run_error=RuntimeError("connection lost"))
         result = make_check().evaluate(_duckdb_ctx(conn))
         assert_check_outcome(
@@ -916,9 +883,7 @@ class TestEvaluateOutcomes:
         result = SqlUniqueCheck(columns=["id"], severity=sev).evaluate(_duckdb_ctx(con))
         blocking = sev is Severity.CRITICAL
         assert result.is_blocking is blocking
-        assert derive_exit_code([result]) is (
-            ExitCode.CHECKS_FAILED if blocking else ExitCode.OK
-        )
+        assert derive_exit_code([result]) is (ExitCode.CHECKS_FAILED if blocking else ExitCode.OK)
 
 
 # ============================================================================
@@ -1015,9 +980,7 @@ class TestAgainstRealDuckDB:
 #   Databricks dialect via FakeSparkSession
 # ============================================================================
 class TestDatabricksDialect:
-    def test_unique_outcome_through_spark_adapter(
-        self, make_check: Callable[..., SqlUniqueCheck]
-    ):
+    def test_unique_outcome_through_spark_adapter(self, make_check: Callable[..., SqlUniqueCheck]):
         spark = FakeSparkSession(
             describe_rows=DESCRIBE_ROWS,
             aggregate={"total_rows": 3, "distinct_rows": 3},
@@ -1043,9 +1006,7 @@ class TestDatabricksDialect:
         )
         assert result.metrics["duplicate_count"] == 2
 
-    def test_missing_column_through_spark_adapter(
-        self, make_check: Callable[..., SqlUniqueCheck]
-    ):
+    def test_missing_column_through_spark_adapter(self, make_check: Callable[..., SqlUniqueCheck]):
         spark = FakeSparkSession(
             describe_rows=[("id", "BIGINT")],
             aggregate={"total_rows": 3, "distinct_rows": 3},
