@@ -1,0 +1,10 @@
+name: baseline_cli_test
+dataset:
+  kind: csv
+  name: baseline_cli_test
+  path: stability_data.csv
+  header: true
+checks:
+  - name: row_count
+    type: row_count
+    min_rows: 1

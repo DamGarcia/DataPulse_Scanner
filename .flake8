@@ -1,0 +1,19 @@
+[flake8]
+max-line-length = 100
+extend-ignore = E203, W503
+exclude =
+    .git,
+    __pycache__,
+    .venv,
+    venv,
+    build,
+    dist,
+    *.egg-info,
+    .mypy_cache,
+    .pytest_cache,
+    .ruff_cache,
+    migrations,
+    docs,
+    HTML,
+    JSON,
+    baseline-cli-test.yml,
