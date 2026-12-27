@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from difflib import SequenceMatcher
-from typing import Any, Self, cast
+from typing import Any, Self
 
 from datapulse.context.runtime_execution_context import QualityGateExecutionContext
 from datapulse.core.check_contract import BaseCheck
@@ -61,15 +61,11 @@ class CrossTableComparisonCheck(BaseCheck):
         max_sample_values: int = DEFAULT_MAX_OFFENDING_VALUES,
     ) -> None:
         super().__init__(name=name, severity=severity)
-        self.baseline_table: str = (
-            baseline_table.strip() if isinstance(baseline_table, str) else ""
-        )
+        self.baseline_table: str = baseline_table.strip() if isinstance(baseline_table, str) else ""
         self.dedup_key_fields: tuple[str, ...] = tuple(str(k) for k in dedup_key_fields)
         self.metadata_fields: tuple[str, ...] = tuple(str(m) for m in metadata_fields)
         self.compare_columns: tuple[str, ...] = tuple(
-            dict.fromkeys(
-                (*(str(m) for m in metadata_fields), *(str(c) for c in compare_columns))
-            )
+            dict.fromkeys((*(str(m) for m in metadata_fields), *(str(c) for c in compare_columns)))
         )
         self.target_environment = target_environment
         self.environment_catalogs: dict[TargetEnvironment, str] = (
@@ -87,8 +83,7 @@ class CrossTableComparisonCheck(BaseCheck):
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
         if not isinstance(spec, CrossTableComparisonCheckSpec):
             raise TypeError(
-                f"{cls.__name__} expects CrossTableComparisonCheckSpec, "
-                f"got {type(spec).__name__}."
+                f"{cls.__name__} expects CrossTableComparisonCheckSpec, got {type(spec).__name__}."
             )
         cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
         return cls(
@@ -109,7 +104,7 @@ class CrossTableComparisonCheck(BaseCheck):
         self, context: QualityGateExecutionContext
     ) -> list[tuple[str, str]]:
         """Resolve ordered `(environment_label, relation_identifier)` targets."""
-        target_environment = cast(TargetEnvironment | None, self.target_environment)
+        target_environment = self.target_environment
         envs = resolve_promotion_environments(target_environment)
         if context.dialect == "duckdb" and context.approved_relation:
             label = self.target_environment or "LOCAL"
@@ -131,7 +126,8 @@ class CrossTableComparisonCheck(BaseCheck):
             catalog = self.environment_catalogs.get(env)
             if not catalog:
                 raise CheckConfigurationError(
-                    f"Missing Unity Catalog mapping in 'environment_catalogs' for environment '{env}'."
+                    f"Missing Unity Catalog mapping in 'environment_catalogs'"
+                    f"for environment '{env}'."
                 )
             schema_name = self.baseline_schema or "data_product"
             resolved.append((env, f"{catalog}.{schema_name}.{self.baseline_table}"))
@@ -139,26 +135,18 @@ class CrossTableComparisonCheck(BaseCheck):
 
     def _validate_config(self) -> None:
         if not self.baseline_table:
-            raise CheckConfigurationError(
-                "baseline_table must be a non-empty string identifier."
-            )
+            raise CheckConfigurationError("baseline_table must be a non-empty string identifier.")
         try:
             quote_relation(self.baseline_table)
         except CheckConfigurationError as exc:
             raise CheckConfigurationError(f"Invalid baseline_table: {exc}") from exc
 
         if not self.dedup_key_fields:
-            raise CheckConfigurationError(
-                "dedup_key_fields must contain at least one column."
-            )
+            raise CheckConfigurationError("dedup_key_fields must contain at least one column.")
         if not self.metadata_fields:
-            raise CheckConfigurationError(
-                "metadata_fields must contain at least one column."
-            )
+            raise CheckConfigurationError("metadata_fields must contain at least one column.")
         if not self.compare_columns:
-            raise CheckConfigurationError(
-                "compare_columns must contain at least one column."
-            )
+            raise CheckConfigurationError("compare_columns must contain at least one column.")
 
         overlap = set(self.dedup_key_fields) & set(self.compare_columns)
         if overlap:
@@ -179,17 +167,13 @@ class CrossTableComparisonCheck(BaseCheck):
             or not isinstance(self.fuzzy_tolerance, (int, float))
             or not (0.0 <= float(self.fuzzy_tolerance) <= 1.0)
         ):
-            raise CheckConfigurationError(
-                "fuzzy_tolerance must be between 0.0 and 1.0."
-            )
+            raise CheckConfigurationError("fuzzy_tolerance must be between 0.0 and 1.0.")
         if (
             isinstance(self.max_sample_values, bool)
             or not isinstance(self.max_sample_values, int)
             or not (1 <= self.max_sample_values <= 100)
         ):
-            raise CheckConfigurationError(
-                "max_sample_values must be between 1 and 100."
-            )
+            raise CheckConfigurationError("max_sample_values must be between 1 and 100.")
 
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         self._validate_config()
@@ -198,13 +182,9 @@ class CrossTableComparisonCheck(BaseCheck):
         baseline_targets = self._resolve_baseline_targets(context)
 
         for _, relation_name in baseline_targets:
-            baseline_rel = _quote_for_dialect(
-                relation_name, context.dialect, kind="relation"
-            )
+            baseline_rel = _quote_for_dialect(relation_name, context.dialect, kind="relation")
             try:
-                baseline_rows = context.engine.execute(
-                    f"DESCRIBE {baseline_rel}"
-                ).fetchall()
+                baseline_rows = context.engine.execute(f"DESCRIBE {baseline_rel}").fetchall()
             except CheckConfigurationError:
                 raise
             except Exception as exc:
@@ -246,8 +226,7 @@ class CrossTableComparisonCheck(BaseCheck):
             rows = context.con.execute(query).fetchall()
         except Exception as exc:
             raise CheckExecutionError(
-                f"Failed to retrieve distinct values for column '{column}' "
-                f"from '{relation_label}'."
+                f"Failed to retrieve distinct values for column '{column}' from '{relation_label}'."
             ) from exc
         return {str(row[0]).strip() for row in rows if row and row[0] is not None}
 
@@ -297,9 +276,7 @@ class CrossTableComparisonCheck(BaseCheck):
             if not row or row[0] is None or row[1] is None:
                 continue
             request_ids.setdefault(str(row[0]).strip(), set()).add(str(row[1]))
-        return {
-            value: sorted(request_ids.get(value, set())) for value in requested_values
-        }
+        return {value: sorted(request_ids.get(value, set())) for value in requested_values}
 
     @staticmethod
     def _standalone_value_issues(value: str) -> list[str]:
@@ -315,9 +292,7 @@ class CrossTableComparisonCheck(BaseCheck):
             for index in range(len(parts) - 1):
                 combined = parts[index] + parts[index + 1]
                 if combined.isalpha() and len(combined) > 5:
-                    issues.append(
-                        f'Possible OCR line-break: "{parts[index]} {parts[index + 1]}"'
-                    )
+                    issues.append(f'Possible OCR line-break: "{parts[index]} {parts[index + 1]}"')
                     break
         if value.endswith("...") or value.endswith("-"):
             issues.append("Value appears truncated")
@@ -333,8 +308,7 @@ class CrossTableComparisonCheck(BaseCheck):
                 combined = parts[index] + parts[index + 1]
                 if combined.isalpha() and len(combined) > 5:
                     notes.append(
-                        f'OCR line-break: "{parts[index]} {parts[index + 1]}" '
-                        f'likely "{combined}"'
+                        f'OCR line-break: "{parts[index]} {parts[index + 1]}" likely "{combined}"'
                     )
                     break
         if re.search(r"\dpm\b", trimmed) or trimmed.endswith("pm"):
@@ -344,8 +318,7 @@ class CrossTableComparisonCheck(BaseCheck):
             has_number = bool(re.search(r"\d", trimmed))
             if not has_operator and not has_number and len(trimmed) > 3:
                 notes.append(
-                    "Likely field swap: value has no numeric limit/operator - "
-                    "may be test name"
+                    "Likely field swap: value has no numeric limit/operator - may be test name"
                 )
             elif has_number and not has_operator and len(trimmed) < 10:
                 notes.append("Possible field swap: looks like a test component value")
@@ -364,13 +337,9 @@ class CrossTableComparisonCheck(BaseCheck):
         baseline_relations: list[tuple[str, str, set[str]]] = []
 
         for env_label, relation_name in baseline_targets:
-            baseline_rel = _quote_for_dialect(
-                relation_name, context.dialect, kind="relation"
-            )
+            baseline_rel = _quote_for_dialect(relation_name, context.dialect, kind="relation")
             try:
-                baseline_rows = context.engine.execute(
-                    f"DESCRIBE {baseline_rel}"
-                ).fetchall()
+                baseline_rows = context.engine.execute(f"DESCRIBE {baseline_rel}").fetchall()
             except Exception as exc:
                 raise CheckExecutionError(
                     f"Baseline relation '{relation_name}' could not be inspected."
@@ -405,9 +374,7 @@ class CrossTableComparisonCheck(BaseCheck):
             for _, relation_name, baseline_columns in baseline_relations:
                 if field not in baseline_columns:
                     continue
-                baseline_rel = _quote_for_dialect(
-                    relation_name, context.dialect, kind="relation"
-                )
+                baseline_rel = _quote_for_dialect(relation_name, context.dialect, kind="relation")
                 approved_values.update(
                     self._load_distinct_values(
                         context,
@@ -466,18 +433,14 @@ class CrossTableComparisonCheck(BaseCheck):
                     best_score = 0
                     for approved_value in sorted_approved:
                         score = int(
-                            SequenceMatcher(
-                                None, value.lower(), approved_value.lower()
-                            ).ratio()
+                            SequenceMatcher(None, value.lower(), approved_value.lower()).ratio()
                             * 100
                         )
                         if score > best_score:
                             best_score = score
                             best_candidate = approved_value
 
-                    if best_candidate is not None and (
-                        best_score / 100.0 >= self.fuzzy_tolerance
-                    ):
+                    if best_candidate is not None and (best_score / 100.0 >= self.fuzzy_tolerance):
                         fuzzy_matches.append(
                             {
                                 "unapproved": value,
@@ -536,11 +499,7 @@ class CrossTableComparisonCheck(BaseCheck):
                 for item in standalone_issues
             ]
             field_request_ids = sorted(
-                {
-                    request_id
-                    for ids in request_ids_by_value.values()
-                    for request_id in ids
-                }
+                {request_id for ids in request_ids_by_value.values() for request_id in ids}
             )
             offending_values = (
                 [
@@ -585,9 +544,7 @@ class CrossTableComparisonCheck(BaseCheck):
                 "approved_distinct": len(approved_values),
                 "unapproved_distinct": len(unapproved_values),
                 "exact_matches": len(exact_matches),
-                "new_values": (
-                    len(standalone_issues) if not approved_values else len(new_values)
-                ),
+                "new_values": (len(standalone_issues) if not approved_values else len(new_values)),
                 "fuzzy_matches": len(fuzzy_matches),
                 "no_match": len(new_values),
                 "status": field_status,
@@ -605,9 +562,7 @@ class CrossTableComparisonCheck(BaseCheck):
                 "new_values": field_result["new_values"],
                 "no_match": len(new_values),
                 "offending_values": offending_values[: self.max_sample_values],
-                "total_found": len(fuzzy_matches)
-                + len(new_values)
-                + len(standalone_issues),
+                "total_found": len(fuzzy_matches) + len(new_values) + len(standalone_issues),
                 "truncated": len(offending_values) > self.max_sample_values,
             }
             for item in reported_fuzzy:
