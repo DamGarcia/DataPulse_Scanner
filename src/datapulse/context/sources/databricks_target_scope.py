@@ -132,11 +132,12 @@ def build_scoped_target_ocr_sql(
     source_system_filter: str | None = None,
     raw_schema_spec: DatabricksRawOcrSchema | None = None,
 ) -> str:
-    """Build Databricks SQL aligned with Data_acquisition.py step 2 for scoped target OCR records."""
+    """Build scoped target SQL for the OCR dataset."""
     validate_sql_identifier(catalog)
     if environment not in ("DEV", "TEST", "UAT", "PROD"):
         raise CheckValidationError(
-            "environment must be DEV, TEST, UAT, or PROD before generating target SQL.",
+            "environment must be DEV, TEST, UAT, or PROD "
+            "before generating target SQL.",
             details={"field": "environment"},
         )
 
@@ -157,9 +158,7 @@ def build_scoped_target_ocr_sql(
     schema_cfg.validate()
 
     def _raw_rel(tbl: str) -> str:
-        return quote_relation(
-            f"{catalog}.{schema_cfg.raw_schema}.{tbl}", quote_char="`"
-        )
+        return quote_relation(f"{catalog}.{schema_cfg.raw_schema}.{tbl}", quote_char="`")
 
     ed_rel = _raw_rel(schema_cfg.extraction_data_table)
     rq_rel = _raw_rel(schema_cfg.request_table)
@@ -198,7 +197,8 @@ WITH source_query AS (
         ed.mapping_table_name AS table_name,
         mf.name AS field_name,
         mf.key AS field_key,
-        COALESCE(NULLIF(regexp_replace(TRIM(ed.mapping_row_key), '[^0-9]', ''), ''), '0') AS test_item_component_key,
+        COALESCE(NULLIF(regexp_replace(TRIM(ed.mapping_row_key), '[^0-9]', ''), ''), '0') AS
+    test_item_component_key,
         mr.name AS test,
         mr.key AS row_key,
         mf.value_type,
@@ -262,10 +262,17 @@ analytical_results_pivot AS (
         sq.request_id,
         sq.batch_number,
         sq.product_name,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'ITEM_CODE' OR TRIM(UPPER(sq.field_name)) = 'ITEM CODE' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS item_code,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'FORMULATION' OR TRIM(UPPER(sq.field_name)) = 'FORMULATION' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS formulation,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'SPECIFICATION_NUMBER' OR TRIM(UPPER(sq.field_name)) = 'SPECIFICATION NUMBER' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS specification_number,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'STABILITY_PROTOCOL' OR TRIM(UPPER(sq.field_name)) = 'STABILITY PROTOCOL' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS stability_protocol,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'ITEM_CODE' OR TRIM(UPPER(sq.field_name)) = 'ITEM
+    CODE' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS item_code,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'FORMULATION' OR TRIM(UPPER(sq.field_name)) =
+    'FORMULATION' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS
+    formulation,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'SPECIFICATION_NUMBER' OR
+    TRIM(UPPER(sq.field_name)) = 'SPECIFICATION NUMBER' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version) AS specification_number,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'STABILITY_PROTOCOL' OR TRIM(UPPER(sq.field_name))
+    = 'STABILITY PROTOCOL' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS
+    stability_protocol,
         sq.condition_level AS condition,
         SPLIT_PART(sq.table_name, '_', 4) AS stability_condition,
         sq.row_header AS test_item,
@@ -273,8 +280,10 @@ analytical_results_pivot AS (
         sq.test_item_component_key,
         sq.acceptance_criteria,
         sq.timepoint,
-        CASE WHEN (sq.type = 'str' OR sq.text_value IS NOT NULL) THEN 'Y' ELSE 'N' END AS text_value_indicator,
-        CASE WHEN (sq.type = 'str' OR sq.text_value IS NOT NULL) THEN sq.text_value ELSE NULL END AS recorded_value_text,
+        CASE WHEN (sq.type = 'str' OR sq.text_value IS NOT NULL) THEN 'Y' ELSE 'N' END AS
+    text_value_indicator,
+        CASE WHEN (sq.type = 'str' OR sq.text_value IS NOT NULL) THEN sq.text_value ELSE NULL END AS
+    recorded_value_text,
         CASE
             WHEN sq.type = 'int' THEN CAST(sq.integer_value AS DOUBLE)
             WHEN sq.type = 'float' THEN TRY_CAST(sq.decimal_value AS DOUBLE)
@@ -282,9 +291,12 @@ analytical_results_pivot AS (
         END AS recorded_value_numeric_raw,
         CAST(COALESCE(
             CASE
-                WHEN CASE sq.value_type WHEN 'object' THEN sq.type ELSE sq.value_type END = 'int' THEN CAST(sq.integer_value AS STRING)
-                WHEN CASE sq.value_type WHEN 'object' THEN sq.type ELSE sq.value_type END = 'float' THEN sq.decimal_value
-                WHEN CASE sq.value_type WHEN 'object' THEN sq.type ELSE sq.value_type END = 'str' THEN sq.text_value
+                WHEN CASE sq.value_type WHEN 'object' THEN sq.type ELSE sq.value_type END = 'int'
+    THEN CAST(sq.integer_value AS STRING)
+                WHEN CASE sq.value_type WHEN 'object' THEN sq.type ELSE sq.value_type END = 'float'
+    THEN sq.decimal_value
+                WHEN CASE sq.value_type WHEN 'object' THEN sq.type ELSE sq.value_type END = 'str'
+    THEN sq.text_value
                 ELSE NULL
             END,
             sq.text_value,
@@ -306,64 +318,124 @@ analytical_results_pivot AS (
         sq.mkv_number,
         sq.batch_utilization,
         sq.manufacturing_process,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'STORAGE_TEMPERATURE' OR TRIM(UPPER(sq.field_name)) = 'STORAGE TEMPERATURE' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS temperature,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'STORAGE_LIGHT_EXPOSURE' OR TRIM(UPPER(sq.field_name)) = 'STORAGE LIGHT EXPOSURE' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS light_exposure,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'MANUFACTURING_DATE' OR TRIM(UPPER(sq.field_name)) = 'DATE OF MANUFACTURE' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS manufacturing_date,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'MANUFACTURER' OR TRIM(UPPER(sq.field_name)) = 'MANUFACTURER' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS manufacturing_site_name,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'BATCH_QUANTITY' OR TRIM(UPPER(sq.field_name)) = 'BATCH QUANTITY' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS batch_quantity,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'BATCH_QUANTITY_UOM' OR TRIM(UPPER(sq.field_name)) = 'BATCH QUANTITY UOM' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS batch_quantity_uom,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS rc,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'STORAGE_TEMPERATURE' OR
+    TRIM(UPPER(sq.field_name)) = 'STORAGE TEMPERATURE' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version) AS temperature,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'STORAGE_LIGHT_EXPOSURE' OR
+    TRIM(UPPER(sq.field_name)) = 'STORAGE LIGHT EXPOSURE' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version) AS light_exposure,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'MANUFACTURING_DATE' OR TRIM(UPPER(sq.field_name))
+    = 'DATE OF MANUFACTURE' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS
+    manufacturing_date,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'MANUFACTURER' OR TRIM(UPPER(sq.field_name)) =
+    'MANUFACTURER' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS
+    manufacturing_site_name,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'BATCH_QUANTITY' OR TRIM(UPPER(sq.field_name)) =
+    'BATCH QUANTITY' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS
+    batch_quantity,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'BATCH_QUANTITY_UOM' OR TRIM(UPPER(sq.field_name))
+    = 'BATCH QUANTITY UOM' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS
+    batch_quantity_uom,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) =
+    'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS rc,
         CASE
-            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version)) LIKE '%PROCESS%' THEN 'PROCESS'
-            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version)) LIKE '%STABILITY%' OR UPPER(sq.definition_name) LIKE '%STABILITY%' THEN 'ANALYTICAL'
-            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version)) LIKE '%RELEASE%' OR UPPER(sq.definition_name) LIKE '%COA%' THEN 'ANALYTICAL'
-            WHEN MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) IS NOT NULL
-                THEN UPPER(TRIM(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version)))
+            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR
+    TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version)) LIKE '%PROCESS%' THEN 'PROCESS'
+            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR
+    TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version)) LIKE '%STABILITY%' OR UPPER(sq.definition_name) LIKE '%STABILITY%'
+    THEN 'ANALYTICAL'
+            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR
+    TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version)) LIKE '%RELEASE%' OR UPPER(sq.definition_name) LIKE '%COA%' THEN
+    'ANALYTICAL'
+            WHEN MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR
+    TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version) IS NOT NULL
+                THEN UPPER(TRIM(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR
+    TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version)))
             ELSE UPPER(TRIM(sq.definition_name))
         END AS result_class,
         CASE
-            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version)) LIKE '%PROCESS%'
-                THEN TRIM(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version))
-            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version)) LIKE '%STABILITY%' OR UPPER(sq.definition_name) LIKE '%STABILITY%' THEN 'STABILITY'
-            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version)) LIKE '%RELEASE%' OR UPPER(sq.definition_name) LIKE '%COA%' THEN 'RELEASE'
-            WHEN MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) IS NOT NULL
-                THEN UPPER(TRIM(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version)))
+            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR
+    TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version)) LIKE '%PROCESS%'
+                THEN TRIM(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR
+    TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version))
+            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR
+    TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version)) LIKE '%STABILITY%' OR UPPER(sq.definition_name) LIKE '%STABILITY%'
+    THEN 'STABILITY'
+            WHEN UPPER(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR
+    TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version)) LIKE '%RELEASE%' OR UPPER(sq.definition_name) LIKE '%COA%' THEN
+    'RELEASE'
+            WHEN MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR
+    TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version) IS NOT NULL
+                THEN UPPER(TRIM(MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'RESULT_CLASS' OR
+    TRIM(UPPER(sq.field_name)) = 'RESULT CLASS' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version)))
             ELSE UPPER(TRIM(sq.definition_name))
         END AS result_subclass,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'MANUFACTURING_STAGE_NODE' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS manufacturing_stage_node,
-        MAX(CASE WHEN sq.field_key = 'SUPPLY_CHAIN_STAGE' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS supply_chain_stage,
-        MAX(CASE WHEN UPPER(TRIM(sq.ed_key)) IN ('METHOD_NUMBER', 'ANALYTICAL_PROCEDURE') THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS method_number,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'SUBBATCH_NUMBER' OR TRIM(UPPER(sq.field_name)) = 'SUBBATCH NUMBER' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS subbatch_number,
-        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'STUDY_START_DATE' OR TRIM(UPPER(sq.field_name)) = 'STUDY START DATE' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS study_start_date,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'MANUFACTURING_STAGE_NODE' THEN sq.text_value END)
+    OVER (PARTITION BY sq.request_id, sq.version) AS manufacturing_stage_node,
+        MAX(CASE WHEN sq.field_key = 'SUPPLY_CHAIN_STAGE' THEN sq.text_value END) OVER (PARTITION BY
+    sq.request_id, sq.version) AS supply_chain_stage,
+        MAX(CASE WHEN UPPER(TRIM(sq.ed_key)) IN ('METHOD_NUMBER', 'ANALYTICAL_PROCEDURE') THEN
+    sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS method_number,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'SUBBATCH_NUMBER' OR TRIM(UPPER(sq.field_name)) =
+    'SUBBATCH NUMBER' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS
+    subbatch_number,
+        MAX(CASE WHEN TRIM(UPPER(sq.field_key)) = 'STUDY_START_DATE' OR TRIM(UPPER(sq.field_name)) =
+    'STUDY START DATE' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS
+    study_start_date,
         sq.definition_name AS template_name,
-        MAX(CASE WHEN UPPER(TRIM(sq.field_key)) = 'TARGET_CONCENTRATION' OR TRIM(UPPER(sq.field_name)) = 'TARGET CONCENTRATION/STRENGTH' THEN sq.text_value END) OVER (PARTITION BY sq.request_id, sq.version) AS target_concentration
+        MAX(CASE WHEN UPPER(TRIM(sq.field_key)) = 'TARGET_CONCENTRATION' OR
+    TRIM(UPPER(sq.field_name)) = 'TARGET CONCENTRATION/STRENGTH' THEN sq.text_value END) OVER
+    (PARTITION BY sq.request_id, sq.version) AS target_concentration
     FROM source_query AS sq
 ),
 analytical_results_all_versions AS (
     SELECT
         srp.*,
         CASE
-            WHEN srp.condition IS NULL AND srp.result_subclass = 'RELEASE' AND srp.temperature IS NOT NULL AND srp.light_exposure IS NOT NULL
-                THEN TRIM(concat(COALESCE(srp.temperature, ''), ' ', COALESCE(srp.light_exposure, '')))
-            WHEN srp.condition IS NULL AND srp.result_subclass = 'RELEASE' AND srp.temperature IS NOT NULL AND srp.light_exposure IS NULL
+            WHEN srp.condition IS NULL AND srp.result_subclass = 'RELEASE' AND srp.temperature IS
+    NOT NULL AND srp.light_exposure IS NOT NULL
+                THEN TRIM(concat(COALESCE(srp.temperature, ''), ' ', COALESCE(srp.light_exposure,
+    '')))
+            WHEN srp.condition IS NULL AND srp.result_subclass = 'RELEASE' AND srp.temperature IS
+    NOT NULL AND srp.light_exposure IS NULL
                 THEN TRIM(srp.temperature)
-            WHEN srp.condition IS NULL AND srp.result_subclass = 'RELEASE' AND srp.temperature IS NULL AND srp.light_exposure IS NOT NULL
+            WHEN srp.condition IS NULL AND srp.result_subclass = 'RELEASE' AND srp.temperature IS
+    NULL AND srp.light_exposure IS NOT NULL
                 THEN TRIM(srp.light_exposure)
         END AS condition_release,
         CAST(
             CASE
                 WHEN srp.recorded_value_numeric_raw IS NOT NULL THEN srp.recorded_value_numeric_raw
-                WHEN TRY_CAST(TRIM(srp.recorded_value) AS DOUBLE) IS NOT NULL THEN TRY_CAST(TRIM(srp.recorded_value) AS DOUBLE)
-                WHEN REGEXP_LIKE(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+', ''), '^[<>]=?-?[0-9]')
-                    THEN TRY_CAST(REGEXP_EXTRACT(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+', ''), '[<>]=?(-?[0-9]*\\.?[0-9]+)', 1) AS DOUBLE)
-                WHEN REGEXP_LIKE(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+', ''), '^-\\.?[0-9]')
-                    THEN TRY_CAST(REGEXP_EXTRACT(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+', ''), '^(-[0-9]*\\.?[0-9]+)', 1) AS DOUBLE)
-                WHEN REGEXP_LIKE(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+', ''), '^[0-9]*\\.?[0-9]+[^0-9]')
-                    THEN TRY_CAST(REGEXP_EXTRACT(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+', ''), '^([0-9]*\\.?[0-9]+)', 1) AS DOUBLE)
+                WHEN TRY_CAST(TRIM(srp.recorded_value) AS DOUBLE) IS NOT NULL THEN
+    TRY_CAST(TRIM(srp.recorded_value) AS DOUBLE)
+                WHEN REGEXP_LIKE(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+', ''),
+    '^[<>]=?-?[0-9]')
+                    THEN TRY_CAST(REGEXP_EXTRACT(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+',
+    ''), '[<>]=?(-?[0-9]*\\.?[0-9]+)', 1) AS DOUBLE)
+                WHEN REGEXP_LIKE(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+', ''),
+    '^-\\.?[0-9]')
+                    THEN TRY_CAST(REGEXP_EXTRACT(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+',
+    ''), '^(-[0-9]*\\.?[0-9]+)', 1) AS DOUBLE)
+                WHEN REGEXP_LIKE(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+', ''),
+    '^[0-9]*\\.?[0-9]+[^0-9]')
+                    THEN TRY_CAST(REGEXP_EXTRACT(REGEXP_REPLACE(TRIM(srp.recorded_value), '\\s+',
+    ''), '^([0-9]*\\.?[0-9]+)', 1) AS DOUBLE)
                 ELSE NULL
             END AS DOUBLE
         ) AS recorded_value_numeric,
-        dense_rank() OVER (PARTITION BY srp.request_id, srp.is_approved ORDER BY srp.version DESC) AS version_rank
+        dense_rank() OVER (PARTITION BY srp.request_id, srp.is_approved ORDER BY srp.version DESC)
+    AS version_rank
     FROM analytical_results_pivot AS srp
 )
 SELECT
@@ -375,7 +447,8 @@ SELECT
     CAST(s.formulation AS STRING) AS formulation,
     CAST(s.specification_number AS STRING) AS specification_number,
     CAST(s.stability_protocol AS STRING) AS stability_protocol,
-    CAST(CASE WHEN s.condition IS NULL AND s.result_subclass = 'RELEASE' THEN s.condition_release ELSE s.condition END AS STRING) AS condition,
+    CAST(CASE WHEN s.condition IS NULL AND s.result_subclass = 'RELEASE' THEN s.condition_release
+    ELSE s.condition END AS STRING) AS condition,
     CAST(s.test_item AS STRING) AS test_item,
     CAST(s.test_item_component AS STRING) AS test_item_component,
     CAST(s.acceptance_criteria AS STRING) AS acceptance_criteria,
@@ -435,7 +508,8 @@ SELECT
 FROM analytical_results_all_versions AS s
 WHERE
     s.timepoint IS NOT NULL
-    AND s.timepoint NOT IN ('Acceptance Criteria', 'Specification', 'Analytical Procedure', 'Test ID')
+    AND s.timepoint NOT IN ('Acceptance Criteria', 'Specification', 'Analytical Procedure', 'Test
+    ID')
     AND s.result_class = 'ANALYTICAL'
     AND s.recorded_value IS NOT NULL
     AND s.version_rank = 1
