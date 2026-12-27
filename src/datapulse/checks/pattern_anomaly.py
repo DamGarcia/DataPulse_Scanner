@@ -41,6 +41,8 @@ _MAX_COLUMNS_PER_QUERY: int = 50
 
 # Cap on column names echoed into human-readable messages; full detail lives in metrics.
 _MESSAGE_NAME_LIMIT: int = 5
+
+
 @dataclass(frozen=True)
 class _ColumnResult:
     """Parsed, validated aggregate counts for a single audited column."""
@@ -52,11 +54,7 @@ class _ColumnResult:
 
     @property
     def anomaly_ratio(self) -> float:
-        return (
-            self.anomalous_records / self.audited_records
-            if self.audited_records
-            else 0.0
-        )
+        return self.anomalous_records / self.audited_records if self.audited_records else 0.0
 
 
 def _is_strict_int(value: Any) -> bool:
@@ -64,9 +62,7 @@ def _is_strict_int(value: Any) -> bool:
         return False
     if isinstance(value, int):
         return True
-    return type(value).__name__.startswith(("int", "uint")) and not isinstance(
-        value, float
-    )
+    return type(value).__name__.startswith(("int", "uint")) and not isinstance(value, float)
 
 
 def _coerce_strict_int(value: Any, *, field_name: str) -> int:
@@ -111,9 +107,7 @@ def _normalize_columns(columns: Sequence[str] | None) -> tuple[str, ...] | None:
     normalized = tuple(columns)
     duplicates = sorted(name for name, n in Counter(normalized).items() if n > 1)
     if duplicates:
-        raise CheckConfigurationError(
-            f"Duplicate columns are not permitted: {duplicates}"
-        )
+        raise CheckConfigurationError(f"Duplicate columns are not permitted: {duplicates}")
     return normalized
 
 
@@ -137,9 +131,7 @@ def _extract_single_row(cursor: Any, expected_count: int) -> tuple[Any, ...]:
 
     row = rows[0]
     if not isinstance(row, Sequence) or isinstance(row, (str, bytes, bytearray)):
-        raise CheckExecutionError(
-            "Pattern compliance query row is not a value sequence."
-        )
+        raise CheckExecutionError("Pattern compliance query row is not a value sequence.")
     if len(row) != expected_count:
         raise CheckExecutionError(
             f"Pattern compliance query returned {len(row)} columns; expected {expected_count}."
@@ -220,17 +212,14 @@ class PatternAnomalyCheck(BaseCheck):
             )
         )
         if not has_pattern and not has_flag:
-            raise CheckConfigurationError(
-                "At least one pattern or structural rule must be active."
-            )
+            raise CheckConfigurationError("At least one pattern or structural rule must be active.")
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
         cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
         if not isinstance(spec, DataPatternAnomalyCheckSpec):
             raise TypeError(
-                f"{cls.__name__} expects DataPatternAnomalyCheckSpec, "
-                f"got {type(spec).__name__}."
+                f"{cls.__name__} expects DataPatternAnomalyCheckSpec, got {type(spec).__name__}."
             )
         return cls(
             name=spec.name,
@@ -246,9 +235,7 @@ class PatternAnomalyCheck(BaseCheck):
             max_anomaly_ratio=spec.max_anomaly_ratio,
         )
 
-    def _inspect_catalog_types(
-        self, context: QualityGateExecutionContext
-    ) -> dict[str, str]:
+    def _inspect_catalog_types(self, context: QualityGateExecutionContext) -> dict[str, str]:
         """Return relation column types in catalog order."""
         try:
             # get_column_types() returns an insertion-ordered dict; get_table_columns()
@@ -288,9 +275,7 @@ class PatternAnomalyCheck(BaseCheck):
         context.require_columns(targets, available_columns=available_set)
         return targets, col_types
 
-    def _resolve_target_columns(
-        self, context: QualityGateExecutionContext
-    ) -> tuple[str, ...]:
+    def _resolve_target_columns(self, context: QualityGateExecutionContext) -> tuple[str, ...]:
         """Return the columns to audit, in catalog order when auditing all columns."""
         targets, _ = self._resolve_target_columns_with_types(context)
         return targets
@@ -299,8 +284,7 @@ class PatternAnomalyCheck(BaseCheck):
         return [
             column
             for column, result in results.items()
-            if result.audited_records > 0
-            and result.anomaly_ratio > self.max_anomaly_ratio
+            if result.audited_records > 0 and result.anomaly_ratio > self.max_anomaly_ratio
         ]
 
     def _build_metrics(self, results: Mapping[str, _ColumnResult]) -> dict[str, Any]:
@@ -322,9 +306,7 @@ class PatternAnomalyCheck(BaseCheck):
             "columns_skipped_all_null": len(results) - len(audited),
             "audited_records": sum(r.audited_records for r in audited.values()),
             "anomalous_records": sum(r.anomalous_records for r in audited.values()),
-            "anomaly_ratio": max(
-                (r.anomaly_ratio for r in audited.values()), default=0.0
-            ),
+            "anomaly_ratio": max((r.anomaly_ratio for r in audited.values()), default=0.0),
             "max_anomaly_ratio": self.max_anomaly_ratio,
             "total_violations": sum(r.total_violations for r in audited.values()),
             "violation_counts": dict(violation_totals),
@@ -410,13 +392,9 @@ class PatternAnomalyCheck(BaseCheck):
         raw_names = batch_columns or safe_cols
 
         for idx, (raw_col, safe_col) in enumerate(zip(raw_names, safe_cols)):
-            col_is_numeric = bool(
-                column_types and is_numeric_sql_type(column_types.get(raw_col))
-            )
+            col_is_numeric = bool(column_types and is_numeric_sql_type(column_types.get(raw_col)))
             col_expr = context.sql_cast_string(safe_col)
-            conditions = self._build_conditions(
-                context, col_expr, is_numeric=col_is_numeric
-            )
+            conditions = self._build_conditions(context, col_expr, is_numeric=col_is_numeric)
             metric_names = list(conditions.keys())
 
             metric_selects.append(f"COUNT({safe_col}) AS c{idx}_audited_records")
@@ -426,11 +404,10 @@ class PatternAnomalyCheck(BaseCheck):
                     f"THEN 1 ELSE 0 END), 0) AS c{idx}_{metric_name}"
                 )
 
-            combined_predicate = " OR ".join(
-                f"({pred})" for pred in conditions.values()
-            )
+            combined_predicate = " OR ".join(f"({pred})" for pred in conditions.values())
             metric_selects.append(
-                f"COALESCE(SUM(CASE WHEN {safe_col} IS NOT NULL AND ({combined_predicate}) "
+                f"COALESCE(SUM(CASE WHEN {safe_col} IS NOT NULL "
+                f"AND ({combined_predicate}) "
                 f"THEN 1 ELSE 0 END), 0) AS c{idx}_anomalous_records"
             )
 
@@ -444,9 +421,7 @@ class PatternAnomalyCheck(BaseCheck):
         column: str,
     ) -> _ColumnResult:
         """Parse one column's block of the result row: [audited, *rules, anomalous]."""
-        audited_records = _coerce_strict_int(
-            row[0], field_name=f"{column}.audited_records"
-        )
+        audited_records = _coerce_strict_int(row[0], field_name=f"{column}.audited_records")
         if audited_records < 0:
             raise CheckExecutionError(
                 f"Invalid audited_records count ({audited_records}) for column "
@@ -464,13 +439,12 @@ class PatternAnomalyCheck(BaseCheck):
             if hits > 0:
                 violation_counts[metric_name] = hits
 
-        anomalous_records = _coerce_strict_int(
-            row[-1], field_name=f"{column}.anomalous_records"
-        )
+        anomalous_records = _coerce_strict_int(row[-1], field_name=f"{column}.anomalous_records")
         if anomalous_records < 0 or anomalous_records > audited_records:
             raise CheckExecutionError(
                 f"Invalid anomalous_records count ({anomalous_records}) for column "
-                f"'{column}': must be between 0 and audited_records ({audited_records})."
+                f"'{column}': must be between 0 and audited_records "
+                f"({audited_records})."
             )
 
         return _ColumnResult(
@@ -512,15 +486,11 @@ class PatternAnomalyCheck(BaseCheck):
         # Explicit columns were already verified against the catalog in pre_check, so
         # skip a second metadata round-trip. Only all-columns mode must discover them.
         if self.columns is not None:
-            targets = tuple(
-                column for column in self.columns if column not in self.exclude_columns
-            )
+            targets = tuple(column for column in self.columns if column not in self.exclude_columns)
             if not targets:
                 raise CheckConfigurationError("No columns remain after exclusions.")
             column_types: dict[str, str] = (
-                self._inspect_catalog_types(context)
-                if self.check_numeric_pattern
-                else {}
+                self._inspect_catalog_types(context) if self.check_numeric_pattern else {}
             )
         else:
             targets, column_types = self._resolve_target_columns_with_types(context)
@@ -528,10 +498,7 @@ class PatternAnomalyCheck(BaseCheck):
         results: dict[str, _ColumnResult] = {}
         for start in range(0, len(targets), _MAX_COLUMNS_PER_QUERY):
             batch = targets[start : start + _MAX_COLUMNS_PER_QUERY]
-            safe_cols = [
-                quote_column(c, strict_naming=False, quote_char=quote_char)
-                for c in batch
-            ]
+            safe_cols = [quote_column(c, strict_naming=False, quote_char=quote_char) for c in batch]
             query, metric_names = self._build_compliance_query(
                 context,
                 safe_table,
@@ -543,9 +510,7 @@ class PatternAnomalyCheck(BaseCheck):
 
             try:
                 cursor = context.con.execute(query)
-                row = _extract_single_row(
-                    cursor, expected_count=block_width * len(batch)
-                )
+                row = _extract_single_row(cursor, expected_count=block_width * len(batch))
             except CheckExecutionError:
                 self.logger.error(
                     PatternComplianceEvent.QUERY_FAILED,
@@ -564,9 +529,7 @@ class PatternAnomalyCheck(BaseCheck):
 
             for offset, column in enumerate(batch):
                 block = row[offset * block_width : (offset + 1) * block_width]
-                results[column] = self._parse_compliance_counts(
-                    block, metric_names, column
-                )
+                results[column] = self._parse_compliance_counts(block, metric_names, column)
 
         metrics = self._build_metrics(results)
         failing = metrics["failing_columns"]
@@ -584,8 +547,7 @@ class PatternAnomalyCheck(BaseCheck):
             return (
                 CheckStatus.PASSED,
                 None,
-                f"All {len(results)} column(s) contain no non-null values; "
-                "pattern audit skipped.",
+                f"All {len(results)} column(s) contain no non-null values; pattern audit skipped.",
                 metrics,
             )
 

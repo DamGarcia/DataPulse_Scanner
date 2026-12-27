@@ -1,4 +1,5 @@
-"""Detects categorical values across columns that normalize to the same canonical key."""
+"""Detects categorical values across columns
+that normalize to the same canonical key."""
 
 from __future__ import annotations
 
@@ -126,9 +127,7 @@ class NormalizationClusterCheck(BaseCheck):
                     field_name="max_distinct_threshold",
                 )
                 if self.max_distinct_threshold < 2:
-                    raise ValueError(
-                        "max_distinct_threshold must be an integer greater than 1."
-                    )
+                    raise ValueError("max_distinct_threshold must be an integer greater than 1.")
             except (TypeError, ValueError) as exc:
                 self.logger.error(NormalizationClusterEvent.CONFIGURATION_INVALID.value)
                 raise CheckConfigurationError(str(exc)) from exc
@@ -149,9 +148,7 @@ class NormalizationClusterCheck(BaseCheck):
             or not (0.0 <= float(self.min_similarity_ratio) <= 1.0)
         ):
             self.logger.error(NormalizationClusterEvent.CONFIGURATION_INVALID.value)
-            raise CheckConfigurationError(
-                "min_similarity_ratio must be between 0.0 and 1.0."
-            )
+            raise CheckConfigurationError("min_similarity_ratio must be between 0.0 and 1.0.")
 
     @classmethod
     def from_spec(
@@ -162,8 +159,7 @@ class NormalizationClusterCheck(BaseCheck):
         """Construct a normalization cluster check from its declarative spec."""
         if not isinstance(spec, ClusterDetectionCheckSpec):
             raise TypeError(
-                f"{cls.__name__} requires ClusterDetectionCheckSpec, "
-                f"got {type(spec).__name__}."
+                f"{cls.__name__} requires ClusterDetectionCheckSpec, got {type(spec).__name__}."
             )
 
         cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
@@ -217,7 +213,8 @@ class NormalizationClusterCheck(BaseCheck):
         context: QualityGateExecutionContext,
         column: str,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-        """Inspect one column and return its detected clusters, offending values, and metrics."""
+        """Inspect one column and return its detected
+        clusters, offending values, and metrics."""
         relation_sql = context.format_relation()
         quote_char = quote_char_for_dialect(context.dialect)
         column_sql = quote_column(column, strict_naming=False, quote_char=quote_char)
@@ -276,10 +273,7 @@ class NormalizationClusterCheck(BaseCheck):
 
             value_counts[string_value] = value_counts.get(string_value, 0) + raw_cnt
 
-        if (
-            self.max_distinct_threshold is not None
-            and len(rows) > self.max_distinct_threshold
-        ):
+        if self.max_distinct_threshold is not None and len(rows) > self.max_distinct_threshold:
             raise CheckExecutionError(
                 f"Column '{column}' distinct count exceeds "
                 f"max_distinct_threshold ({self.max_distinct_threshold})."
@@ -299,9 +293,7 @@ class NormalizationClusterCheck(BaseCheck):
                 skipped_empty_keys += 1
                 continue
 
-            normalized_values_by_key[normalized_key].append(
-                {"value": value, "count": count}
-            )
+            normalized_values_by_key[normalized_key].append({"value": value, "count": count})
 
         detected_clusters: list[dict[str, Any]] = []
         all_offending_values: list[dict[str, Any]] = []
@@ -323,7 +315,8 @@ class NormalizationClusterCheck(BaseCheck):
             ):
                 continue
 
-            # Select canonical variant by highest row count, tie-breaking deterministically.
+            # Select canonical variant by highest
+            # row count, tie-breaking deterministically.
             ordered_group = sorted(
                 group,
                 key=lambda item: (-int(item["count"]), str(item["value"])),
@@ -487,9 +480,7 @@ class NormalizationClusterCheck(BaseCheck):
                 ClusterLogField.CLUSTER_COUNT.value: cluster_count,
                 ClusterLogField.DURATION_MS.value: duration_ms,
                 ClusterLogField.SKIPPED_EMPTY_KEYS.value: total_skipped_empty,
-                ClusterLogField.SKIPPED_OVERSIZED_VALUES.value: (
-                    total_skipped_oversized
-                ),
+                ClusterLogField.SKIPPED_OVERSIZED_VALUES.value: (total_skipped_oversized),
             },
         )
 
