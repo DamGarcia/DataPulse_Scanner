@@ -182,7 +182,7 @@ def version() -> None:
     safe_console_print(
         console,
         Panel.fit(
-            "[bold cyan]DataPulse[/bold cyan] Engine [green]v0.1.0[/green]\n"
+            "[bold cyan]DataPulse[/bold cyan] Engine [green]v0.2.0[/green]\n"
             "[dim]Out-of-core Data Quality & Observability Gate[/dim]",
             border_style="cyan",
         ),
