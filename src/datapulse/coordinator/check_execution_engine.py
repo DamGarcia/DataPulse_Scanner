@@ -955,6 +955,3 @@ class CheckExecutionEngine:
                 is_new_baseline = False
 
         raise RuntimeError("Exceeded baseline conflict retries while recording run.")
-
-
-ExecutionEngine = CheckExecutionEngine
