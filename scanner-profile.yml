@@ -1,0 +1,26 @@
+profile_name: stability
+server_hostname: dbc-d21bced4-cd32.cloud.databricks.com
+http_path: /sql/1.0/warehouses/de42eb51e64ac00c
+environments:
+  DEV:
+    target:
+      dataset_name: stability_results
+      catalog: sdcp_dcmc_dev
+      schema_name: data_product
+      table_name: stability_results
+    comparison:
+      dataset_name: stability_results
+      catalog: sdcp_dcmc_prod
+      schema_name: data_product
+      table_name: stability_results
+  TEST:
+    target:
+      dataset_name: stability_results
+      catalog: sdcp_dcmc_test
+      schema_name: data_product
+      table_name: stability_results
+    comparison:
+      dataset_name: stability_results
+      catalog: sdcp_dcmc_prod
+      schema_name: data_product
+      table_name: stability_results

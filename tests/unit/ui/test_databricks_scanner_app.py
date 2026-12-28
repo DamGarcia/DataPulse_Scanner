@@ -4,16 +4,21 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from datapulse.checks.builtin_checks import UniqueCountCheck
 from datapulse.coordinator.scan_validation import validate_scan_parameters
+from datapulse.core.common import CheckStatus, ReasonCode
+from datapulse.plugins.check_registry import CheckRegistry
 from datapulse.ui import ui_launcher
 from datapulse.ui.scanner_profile import ScannerProfile, load_scanner_profile
 from datapulse.ui.ui_launcher import (
     _build_databricks_suite,
     create_databricks_scanner_app,
 )
+from tests.unit.unit_test_utils import build_runtime_context
 
 _PROFILE = """\
 profile_name: stability
@@ -130,6 +135,92 @@ def test_databricks_suite_uses_profile_relations_and_scoped_filters(
         "source_system_name",
     ]
     assert suite.checks[1].baseline_table == "stability_result"
+
+
+def test_databricks_suite_enables_all_builtin_checks_with_sample_settings(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "scanner-profile.yml"
+    path.write_text(_PROFILE, encoding="utf-8")
+    profile, _ = load_scanner_profile(path)
+    validated = validate_scan_parameters(
+        environment="DEV",
+        mkv_number="MKV-1042",
+        request_ids="1001",
+        source_system_filter=None,
+        automated_run=False,
+    )
+
+    suite = _build_databricks_suite(validated, profile, "request_id")
+    checks = {check.type: check for check in suite.checks}
+    assert set(checks) == {
+        "row_count",
+        "cross_table_comparison",
+        "not_null",
+        "unique",
+        "schema_regression",
+        "drift",
+        "cluster_detection",
+        "levenshtein_match",
+        "data_pattern_anomaly",
+        "domain_rule_scan",
+    }
+    assert len(suite.checks) == len(checks)
+    assert not CheckRegistry().validate_specs(suite.checks)
+
+    sample_path = Path(__file__).resolve().parents[3] / "config.yaml"
+    sample = yaml.safe_load(sample_path.read_text(encoding="utf-8"))
+    for settings in sample["checks"]:
+        check_type = settings["type"]
+        if check_type in {"row_count", "cross_table_comparison", "unique"}:
+            continue
+        actual = checks[check_type].model_dump(mode="json")
+        for field, value in settings.items():
+            if field not in {"name", "uom_comparison_table"}:
+                assert actual[field] == value, (check_type, field)
+
+    assert checks["domain_rule_scan"].uom_comparison_table == "stability_result"
+    pattern = checks["data_pattern_anomaly"]
+    assert pattern.check_whitespace is True
+    assert pattern.columns is None
+
+
+def test_databricks_suite_uniqueness_uses_full_composite_key(
+    tmp_path: Path, con: Any
+) -> None:
+    path = tmp_path / "scanner-profile.yml"
+    path.write_text(_PROFILE, encoding="utf-8")
+    profile, _ = load_scanner_profile(path)
+    validated = validate_scan_parameters(
+        environment="DEV",
+        mkv_number="MKV-1042",
+        request_ids="1001",
+        source_system_filter=None,
+        automated_run=False,
+    )
+    suite = _build_databricks_suite(validated, profile, "request_id")
+    spec = next(check for check in suite.checks if check.type == "unique")
+    check = UniqueCountCheck.from_spec(spec)
+    con.execute(
+        "CREATE TABLE target_view (mkv_number VARCHAR, batch_number VARCHAR, "
+        "batch_utilization VARCHAR, test_name VARCHAR, test_component VARCHAR, "
+        "stability_condition VARCHAR, time_point VARCHAR, supply_chain_stage VARCHAR)"
+    )
+    original = ("MKV-1042", "batch", "use", "test", "component", "condition", "time", "stage")
+    con.execute("INSERT INTO target_view VALUES (?, ?, ?, ?, ?, ?, ?, ?)", original)
+    for index in range(len(original)):
+        variant = list(original)
+        variant[index] += "_different"
+        con.execute("INSERT INTO target_view VALUES (?, ?, ?, ?, ?, ?, ?, ?)", variant)
+    context = build_runtime_context(con, "target_view", dialect="duckdb")
+
+    assert check.evaluate(context).status is CheckStatus.PASSED
+
+    con.execute("INSERT INTO target_view VALUES (?, ?, ?, ?, ?, ?, ?, ?)", original)
+    result = check.evaluate(context)
+    assert result.status is CheckStatus.FAILED
+    assert result.reason_code is ReasonCode.DUPLICATES_FOUND
+    assert result.metrics["duplicate_count"] == 1
 
 
 @pytest.mark.parametrize(

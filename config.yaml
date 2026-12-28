@@ -1,13 +1,12 @@
 ---
-name: sample_all_checks_suite
+name: databricks_check_suite
 
 dataset:
-  kind: "duckdb"
+  kind: "databricks"
   name: "stability_results"
-  database: "D:/Downloads/YUPro/OpenClassrooms/Python Projects/DataPulse_Scanner/DuckDB_TestDB.db"
-  schema: "main"
+  catalog: "sdcp_dcmc_dev"
+  schema: "data_product"
   table_name: "stability_results"
-  read_only: true
   # delimiter: ","
   # header: 0
   # encoding: "utf-8"
@@ -26,6 +25,13 @@ checks:
     severity: CRITICAL
     columns:
       - mkv_number
+      - batch_number
+      - batch_utilization
+      - test_name
+      - test_component
+      - stability_condition
+      - time_point
+      - supply_chain_stage
     max_allowed_duplicates: 0
 
   - name: check_row_count
@@ -49,7 +55,7 @@ checks:
   - name: check_cross_table_comparison
     type: cross_table_comparison
     severity: CRITICAL
-    baseline_table: DuckDB_TestDB.main.stability_results
+    baseline_table: sdcp_dcmc_prod.data_product.stability_results
     dedup_key_fields: &prod_dedup_key_fields
       - test_item
       - test_item_component
@@ -143,4 +149,4 @@ checks:
   - name: check_domain_rule_scan
     type: domain_rule_scan
     severity: WARNING
-    uom_comparison_table: DuckDB_TestDB.main.stability_results
+    uom_comparison_table: sdcp_dcmc_prod.data_product.stability_results

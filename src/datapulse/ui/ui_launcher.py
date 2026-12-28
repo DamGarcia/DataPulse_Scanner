@@ -18,7 +18,7 @@ from datapulse.context.sources.databricks_target_scope import (
 )
 from datapulse.coordinator.scan_validation import ValidatedScanParameters
 from datapulse.core.check_exceptions import CheckConfigurationError
-from datapulse.core.common import ExitCode, exit_code_to_int
+from datapulse.core.common import ExitCode, Severity, exit_code_to_int
 from datapulse.core.registry import DuplicateRegistrationError
 from datapulse.ledger.audit_ledger import AuditLedgerRepository
 from datapulse.ledger.postgres_audit_ledger import (
@@ -27,12 +27,20 @@ from datapulse.ledger.postgres_audit_ledger import (
 )
 from datapulse.plugins.check_registry import CheckRegistry
 from datapulse.spec.specifications import (
+    ClusterDetectionCheckSpec,
     CrossTableComparisonCheckSpec,
     CsvDatasetSpec,
     CsvFilter,
     DatabricksFilter,
+    DataPatternAnomalyCheckSpec,
+    DomainRuleScanCheckSpec,
+    DriftCheckSpec,
+    LevenshteinNearMatchCheckSpec,
+    NotNullCheckSpec,
     RowCountCheckSpec,
+    SchemaRegressionCheckSpec,
     SuiteSpec,
+    UniqueCheckSpec,
 )
 from datapulse.ui.fastapi_app import create_scanner_app
 from datapulse.ui.scanner_profile import (
@@ -210,6 +218,38 @@ def _build_databricks_suite(
         )
 
     comparison = environment_profile.comparison.dataset_spec()
+    near_match_columns = (
+        "test_item",
+        "test_item_component",
+        "test_item_component_key",
+        "result_class",
+        "result_subclass",
+        "timepoint",
+        "condition",
+        "source_system_name",
+        "batch_number",
+        "subbatch_number",
+        "mkv_number",
+        "manufacturing_site_name",
+        "supply_chain_stage",
+        "manufacturing_stage_node",
+        "manufacturing_process",
+        "batch_utilization",
+        "product_name",
+        "item_code",
+        "formulation",
+        "specification_number",
+        "stability_protocol",
+        "uom",
+        "acceptance_criteria",
+        "template_name",
+        "method_number",
+    )
+    cluster_columns = tuple(
+        column
+        for column in near_match_columns
+        if column not in {"timepoint", "batch_number", "subbatch_number", "uom"}
+    )
     return SuiteSpec(
         name="databricks_scanner_suite",
         dataset=environment_profile.target.dataset_spec(filters=tuple(filters)),
@@ -226,6 +266,65 @@ def _build_databricks_suite(
                 dedup_key_fields=("mkv_number", request_id_column),
                 metadata_fields=("source_system_name",),
                 compare_columns=("value_numeric",),
+            ),
+            NotNullCheckSpec(
+                type="not_null",
+                name="not_null",
+                columns=("mkv_number", "batch_number"),
+                max_null_ratio=0.0,
+            ),
+            UniqueCheckSpec(
+                type="unique",
+                name="unique",
+                columns=(
+                    "mkv_number",
+                    "batch_number",
+                    "batch_utilization",
+                    "test_name",
+                    "test_component",
+                    "stability_condition",
+                    "time_point",
+                    "supply_chain_stage",
+                ),
+                max_allowed_duplicates=0,
+            ),
+            SchemaRegressionCheckSpec(
+                type="schema_regression",
+                name="schema_regression",
+                allow_added_columns=True,
+            ),
+            DriftCheckSpec(
+                type="drift",
+                name="drift",
+                severity=Severity.WARNING,
+                columns=("value_numeric",),
+                threshold=0.2,
+            ),
+            ClusterDetectionCheckSpec(
+                type="cluster_detection",
+                name="cluster_detection",
+                severity=Severity.WARNING,
+                columns=cluster_columns,
+                include_cluster_values=False,
+                min_similarity_ratio=0.7,
+            ),
+            LevenshteinNearMatchCheckSpec(
+                type="levenshtein_match",
+                name="levenshtein_match",
+                severity=Severity.WARNING,
+                columns=near_match_columns,
+                max_distance=3,
+                max_pct_difference=30.0,
+                max_distinct_threshold=500,
+            ),
+            DataPatternAnomalyCheckSpec(
+                type="data_pattern_anomaly",
+                name="data_pattern_anomaly",
+            ),
+            DomainRuleScanCheckSpec(
+                type="domain_rule_scan",
+                name="domain_rule_scan",
+                uom_comparison_table=comparison.name,
             ),
         ),
     )
