@@ -134,6 +134,8 @@ def test_databricks_suite_uses_profile_relations_and_scoped_filters(
         "request_id",
         "source_system_name",
     ]
+    mkv_filter = suite.dataset.filters[0]
+    assert (mkv_filter.operator, mkv_filter.value) == ("RLIKE", "^mkv?[- ]*1042$")
     assert suite.checks[1].baseline_table == "stability_result"
 
 

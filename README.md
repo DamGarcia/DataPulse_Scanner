@@ -114,7 +114,8 @@ Open <http://127.0.0.1:8765>.
 ### Run a sample scan
 
 1. Select an environment: **DEV**, **TEST**, **UAT**, or **PROD**.
-2. Enter the MKV number, for example `MKV-810001`.
+2. Enter the digits of the MK/V number after the fixed `MK/V-` prefix, for
+   example `810001`. This matches `MK-`, `MKV-`, and `V-` values in the data.
 3. Enter one or more positive request IDs separated by commas, for example
    `110001`.
 4. Optionally select a source system. The sample CSV uses `LIMS`.
@@ -183,13 +184,24 @@ datapulse-ui `
   --request-id-column request_id
 ```
 
-Open <http://127.0.0.1:8765>, then select the environment and enter the MKV
-number and request IDs.
+Open <http://127.0.0.1:8765>, then select the environment and enter the MK/V
+number digits and request IDs.
 
 The profile contains approved catalog, schema, table, and warehouse coordinates;
 it should not contain credentials. Databricks authentication uses the configured
 workspace browser or organizational SSO flow. Obtain the profile and ledger
 policy from the deployment owner; do not independently replace profile values.
+
+The Databricks UI runs all built-in check types using settings compiled into the
+application. Additional checks use the columns and thresholds in the supplied
+`config.yaml` example, except that the unique check uses the combination of
+`mkv_number`, `batch_number`, `batch_utilization`, `test_name`, `test_component`,
+`stability_condition`, `time_point`, and `supply_chain_stage`. Pattern anomalies
+use the built-in defaults. These settings are not read from `config.yaml` at
+runtime. Review the configured
+columns and rules against both tables before deployment; missing columns or
+unsuitable rules can cause errors or failed checks. Schema regression and drift
+use the ledger's schema baseline, which is separate from the comparison table.
 
 ## Run a suite from the command line
 

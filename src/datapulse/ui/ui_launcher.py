@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import csv
 import ipaddress
+import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import typer
 import uvicorn
@@ -20,6 +22,7 @@ from datapulse.coordinator.scan_validation import ValidatedScanParameters
 from datapulse.core.check_exceptions import CheckConfigurationError
 from datapulse.core.common import ExitCode, Severity, exit_code_to_int
 from datapulse.core.registry import DuplicateRegistrationError
+from datapulse.core.sql_utils import mkv_number_pattern
 from datapulse.ledger.audit_ledger import AuditLedgerRepository
 from datapulse.ledger.postgres_audit_ledger import (
     PostgresAuditLedgerRepository,
@@ -59,16 +62,27 @@ err_console = Console(stderr=True)
 DEFAULT_REQUEST_ID_COLUMN = "era_document_id"
 
 
+def _mkv_filter_match(mkv_number: str) -> dict[str, Any]:
+    """Return filter arguments that match the dataset's spelling of an MKV number."""
+    pattern = mkv_number_pattern(mkv_number)
+    if pattern is None:
+        return {"operator": "=", "value": mkv_number, "case_insensitive": True}
+    return {"operator": "RLIKE", "value": pattern}
+
+
 def _csv_source_systems(
     csv_path: Path,
     _environment: str,
     mkv_number: str | None,
 ) -> tuple[str, ...]:
     values: list[str] = []
+    pattern = mkv_number_pattern(mkv_number) if mkv_number is not None else None
     with csv_path.open("r", encoding="utf-8", newline="") as handle:
         for row in csv.DictReader(handle):
             row_mkv = str(row.get("mkv_number") or "").strip().lower()
-            if mkv_number is not None and row_mkv != mkv_number:
+            if mkv_number is not None and not (
+                re.search(pattern, row_mkv) if pattern else row_mkv == mkv_number
+            ):
                 continue
             value = str(row.get("source_system_name") or "")
             if value:
@@ -82,11 +96,7 @@ def _build_local_suite(
     request_id_column: str,
 ) -> SuiteSpec:
     filters = [
-        CsvFilter(
-            column="mkv_number",
-            value=validated.mkv_number,
-            case_insensitive=True,
-        ),
+        CsvFilter(column="mkv_number", **_mkv_filter_match(validated.mkv_number)),
         CsvFilter(
             column=request_id_column,
             operator="IN",
@@ -197,11 +207,7 @@ def _build_databricks_suite(
         )
 
     filters = [
-        DatabricksFilter(
-            column="mkv_number",
-            operator="=",
-            value=validated.mkv_number,
-        ),
+        DatabricksFilter(column="mkv_number", **_mkv_filter_match(validated.mkv_number)),
         DatabricksFilter(
             column=request_id_column,
             operator="IN",

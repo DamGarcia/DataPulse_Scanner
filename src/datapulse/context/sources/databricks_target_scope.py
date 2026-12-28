@@ -9,6 +9,7 @@ from datapulse.core.check_exceptions import (
     CheckValidationError,
 )
 from datapulse.core.sql_utils import (
+    mkv_number_pattern,
     quote_column,
     quote_relation,
     validate_sql_identifier,
@@ -89,6 +90,14 @@ def _normalize_mkv_for_sql(mkv_number: str) -> str:
     return normalized
 
 
+def _mkv_predicate(column_sql: str, normalized_mkv: str) -> str:
+    expression = f"LOWER(TRIM(CAST({column_sql} AS STRING)))"
+    pattern = mkv_number_pattern(normalized_mkv)
+    if pattern is None:
+        return f"{expression} = {_format_literal(normalized_mkv)}"
+    return f"{expression} RLIKE {_format_literal(pattern)}"
+
+
 def build_distinct_source_systems_query(
     *,
     catalog: str,
@@ -111,10 +120,7 @@ def build_distinct_source_systems_query(
 
     predicates = [f"{src_col} IS NOT NULL", f"TRIM(CAST({src_col} AS STRING)) <> ''"]
     if mkv_number is not None:
-        normalized_mkv = _normalize_mkv_for_sql(mkv_number)
-        predicates.append(
-            f"LOWER(TRIM(CAST({mkv_col} AS STRING))) = {_format_literal(normalized_mkv)}"
-        )
+        predicates.append(_mkv_predicate(mkv_col, _normalize_mkv_for_sql(mkv_number)))
 
     where_sql = " WHERE " + " AND ".join(predicates)
     return (
@@ -172,7 +178,7 @@ def build_scoped_target_ocr_sql(
     rfb_rel = _raw_rel(schema_cfg.ref_batch_util_table)
 
     ids_sql = ", ".join(_format_literal(rid) for rid in valid_ids)
-    mkv_literal = _format_literal(normalized_mkv)
+    mkv_predicate = _mkv_predicate("rq.mkv_number", normalized_mkv)
     cat_literal = _format_literal(catalog)
     env_literal = _format_literal(environment)
     env_expr_sql = _CATALOG_ENV_CASE_SQL.format(
@@ -254,7 +260,7 @@ WITH source_query AS (
         AND sc.mapping_block_order = ed.mapping_block_order
     WHERE
         ed.request_id IN ({ids_sql})
-        AND LOWER(TRIM(CAST(rq.mkv_number AS STRING))) = {mkv_literal}
+        AND {mkv_predicate}
         AND ed.user_hidden IS NULL
 ),
 analytical_results_pivot AS (

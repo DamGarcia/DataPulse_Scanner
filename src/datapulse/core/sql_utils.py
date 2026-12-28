@@ -136,6 +136,21 @@ def quote_column(
     )
 
 
+def mkv_number_pattern(mkv_number: str) -> str | None:
+    """Return a regex matching every spelling of an MKV number in lowercased, trimmed data.
+
+    'MK/V-2001' (the UI format) matches MK, MKV and V values. 'mk2001' matches MK
+    and MKV values, and 'v2001' matches only V values.
+    Returns None when the input is not a single prefix followed by digits.
+    """
+    match = re.fullmatch(r"(mk/v|mkv?|v)[- ]*([0-9]+)", mkv_number.strip().lower())
+    if match is None:
+        return None
+    prefix, number = match.groups()
+    prefix = {"mk/v": "(mkv?|v)", "v": "v"}.get(prefix, "mkv?")
+    return f"^{prefix}[- ]*{number}$"
+
+
 def quote_char_for_dialect(dialect: str) -> str:
     return "`" if dialect == "databricks" else '"'
 

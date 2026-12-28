@@ -112,6 +112,18 @@ def test_build_relation_query_preserves_case_insensitive_mkv_filter() -> None:
     assert "LOWER(TRIM(CAST(`mkv_number` AS STRING))) = LOWER('mkv-1042')" in query
 
 
+def test_build_relation_query_renders_mkv_pattern_filter() -> None:
+    query = build_databricks_relation_query(
+        _spec(
+            filters=(
+                DatabricksFilter(column="mkv_number", operator="RLIKE", value=r"^mkv\d+$"),
+            )
+        )
+    )
+
+    assert r"LOWER(TRIM(CAST(`mkv_number` AS STRING))) RLIKE '^mkv\\d+$'" in query
+
+
 def test_databricks_session_user_fails_closed_when_missing() -> None:
     assert get_databricks_session_user(_Engine([("user@example.com",)])) == ("user@example.com")
     with pytest.raises(CheckExecutionError, match="no authenticated principal"):

@@ -178,6 +178,10 @@ def _render_filter_clause(flt: DatabricksFilter) -> str:
                 "Case-insensitive Databricks filters require string equality."
             )
         return f"LOWER(TRIM(CAST({col_sql} AS STRING))) = LOWER({_format_literal(flt.value)})"
+    if flt.operator == "RLIKE":
+        # Spark string literals treat backslashes as escapes.
+        pattern = str(flt.value).replace("\\", "\\\\")
+        return f"LOWER(TRIM(CAST({col_sql} AS STRING))) RLIKE {_format_literal(pattern)}"
     if flt.operator == "IN":
         if not isinstance(flt.value, Sequence) or isinstance(flt.value, (str, bytes)):
             raise CheckConfigurationError(

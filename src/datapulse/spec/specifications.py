@@ -148,7 +148,7 @@ class CsvFilter(_SpecModel):
     """Structured equality or membership filter applied while reading a CSV."""
 
     column: ColumnName
-    operator: Literal["=", "IN"] = "="
+    operator: Literal["=", "RLIKE", "IN"] = "="
     value: CsvFilterValue
     case_insensitive: bool = False
 
@@ -209,7 +209,7 @@ class DatabricksFilter(_SpecModel):
     """Structured, SQL-injection-safe filter predicate."""
 
     column: Identifier
-    operator: Literal["=", "!=", ">", ">=", "<", "<=", "LIKE", "IN"]
+    operator: Literal["=", "!=", ">", ">=", "<", "<=", "LIKE", "RLIKE", "IN"]
     value: Any
     case_insensitive: bool = False
 

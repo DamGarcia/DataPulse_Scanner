@@ -75,6 +75,18 @@ _HTML_TEMPLATE = """<!doctype html>
       padding: 8px 10px;
     }
     select, input { width: 100%; background: white; color: #172343; }
+    .prefixed-input {
+      display: flex;
+      align-items: center;
+      border: 1px solid #aeb9ca;
+      border-radius: 5px;
+      padding-left: 10px;
+      background: white;
+      font-weight: 400;
+    }
+    .prefixed-input input { flex: 1; min-width: 0; min-height: 42px; border: 0; padding-left: 0; }
+    .prefixed-input input:focus-visible { outline: none; }
+    .prefixed-input:focus-within { outline: 3px solid #2966ca; outline-offset: 3px; }
     button { cursor: pointer; font-weight: 700; }
     .primary { background: #202c80; color: white; border-color: #202c80; }
     .primary:hover { background: #172260; }
@@ -138,9 +150,10 @@ _HTML_TEMPLATE = """<!doctype html>
         <option value="">-- Select Environment First --</option>
       </select></label>
 
-      <label for="mkv_number">MKV number (must include mk or v)
-      <input id="mkv_number" name="mkv_number" type="text"
-        placeholder="e.g., mk1042 or v205" required /></label>
+      <label for="mkv_number">MK/V number (digits only)
+      <span class="prefixed-input"><span aria-hidden="true">MK/V-</span>
+      <input id="mkv_number" name="mkv_number" type="text" inputmode="numeric"
+        pattern="[0-9]+" autocomplete="off" required /></span></label>
 
       <label for="request_ids">Request IDs (comma-separated positive integers)
       <input id="request_ids" name="request_ids" type="text"
@@ -174,6 +187,13 @@ _HTML_TEMPLATE = """<!doctype html>
     let reportRunId = "";
     let reportObserver;
 
+    const mkvInput = document.getElementById("mkv_number");
+    // Also reduces a pasted "MK-2001" or "MK/V-2001" to its digits.
+    mkvInput.addEventListener("input", () => {
+      mkvInput.value = mkvInput.value.replace(/[^0-9]/g, "");
+    });
+    const mkvValue = () => mkvInput.value ? `MK/V-${mkvInput.value}` : "";
+
     report.addEventListener("load", () => {
       if (reportObserver) reportObserver.disconnect();
       const body = report.contentDocument.body;
@@ -199,7 +219,7 @@ _HTML_TEMPLATE = """<!doctype html>
       try {
         const query = new URLSearchParams({
           environment: envSelect.value,
-          mkv_number: document.getElementById("mkv_number").value || "",
+          mkv_number: mkvValue(),
         });
         const resp = await fetch(`/api/source-systems?${query}`);
         const data = await resp.json();
@@ -228,7 +248,7 @@ _HTML_TEMPLATE = """<!doctype html>
       const payload = {
         environment: envSelect.value,
         source_system_filter: srcSelect.value || null,
-        mkv_number: document.getElementById("mkv_number").value,
+        mkv_number: mkvValue(),
         request_ids: document.getElementById("request_ids").value
       };
       try {

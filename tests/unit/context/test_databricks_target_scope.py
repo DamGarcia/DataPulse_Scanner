@@ -15,7 +15,7 @@ def test_distinct_source_system_query_normalizes_mkv() -> None:
         mkv_number=" MK-1042 ",
     )
     assert "LOWER(TRIM(CAST(`mkv_number` AS STRING)))" in sql
-    assert "mk-1042" in sql
+    assert "RLIKE '^mkv?[- ]*1042$'" in sql
 
 
 def test_scoped_target_sql_rejects_unknown_environment() -> None:

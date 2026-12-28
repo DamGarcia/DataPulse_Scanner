@@ -53,6 +53,11 @@ def _render_filter(filter_spec: CsvFilter) -> str:
         raise CheckConfigurationError(
             f"CSV equality filter for '{filter_spec.column}' requires one value."
         )
+    if filter_spec.operator == "RLIKE":
+        return (
+            f"regexp_matches(LOWER(TRIM(CAST({column} AS VARCHAR))), "
+            f"{_format_filter_literal(value)})"
+        )
     if filter_spec.case_insensitive:
         if not isinstance(value, str):
             raise CheckConfigurationError(
