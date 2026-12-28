@@ -160,7 +160,7 @@ class RowCursor:
         return [(1,)]
 
 sys.meta_path.insert(0, NoDuckDB())
-from datapulse.coordinator import execution_engine as module
+from datapulse.coordinator import check_execution_engine as module
 from datapulse.core.check_result import CheckResult
 from datapulse.core.common import CheckStatus, Severity
 from datapulse.spec.specifications import DatabricksDatasetSpec, RowCountCheckSpec, SuiteSpec
@@ -184,7 +184,7 @@ suite = SuiteSpec(
     ),
 )
 ledger = MagicMock()
-engine = module.ExecutionEngine(
+engine = module.CheckExecutionEngine(
     audit_ledger=ledger, databricks_engine_factory=lambda: object(),
     profile_name="profile", profile_sha256="a" * 64,
 )

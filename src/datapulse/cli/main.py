@@ -23,7 +23,7 @@ from datapulse.context.sources.duckdb_source import (
     SqlAuthorTrustLevel,
     SqlExecutionPolicy,
 )
-from datapulse.coordinator.check_execution_engine import ExecutionEngine
+from datapulse.coordinator.check_execution_engine import CheckExecutionEngine
 from datapulse.coordinator.runner_coordinator import (
     CoordinatedRunResult,
     SuiteRunCoordinator,
@@ -447,7 +447,7 @@ def run(
         )
         primary_is_external_duckdb = primary_database is not None
 
-        # The current ExecutionEngine uses one provenance configuration for all
+        # The current CheckExecutionEngine uses one provenance configuration for all
         # DuckDB sources. Do not silently apply one database's hash to another.
         if primary_is_external_duckdb and baseline_db is not None:
             raise ValueError(
@@ -549,7 +549,7 @@ def run(
             max_execution_seconds=sql_policy.max_execution_seconds,
         )
 
-        engine = ExecutionEngine(**engine_kwargs)
+        engine = CheckExecutionEngine(**engine_kwargs)
 
         coordinator = SuiteRunCoordinator(
             engine=engine,

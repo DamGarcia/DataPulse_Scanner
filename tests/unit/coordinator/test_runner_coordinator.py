@@ -40,7 +40,7 @@ class _StubLedger:
 
 
 class _StubExecutionEngine:
-    """Lightweight stand-in for ExecutionEngine to isolate coordinator orchestration."""
+    """Lightweight stand-in for CheckExecutionEngine to isolate coordinator orchestration."""
 
     def __init__(
         self,

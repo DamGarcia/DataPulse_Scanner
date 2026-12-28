@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from datapulse.coordinator.check_execution_engine import ExecutionEngine
+from datapulse.coordinator.check_execution_engine import CheckExecutionEngine
 from datapulse.coordinator.runner_coordinator import SuiteRunCoordinator
 from datapulse.core.check_result import Run
 from datapulse.core.common import CheckStatus
@@ -72,7 +72,7 @@ def test_full_supplied_csv_pair_passes_local_smoke_scan() -> None:
             ),
         ),
     )
-    engine = ExecutionEngine(
+    engine = CheckExecutionEngine(
         audit_ledger=ledger,
         environment="DEV",
         catalog="LOCAL",

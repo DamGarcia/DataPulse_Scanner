@@ -16,7 +16,7 @@ classDiagram
 
     namespace Execution {
         class SuiteRunCoordinator
-        class ExecutionEngine
+        class CheckExecutionEngine
     }
 
     namespace Checks {
@@ -48,14 +48,14 @@ classDiagram
 
     SuiteSpec o-- "1" BaseDatasetSpec
     SuiteSpec o-- "1..*" _CheckSpecBase
-    SuiteRunCoordinator --> ExecutionEngine
+    SuiteRunCoordinator --> CheckExecutionEngine
     SuiteRunCoordinator ..> HtmlReportGenerator
     SuiteRunCoordinator ..> ReportWriter
-    ExecutionEngine ..> SuiteSpec
-    ExecutionEngine --> CheckRegistry
-    ExecutionEngine --> DatasetLoaderRegistry
-    ExecutionEngine --> AuditLedgerRepository
-    ExecutionEngine ..> Run
+    CheckExecutionEngine ..> SuiteSpec
+    CheckExecutionEngine --> CheckRegistry
+    CheckExecutionEngine --> DatasetLoaderRegistry
+    CheckExecutionEngine --> AuditLedgerRepository
+    CheckExecutionEngine ..> Run
     CheckRegistry ..> BaseCheck
     NotNullCheck --|> BaseCheck
     BaseCheck ..> CheckResult

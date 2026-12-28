@@ -11,7 +11,7 @@ import pytest
 from datapulse.coordinator import check_execution_engine as ee_mod
 from datapulse.coordinator.check_execution_engine import (
     _MAX_BASELINE_CONFLICT_RETRIES,
-    ExecutionEngine,
+    CheckExecutionEngine,
 )
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import CheckConfigurationError
@@ -157,7 +157,7 @@ def _patch_unit_execution(monkeypatch: pytest.MonkeyPatch) -> None:
 
 class TestEngineInitAndDeps:
     def test_defaults_normalization(self) -> None:
-        engine = ExecutionEngine()
+        engine = CheckExecutionEngine()
 
         assert engine.schema_baseline is None
         assert engine.baseline_store is None
@@ -169,7 +169,7 @@ class TestEngineInitAndDeps:
     ) -> None:
         engine_base = _make_baseline(version=1)
         active_base = _make_baseline(version=3)
-        engine = ExecutionEngine(schema_baseline=engine_base)
+        engine = CheckExecutionEngine(schema_baseline=engine_base)
         cmp_spec = CrossTableComparisonCheckSpec(
             name="cmp1",
             type="cross_table_comparison",
@@ -235,7 +235,7 @@ class TestDatabricksSnapshotExecution:
         )
         ledger = MagicMock()
         ledger.latest_baseline.return_value = None
-        engine = ExecutionEngine(
+        engine = CheckExecutionEngine(
             audit_ledger=ledger,
             environment="DEV",
             catalog="main",
@@ -292,7 +292,7 @@ class TestBaselineSpecHashAndDrift:
         explicit = _make_baseline(version=10)
         ledger = MagicMock()
         store = MagicMock()
-        engine = ExecutionEngine(
+        engine = CheckExecutionEngine(
             schema_baseline=explicit, baseline_store=store, audit_ledger=ledger
         )
 
@@ -300,7 +300,7 @@ class TestBaselineSpecHashAndDrift:
         ledger.latest_baseline.assert_not_called()
         store.get_latest.assert_not_called()
 
-        ledger_only = ExecutionEngine(audit_ledger=ledger)
+        ledger_only = CheckExecutionEngine(audit_ledger=ledger)
         ledger.latest_baseline.return_value = None
         created = _make_baseline(version=1, created_by="actor_x")
         monkeypatch.setattr(ee_mod, "build_first_run_baseline", MagicMock(return_value=created))
@@ -314,8 +314,8 @@ class TestBaselineSpecHashAndDrift:
         s2 = _make_suite(table_name="t_a")
         s3 = _make_suite(table_name="t_b")
 
-        assert ExecutionEngine._calculate_spec_hash(s1) == ExecutionEngine._calculate_spec_hash(s2)
-        assert ExecutionEngine._calculate_spec_hash(s1) != ExecutionEngine._calculate_spec_hash(s3)
+        assert CheckExecutionEngine._calculate_spec_hash(s1) == CheckExecutionEngine._calculate_spec_hash(s2)
+        assert CheckExecutionEngine._calculate_spec_hash(s1) != CheckExecutionEngine._calculate_spec_hash(s3)
 
     def test_extract_drift_events_filters_invalid_and_non_failed(self) -> None:
         now = datetime.now(UTC)
@@ -371,8 +371,8 @@ class TestBaselineSpecHashAndDrift:
             results=(failed, passed),
         )
 
-        assert ExecutionEngine._extract_drift_events(run, None) == []
-        events = ExecutionEngine._extract_drift_events(run, baseline)
+        assert CheckExecutionEngine._extract_drift_events(run, None) == []
+        events = CheckExecutionEngine._extract_drift_events(run, baseline)
         assert len(events) == 2
         assert isinstance(events[0], DriftEvent)
         assert events[0].baseline_version == 4
@@ -394,7 +394,7 @@ class TestPoliciesAndEvaluateSpec:
             ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
                 raise AssertionError("unreachable")
 
-        engine = ExecutionEngine(
+        engine = CheckExecutionEngine(
             registry=cast(Any, _DictRegistry({"not_null": object, "bad_plug": _BadPlugin}))
         )
 
@@ -424,7 +424,7 @@ class TestExecuteSuiteAndLedger:
             lambda: SimpleNamespace(select=lambda *, group: ()),
         )
         ledger = MagicMock()
-        engine = ExecutionEngine(audit_ledger=ledger)
+        engine = CheckExecutionEngine(audit_ledger=ledger)
 
         def unexpected_dataset_setup(*args: Any, **kwargs: Any) -> None:
             pytest.fail("unresolved check types must fail before dataset setup")
@@ -510,7 +510,7 @@ class TestExecuteSuiteAndLedger:
             ),
         )
         ledger = MagicMock()
-        engine = ExecutionEngine(
+        engine = CheckExecutionEngine(
             loader_registry=cast(Any, MagicMock()),
             audit_ledger=ledger,
         )
@@ -561,7 +561,7 @@ class TestExecuteSuiteAndLedger:
             CheckConfigurationError,
             match="require the shared approved baseline relation",
         ):
-            ExecutionEngine().execute_suite(suite)
+            CheckExecutionEngine().execute_suite(suite)
 
     def test_within_table_check_scans_approved_and_target_relations(self, tmp_path) -> None:
         target_path = tmp_path / "target_records.csv"
@@ -611,7 +611,7 @@ class TestExecuteSuiteAndLedger:
             ),
         )
 
-        run = ExecutionEngine(
+        run = CheckExecutionEngine(
             baseline_csv_spec=approved,
         ).execute_suite(suite)
 
@@ -660,7 +660,7 @@ class TestExecuteSuiteAndLedger:
             ),
         )
 
-        run = ExecutionEngine(baseline_csv_spec=approved).execute_suite(suite)
+        run = CheckExecutionEngine(baseline_csv_spec=approved).execute_suite(suite)
 
         assert [result.check_name for result in run.results] == [
             "domain_check__approved",
@@ -689,7 +689,7 @@ class TestExecuteSuiteAndLedger:
         ledger = MagicMock()
         ledger.latest_baseline.return_value = None
 
-        engine = ExecutionEngine(
+        engine = CheckExecutionEngine(
             registry=cast(Any, _DictRegistry({"not_null": chk_cls})),
             loader_registry=cast(Any, MagicMock()),
             audit_ledger=ledger,
@@ -720,7 +720,7 @@ class TestExecuteSuiteAndLedger:
             BaselineConflictError("race"),
             None,
         ]
-        eng_ok = ExecutionEngine(
+        eng_ok = CheckExecutionEngine(
             registry=cast(Any, _DictRegistry({"cross_table_comparison": chk_cls})),
             loader_registry=cast(Any, MagicMock()),
             audit_ledger=ledger_ok,
@@ -744,7 +744,7 @@ class TestExecuteSuiteAndLedger:
         ledger_none = MagicMock()
         ledger_none.latest_baseline.side_effect = [None, None]
         ledger_none.record_validation_run.side_effect = BaselineConflictError("race")
-        eng_none = ExecutionEngine(
+        eng_none = CheckExecutionEngine(
             registry=cast(Any, _DictRegistry({"cross_table_comparison": chk_cls})),
             loader_registry=cast(Any, MagicMock()),
             audit_ledger=ledger_none,
@@ -756,7 +756,7 @@ class TestExecuteSuiteAndLedger:
         ledger_exp = MagicMock()
         ledger_exp.latest_baseline.side_effect = [None, winner, winner]
         ledger_exp.record_validation_run.side_effect = BaselineConflictError("race")
-        eng_exp = ExecutionEngine(
+        eng_exp = CheckExecutionEngine(
             registry=cast(Any, _DictRegistry({"cross_table_comparison": chk_cls})),
             loader_registry=cast(Any, MagicMock()),
             audit_ledger=ledger_exp,
@@ -783,7 +783,7 @@ class TestExecuteSuiteAndLedger:
 
         monkeypatch.setattr(ee_mod, "datetime", _Clock)
         suite = _make_suite(suite_name="s_meta", dataset_name="d_meta")
-        engine = ExecutionEngine(
+        engine = CheckExecutionEngine(
             registry=cast(Any, _DictRegistry({"not_null": chk_cls})),
             loader_registry=cast(Any, MagicMock()),
         )
@@ -791,6 +791,6 @@ class TestExecuteSuiteAndLedger:
         run = engine.execute_suite(suite)
         assert run.suite_name == "s_meta"
         assert run.dataset_name == "d_meta"
-        assert run.spec_sha256 == ExecutionEngine._calculate_spec_hash(suite)
+        assert run.spec_sha256 == CheckExecutionEngine._calculate_spec_hash(suite)
         assert run.started_at == t1
         assert run.finished_at == t2

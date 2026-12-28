@@ -137,14 +137,14 @@ def verify_bundle() -> None:
     import importlib
     import importlib.util
 
-    from datapulse.coordinator.check_execution_engine import ExecutionEngine
+    from datapulse.coordinator.check_execution_engine import CheckExecutionEngine
     from datapulse.presentation.html_report_generator import HtmlReportGenerator
 
     if getattr(sys, "frozen", False) and importlib.util.find_spec("duckdb") is not None:
         raise RuntimeError("The desktop bundle unexpectedly contains DuckDB.")
     importlib.import_module("databricks.sql")
     importlib.import_module("psycopg")
-    ExecutionEngine()
+    CheckExecutionEngine()
     HtmlReportGenerator(suite_name="verification", target_path="verification")
 
 

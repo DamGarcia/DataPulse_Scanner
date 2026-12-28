@@ -658,7 +658,7 @@ def test_run_preserves_gate_status_when_cli_output_fails(
     monkeypatch.setattr(cli_main, "resolve_postgres_dsn", lambda dsn, **_kwargs: dsn)
     monkeypatch.setattr(cli_main, "PostgresAuditLedgerRepository", lambda _dsn: object())
     monkeypatch.setattr(cli_main, "approve_ledger_target", lambda ledger, _path: ledger)
-    monkeypatch.setattr(cli_main, "ExecutionEngine", lambda **_kwargs: object())
+    monkeypatch.setattr(cli_main, "CheckExecutionEngine", lambda **_kwargs: object())
     monkeypatch.setattr(
         cli_main,
         "SuiteRunCoordinator",

@@ -115,11 +115,11 @@ class CheckExecutionEngine:
         env_upper = environment.strip().upper()
         if env_upper not in ("DEV", "TEST", "UAT", "PROD"):
             raise CheckConfigurationError(
-                "ExecutionEngine environment must be DEV, TEST, UAT, or PROD."
+                "CheckExecutionEngine environment must be DEV, TEST, UAT, or PROD."
             )
         catalog_clean = catalog.strip()
         if not catalog_clean:
-            raise CheckConfigurationError("ExecutionEngine catalog must be non-empty.")
+            raise CheckConfigurationError("CheckExecutionEngine catalog must be non-empty.")
         self.environment = env_upper
         self.catalog = catalog_clean
         self.baseline_update = baseline_update

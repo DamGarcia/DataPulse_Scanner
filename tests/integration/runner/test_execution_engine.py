@@ -17,7 +17,7 @@ from datapulse.context.sources.duckdb_source import (
     SqlExecutionPolicy,
 )
 from datapulse.coordinator import check_execution_engine as ee_mod
-from datapulse.coordinator.check_execution_engine import ExecutionEngine
+from datapulse.coordinator.check_execution_engine import CheckExecutionEngine
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import CheckValidationError
 from datapulse.core.check_result import CheckResult
@@ -133,7 +133,7 @@ def test_plugin_factory_cannot_return_a_check_with_overridden_lifecycle(
     registry = CheckRegistry()
     registry.register("custom_plugin", PluginCheck)
 
-    run = ExecutionEngine(registry=registry).execute_suite(suite)
+    run = CheckExecutionEngine(registry=registry).execute_suite(suite)
 
     assert calls == []
     assert run.results[0].reason_code is ReasonCode.PLUGIN_LOAD_FAILED
@@ -164,7 +164,7 @@ def test_plugin_factory_must_return_a_check_instance(tmp_path: Path) -> None:
     registry = CheckRegistry()
     registry.register("custom_plugin", PluginCheck)
 
-    run = ExecutionEngine(registry=registry).execute_suite(suite)
+    run = CheckExecutionEngine(registry=registry).execute_suite(suite)
 
     assert run.results[0].reason_code is ReasonCode.PLUGIN_LOAD_FAILED
     assert "must return an instance" in run.results[0].message
@@ -200,7 +200,7 @@ def test_plugin_factory_checks_shared_columns_before_hooks(tmp_path: Path) -> No
     registry = CheckRegistry()
     registry.register("custom_plugin", PluginCheck)
 
-    run = ExecutionEngine(registry=registry).execute_suite(suite)
+    run = CheckExecutionEngine(registry=registry).execute_suite(suite)
 
     assert [result.status for result in run.results] == [
         CheckStatus.FAILED,
@@ -251,7 +251,7 @@ def test_databricks_missing_columns_do_not_execute_check_query() -> None:
             NotNullCheckSpec(name="required", type="not_null", columns=("missing_a", "missing_b")),
         ),
     )
-    run = ExecutionEngine(
+    run = CheckExecutionEngine(
         databricks_engine_factory=Warehouse,
         profile_name="test_profile",
         profile_sha256="a" * 64,
@@ -277,7 +277,7 @@ def test_existing_suite_preserves_its_audit_fingerprint() -> None:
         checks=(NotNullCheckSpec(name="required", type="not_null", columns=("name",)),),
     )
 
-    run = ExecutionEngine(loader_registry=_registry_with_loader(register_view)).execute_suite(suite)
+    run = CheckExecutionEngine(loader_registry=_registry_with_loader(register_view)).execute_suite(suite)
 
     assert run.spec_sha256 == "95f70b21d898d0319e3b50abaaf1abf3220918d7d01a4fb12081781ff26146ec"
 
@@ -290,7 +290,7 @@ def test_existing_suite_preserves_its_audit_fingerprint() -> None:
             ),
         ),
     )
-    changed_run = ExecutionEngine(
+    changed_run = CheckExecutionEngine(
         loader_registry=_registry_with_loader(register_view)
     ).execute_suite(changed_suite)
     assert changed_run.spec_sha256 != run.spec_sha256
@@ -311,7 +311,7 @@ def test_plugin_column_selection_changes_legacy_audit_fingerprint() -> None:
 
     registry = CheckRegistry()
     registry.register("custom_plugin", PluginCheck)
-    engine = ExecutionEngine(
+    engine = CheckExecutionEngine(
         registry=registry, loader_registry=_registry_with_loader(register_view)
     )
     dataset = DuckDBDatasetSpec(name="data", table_name="source")
@@ -362,7 +362,7 @@ def test_plugin_instance_cannot_replace_the_lifecycle(tmp_path: Path) -> None:
     registry = CheckRegistry()
     registry.register("custom_plugin", PluginCheck)
 
-    run = ExecutionEngine(registry=registry).execute_suite(suite)
+    run = CheckExecutionEngine(registry=registry).execute_suite(suite)
 
     assert calls == []
     assert run.results[0].reason_code is ReasonCode.PLUGIN_LOAD_FAILED
@@ -477,7 +477,7 @@ def test_engine_uses_base_lifecycle_after_all_checks_are_constructed(
     registry.register("first_plugin", FirstCheck)
     registry.register("second_plugin", SecondCheck)
 
-    engine = ExecutionEngine(
+    engine = CheckExecutionEngine(
         registry=registry,
         databricks_engine_factory=Warehouse if dialect == "databricks" else None,
         profile_name="test_profile",
@@ -540,7 +540,7 @@ class TestDuckDBConnectionAndRegistryIntegration:
             ),
         )
 
-        run = ExecutionEngine(loader_registry=loader_registry).execute_suite(suite)
+        run = CheckExecutionEngine(loader_registry=loader_registry).execute_suite(suite)
 
         assert [(r.check_name, r.status, r.reason_code) for r in run.results] == [
             ("cross_table", CheckStatus.PASSED, None)
@@ -609,7 +609,7 @@ class TestDuckDBConnectionAndRegistryIntegration:
             ),
         )
 
-        run = ExecutionEngine(loader_registry=loader_registry).execute_suite(suite)
+        run = CheckExecutionEngine(loader_registry=loader_registry).execute_suite(suite)
 
         assert [(r.check_name, r.status, r.reason_code) for r in run.results] == [
             ("cluster__approved", baseline_status, baseline_reason),
@@ -629,7 +629,7 @@ class TestDuckDBConnectionAndRegistryIntegration:
             partial(DuckDBDatasetLoader, sql_policy=SqlExecutionPolicy()),
             allow_override=True,
         )
-        engine = ExecutionEngine(loader_registry=loader_registry)
+        engine = CheckExecutionEngine(loader_registry=loader_registry)
         suite = _make_suite().model_copy(
             update={
                 "dataset": DuckDBDatasetSpec(
@@ -662,7 +662,7 @@ class TestDuckDBConnectionAndRegistryIntegration:
             con.execute(f"CREATE OR REPLACE TEMP VIEW {view} AS SELECT 42 AS id")
 
         loader_reg = _registry_with_loader(_load_view)
-        engine = ExecutionEngine(loader_registry=loader_reg)
+        engine = CheckExecutionEngine(loader_registry=loader_reg)
         suite = _make_suite()
 
         con, _ = engine._open_initialized_connection(suite, suite.dataset, "view_int_ds")
@@ -690,7 +690,7 @@ class TestDuckDBConnectionAndRegistryIntegration:
         def _fail(spec: Any, con: duckdb.DuckDBPyConnection, view: str) -> None:
             raise RuntimeError("loader failure")
 
-        failing_engine = ExecutionEngine(loader_registry=_registry_with_loader(_fail))
+        failing_engine = CheckExecutionEngine(loader_registry=_registry_with_loader(_fail))
         with pytest.raises(RuntimeError, match="loader failure"):
             failing_engine._open_initialized_connection(suite, suite.dataset, "view_err")
         assert closed["flag"] is True
@@ -736,7 +736,7 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
                 duckdb.InterruptException("timed out")
             ),
         )
-        eng_ff = ExecutionEngine(
+        eng_ff = CheckExecutionEngine(
             registry=cast(Any, _FakeReg()),
             loader_registry=loader_reg,
             max_execution_seconds=0.5,
@@ -774,7 +774,7 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
             return op(con)
 
         monkeypatch.setattr(ee_mod, "execute_with_timeout", _timeout_once)
-        eng_cont = ExecutionEngine(
+        eng_cont = CheckExecutionEngine(
             registry=cast(Any, _FakeReg()),
             loader_registry=loader_reg,
             max_execution_seconds=0.5,
@@ -820,7 +820,7 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
 
         ledger = MagicMock()
         ledger.latest_baseline.side_effect = RuntimeError("ledger down")
-        engine = ExecutionEngine(loader_registry=loader_reg, audit_ledger=ledger)
+        engine = CheckExecutionEngine(loader_registry=loader_reg, audit_ledger=ledger)
 
         with pytest.raises(RuntimeError, match="ledger down"):
             engine.execute_suite(_make_suite())
