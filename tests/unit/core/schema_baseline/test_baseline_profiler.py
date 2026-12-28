@@ -210,6 +210,27 @@ class TestStatExpressions:
         }
 
 
+    def test_databricks_uses_spark_sql_on_backtick_quoted_columns(
+        self,
+        execution_context: Mock,
+    ) -> None:
+        execution_context.dialect = "databricks"
+        execution_context.format_relation.return_value = "`test_view`"
+        execution_context.get_column_types.return_value = {
+            "amount": "int",
+            "created_at": "timestamp",
+        }
+        execution_context.execute_sql_query.return_value = []
+
+        with pytest.raises(CheckValidationError):
+            build_first_run_baseline(execution_context, created_by="test_user")
+
+        query = execution_context.execute_sql_query.call_args.args[0]
+        assert "percentile(`amount`, 0.5)" in query
+        assert "MIN(unix_timestamp(`created_at`))" in query
+        assert '"' not in query
+
+
 # ---------------------------------------------------------------------------
 # Finite numeric conversion
 # ---------------------------------------------------------------------------

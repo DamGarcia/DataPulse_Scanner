@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -1256,8 +1257,9 @@ class TestRunCheckDriverContract:
 
         assert exc.value is original
 
-    def test_observed_int_mean_is_coerced_to_float(self):
-        ctx, _ = _scripted_ctx((2,), (100, 2))
+    @pytest.mark.parametrize("value", [100, Decimal("100.000000")], ids=["int", "decimal"])
+    def test_observed_exact_numeric_mean_is_coerced_to_float(self, value):
+        ctx, _ = _scripted_ctx((2,), (value, 2))
 
         _, _, _, metrics = self._check().run_check(ctx)
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from decimal import Decimal
 from typing import Any, Self
 
 from datapulse.context.runtime_execution_context import QualityGateExecutionContext
@@ -233,7 +234,7 @@ class NumericBaselineDriftCheck(BaseCheck):
                 continue
 
             if isinstance(raw_observed_mean, bool) or not isinstance(
-                raw_observed_mean, (int, float)
+                raw_observed_mean, (int, float, Decimal)
             ):
                 raise CheckExecutionError(f"Invalid observed mean for column '{column_name}'.")
 

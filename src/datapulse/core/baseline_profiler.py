@@ -12,10 +12,15 @@ from typing import TYPE_CHECKING, Any
 
 from datapulse.core.check_exceptions import CheckExecutionError, CheckValidationError
 from datapulse.core.schema_baseline import BaselineOrigin, ColumnSchema, SchemaBaseline
-from datapulse.core.sql_utils import quote_column
+from datapulse.core.sql_utils import (
+    normalize_dtype,
+    quote_char_for_dialect,
+    quote_column,
+)
 
 if TYPE_CHECKING:
     from datapulse.context.runtime_execution_context import (
+        EngineDialect,
         QualityGateExecutionContext,
     )
 
@@ -29,8 +34,8 @@ _NUMERIC_TYPES = frozenset(
 
 
 def _kind(dtype: str) -> str:
-    """Classify a raw DuckDB type name (e.g. 'DECIMAL(18,3)') into a statistics family."""
-    base = dtype.upper().split("(")[0].strip()
+    """Classify a raw engine type name (e.g. 'DECIMAL(18,3)') into a statistics family."""
+    base = normalize_dtype(dtype).split("(")[0].strip()
     if base in _NUMERIC_TYPES:
         return "numeric"
     if base == "BOOLEAN":
@@ -42,8 +47,8 @@ def _kind(dtype: str) -> str:
     return "other"  # nested/blob/etc.: null rate only
 
 
-def _stat_expressions(kind: str, col: str) -> dict[str, str]:
-    """SQL aggregate per statistic. `col` must already be quoted via quote_column."""
+def _stat_expressions(kind: str, col: str, dialect: EngineDialect = "duckdb") -> dict[str, str]:
+    """SQL aggregate per statistic. `col` must already be quoted for `dialect`."""
     exprs = {"null_count": f"COUNT(*) - COUNT({col})"}
     if kind == "other":
         return exprs
@@ -55,7 +60,11 @@ def _stat_expressions(kind: str, col: str) -> dict[str, str]:
             "stddev": f"STDDEV_SAMP({col})",
             "min": f"MIN({col})",
             "max": f"MAX({col})",
-            "p50": f"quantile_cont({col}, 0.5)",
+            "p50": (
+                f"percentile({col}, 0.5)"
+                if dialect == "databricks"
+                else f"quantile_cont({col}, 0.5)"
+            ),
         }
     elif kind == "string":
         # Lengths only: string min/max would copy real values into an append-only ledger.
@@ -66,7 +75,8 @@ def _stat_expressions(kind: str, col: str) -> dict[str, str]:
     elif kind == "boolean":
         exprs["true_rate"] = f"AVG(CAST({col} AS INTEGER))"
     elif kind == "temporal":
-        exprs |= {"min_epoch": f"MIN(epoch({col}))", "max_epoch": f"MAX(epoch({col}))"}
+        epoch = "unix_timestamp" if dialect == "databricks" else "epoch"
+        exprs |= {"min_epoch": f"MIN({epoch}({col}))", "max_epoch": f"MAX({epoch}({col}))"}
     return exprs
 
 
@@ -101,9 +111,16 @@ def build_first_run_baseline(
     if not column_types:
         raise CheckExecutionError("Cannot create a baseline from a dataset with no columns.")
 
+    quote_char = quote_char_for_dialect(context.dialect)
     plan: list[tuple[str, str, dict[str, str]]] = [
-        (name, dtype, _stat_expressions(_kind(dtype), quote_column(name)))
-        for name, dtype in context.get_column_types().items()
+        (
+            name,
+            dtype,
+            _stat_expressions(
+                _kind(dtype), quote_column(name, quote_char=quote_char), context.dialect
+            ),
+        )
+        for name, dtype in column_types.items()
     ]
 
     select_parts = ["COUNT(*) AS row_count"]
