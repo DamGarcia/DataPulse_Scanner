@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import queue
 import socket
@@ -69,7 +70,20 @@ class DesktopLauncher:
         root.after(100, self._poll)
 
     def _serve(self) -> None:
+        diagnostic_logger = logging.getLogger("datapulse.ui.fastapi_app")
+        original_log_level = diagnostic_logger.level
+        diagnostic_handler: logging.FileHandler | None = None
         try:
+            self.config_directory.mkdir(parents=True, exist_ok=True)
+            diagnostic_handler = logging.FileHandler(
+                self.config_directory / "scanner-diagnostics.log",
+                encoding="utf-8",
+            )
+            diagnostic_handler.setFormatter(
+                logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+            )
+            diagnostic_logger.addHandler(diagnostic_handler)
+            diagnostic_logger.setLevel(logging.ERROR)
             app = create_desktop_app(self.config_directory)
             if self.stopping.is_set():
                 return
@@ -84,7 +98,16 @@ class DesktopLauncher:
                 if not self.stopping.is_set():
                     raise RuntimeError("The scanner service stopped unexpectedly.")
         except Exception as exc:
+            if diagnostic_handler is not None:
+                diagnostic_logger.exception(
+                    "[DP-DIAG] Desktop scanner startup or service failed."
+                )
             self.errors.put(exc)
+        finally:
+            if diagnostic_handler is not None:
+                diagnostic_logger.removeHandler(diagnostic_handler)
+                diagnostic_handler.close()
+                diagnostic_logger.setLevel(original_log_level)
 
     def _poll(self) -> None:
         if not self.errors.empty():

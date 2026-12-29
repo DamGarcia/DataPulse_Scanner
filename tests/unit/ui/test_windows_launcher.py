@@ -4,11 +4,13 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import pytest
 from fastapi import FastAPI
 
+from datapulse.ui.fastapi_app import create_scanner_app
 from datapulse.ui import windows_launcher
 
 
@@ -79,10 +81,17 @@ def test_desktop_uses_per_user_configuration(
 def test_desktop_starts_loopback_service_and_shuts_down(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app = FastAPI()
+    def fail_provider(_environment: str, _mkv_number: str | None) -> list[str]:
+        raise RuntimeError("controlled provider failure")
 
-    @app.get("/")
-    def index() -> dict[str, bool]:
+    app = create_scanner_app(
+        coordinator_factory=lambda *_args: None,
+        suite_builder=lambda *_args: None,
+        source_systems_provider=fail_provider,
+    )
+
+    @app.get("/health")
+    def health() -> dict[str, bool]:
         return {"ready": True}
 
     class Widget:
@@ -129,12 +138,22 @@ def test_desktop_starts_loopback_service_and_shuts_down(
         assert launcher.opened
         assert launcher.url is not None
         assert opened == [launcher.url]
-        with urlopen(launcher.url, timeout=5) as response:
+        with urlopen(f"{launcher.url}/health", timeout=5) as response:
             assert response.read() == b'{"ready":true}'
+        with pytest.raises(HTTPError) as error:
+            urlopen(
+                f"{launcher.url}/api/source-systems?environment=DEV",
+                timeout=5,
+            )
+        assert error.value.code == 502
+        assert b"Unable to query distinct source systems" in error.value.read()
     finally:
         launcher.stop()
         launcher.worker.join(timeout=10)
     assert not launcher.worker.is_alive()
+    diagnostic_log = tmp_path / "scanner-diagnostics.log"
+    assert "[DP-SOURCE-SYSTEM-DIAG]" in diagnostic_log.read_text(encoding="utf-8")
+    assert "controlled provider failure" in diagnostic_log.read_text(encoding="utf-8")
 
 
 def test_databricks_execution_does_not_import_duckdb() -> None:

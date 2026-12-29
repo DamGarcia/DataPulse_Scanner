@@ -33,11 +33,6 @@ class ValidatedScanParameters:
         """Alias reflecting that request_id and era_document_id represent the same ID."""
         return self.request_ids
 
-    @property
-    def task_ids(self) -> tuple[int, ...]:
-        """Alias reflecting that task_id maps to the same document identifier."""
-        return self.request_ids
-
 
 def normalize_and_validate_mkv_number(mkv_number: str) -> str:
     """Trim, lowercase, and require 'mk' or 'v' in mkv_number."""

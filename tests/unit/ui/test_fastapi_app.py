@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -246,6 +247,36 @@ def test_source_systems_are_canonicalized_at_the_fastapi_seam() -> None:
 
     assert response.status_code == 200
     assert response.json()["source_systems"] == ["crm", "ERP"]
+
+
+def test_source_system_provider_failure_is_logged_without_exposing_details(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def fail_provider(_env: str, _mkv: str | None) -> list[str]:
+        raise RuntimeError("controlled provider failure")
+
+    app = create_scanner_app(
+        coordinator_factory=lambda _env, _ledger: (_ for _ in ()).throw(
+            AssertionError("coordinator must not run")
+        ),
+        suite_builder=lambda _validated: (_ for _ in ()).throw(
+            AssertionError("suite must not build")
+        ),
+        source_systems_provider=fail_provider,
+    )
+
+    with caplog.at_level(logging.ERROR, logger="datapulse.ui.fastapi_app"):
+        with TestClient(app) as client:
+            response = client.get(
+                "/api/source-systems",
+                params={"environment": "DEV"},
+            )
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == (
+        "Unable to query distinct source systems for the selected environment."
+    )
+    assert "controlled provider failure" in caplog.text
 
 
 def test_scan_requires_audit_ledger_configuration() -> None:

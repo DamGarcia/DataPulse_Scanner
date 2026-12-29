@@ -370,6 +370,10 @@ def create_scanner_app(
         except CheckValidationError:
             raise
         except Exception as exc:
+            logger.exception(
+                "[DP-SOURCE-SYSTEM-DIAG] Source-systems lookup failed for environment %s.",
+                env_key,
+            )
             raise HTTPException(
                 status_code=502,
                 detail="Unable to query distinct source systems for the selected environment.",
