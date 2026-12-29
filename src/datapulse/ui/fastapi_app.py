@@ -19,6 +19,7 @@ from datapulse.core.check_exceptions import (
     CheckExecutionError,
     CheckValidationError,
 )
+from datapulse.core.check_result import ScanScope
 from datapulse.ledger.audit_ledger import AuditLedgerRepository
 from datapulse.ledger.ledger_target import approve_ledger_target
 from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
@@ -155,9 +156,10 @@ _HTML_TEMPLATE = """<!doctype html>
       <input id="mkv_number" name="mkv_number" type="text" inputmode="numeric"
         pattern="[0-9]+" autocomplete="off" required /></span></label>
 
-      <label for="request_ids">Request IDs (comma-separated positive integers)
+      <label for="request_ids">Request IDs (optional, comma-separated positive integers)
       <input id="request_ids" name="request_ids" type="text"
-        placeholder="e.g., 1001, 1002" required /></label>
+        placeholder="e.g., 1001, 1002" aria-describedby="request-ids-help" /></label>
+      <p id="request-ids-help">Leave blank to scan all non-null request IDs for this MK/V.</p>
 
       <button type="submit" class="primary" id="run-scan">Run scan</button>
     </form>
@@ -296,7 +298,7 @@ class ScanRequestPayload(BaseModel):
 
     environment: str
     mkv_number: str
-    request_ids: str
+    request_ids: str = ""
     source_system_filter: str | None = None
     fail_fast: bool = False
 
@@ -326,6 +328,7 @@ def create_scanner_app(
     postgres_schema_name: str = "datapulse_audit",
     audit_ledger_repository: AuditLedgerRepository | None = None,
     ledger_policy_path: Path | None = None,
+    request_id_column: str = "era_document_id",
 ) -> FastAPI:
     """Create a local per-user FastAPI app wired to pre-suite validation and SuiteRunCoordinator."""
     app = FastAPI(title="DataPulse Scanner (Local)")
@@ -352,6 +355,7 @@ def create_scanner_app(
             ledger_policy_path,
             configured_dsn=postgres_dsn,
         )
+        audit_ledger.require_scanner_schema()
 
     def _load_distinct_source_systems(
         *,
@@ -446,6 +450,12 @@ def create_scanner_app(
         try:
             suite = suite_builder(validated)
             coordinator = coordinator_factory(validated.environment, audit_ledger)
+            coordinator.engine.scan_scope = ScanScope(
+                mkv_number=validated.mkv_number,
+                request_ids=validated.request_ids,
+                request_id_column=request_id_column,
+                source_system_filter=validated.source_system_filter,
+            )
             coordinated = coordinator.execute_and_persist(
                 suite,
                 fail_fast=payload.fail_fast,
@@ -466,7 +476,11 @@ def create_scanner_app(
             report_html = HtmlReportGenerator(
                 suite_name=run.suite_name,
                 target_path=str(getattr(suite.dataset, "path", None) or run.dataset_name),
-            ).generate(results=list(run.results), exit_code=run.posix_exit_code)
+            ).generate(
+                results=list(run.results),
+                exit_code=run.posix_exit_code,
+                scan_scope=run.scan_scope,
+            )
         except Exception as exc:
             logger.exception("Could not render the completed scan report.")
             raise HTTPException(

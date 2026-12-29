@@ -29,9 +29,13 @@ class _PostgresIdentityLedger(PostgresAuditLedgerRepository):
     ) -> None:
         super().__init__(dsn)
         self.identity = identity
+        self.schema_checked = False
 
     def ledger_identity(self) -> tuple[str, str, int | None]:
         return self.identity
+
+    def require_scanner_schema(self) -> None:
+        self.schema_checked = True
 
 
 def _write_policy(path: Path) -> None:
@@ -66,13 +70,15 @@ def test_fastapi_app_accepts_approved_postgres_identity(tmp_path: Path) -> None:
     policy_path = tmp_path / "ledger-target.yml"
     _write_policy(policy_path)
 
+    ledger = _PostgresIdentityLedger(("shared-prod", "datapulse", 5432))
     app = _create_app(
         postgres_dsn="postgresql://scanner@ledger.example.com:5432/datapulse",
-        audit_ledger_repository=_PostgresIdentityLedger(("shared-prod", "datapulse", 5432)),
+        audit_ledger_repository=ledger,
         ledger_policy_path=policy_path,
     )
 
     assert app.title == "DataPulse Scanner (Local)"
+    assert ledger.schema_checked
 
 
 @pytest.mark.parametrize(

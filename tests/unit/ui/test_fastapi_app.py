@@ -331,11 +331,11 @@ def test_local_ui_scopes_scans_and_persists_both_pass_and_fail_results() -> None
     assert "Download HTML report" in landing.text
     assert mismatch.status_code == 200
     assert mismatch.json()["overall_status"] == "FAILED"
-    assert excluded_source.status_code == 400
-    assert "empty dataset" in excluded_source.json()["detail"]
-    assert excluded_mkv.status_code == 400
-    assert "empty dataset" in excluded_mkv.json()["detail"]
-    assert len(ledger.runs) == 2
+    assert excluded_source.status_code == 200
+    assert excluded_source.json()["exit_code"] == 1
+    assert excluded_mkv.status_code == 200
+    assert excluded_mkv.json()["exit_code"] == 1
+    assert len(ledger.runs) == 4
 
 
 def test_local_ui_scans_with_default_request_id_column(tmp_path: Path) -> None:
@@ -362,6 +362,85 @@ def test_local_ui_scans_with_default_request_id_column(tmp_path: Path) -> None:
     assert response.status_code == 200
     assert response.json()["overall_status"] == "PASSED"
     assert len(ledger.runs) == 1
+
+
+@pytest.mark.parametrize(("request_ids", "expected_count"), [("", 2), ("1", 1)])
+def test_local_ui_scans_requested_scope_and_records_it(
+    tmp_path: Path, request_ids: str, expected_count: int
+) -> None:
+    target = tmp_path / "target.csv"
+    baseline = tmp_path / "baseline.csv"
+    rows = (
+        "request_id,mkv_number,source_system_name,value_numeric\n"
+        "1,MKV-1042,CRM,10\n"
+        "2,MKV-1042,CRM,20\n"
+        ",MKV-1042,CRM,30\n"
+        "3,MKV-2042,CRM,40\n"
+    )
+    target.write_text(rows, encoding="utf-8")
+    baseline.write_text(rows, encoding="utf-8")
+    ledger = _MemoryLedger()
+    app = create_local_scanner_app(
+        target_csv=target,
+        baseline_csv=baseline,
+        postgres_dsn=None,
+        request_id_column="request_id",
+        audit_ledger_repository=ledger,
+    )
+
+    with TestClient(app) as client:
+        payload = {"environment": "DEV", "mkv_number": "MKV-1042"}
+        if request_ids:
+            payload["request_ids"] = request_ids
+        response = client.post("/api/scans", json=payload)
+
+    assert response.status_code == 200, response.text
+    run = ledger.runs[0]
+    assert run.results[0].metrics["row_count"] == expected_count
+    assert run.scan_scope.mkv_number == "mkv-1042"
+    assert run.scan_scope.request_ids == ((1,) if request_ids else ())
+    assert ("All non-null request IDs" in response.json()["report_html"]) is (not request_ids)
+
+
+def test_empty_target_skips_comparison_and_records_failed_row_count() -> None:
+    ledger = _MemoryLedger()
+    app = create_local_scanner_app(
+        target_csv=_UI_FIXTURE_DIR / "target.csv",
+        baseline_csv=_UI_FIXTURE_DIR / "baseline.csv",
+        postgres_dsn=None,
+        request_id_column="request_id",
+        audit_ledger_repository=ledger,
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/scans",
+            json={"environment": "DEV", "mkv_number": "MKV-9999"},
+        )
+    assert response.status_code == 200, response.text
+    run = ledger.runs[0]
+    assert run.posix_exit_code == 1
+    assert run.results[0].status == "FAILED"
+    assert run.results[1].status == "SKIPPED"
+
+
+def test_empty_target_still_requires_approved_request_id_column(tmp_path: Path) -> None:
+    baseline = tmp_path / "baseline.csv"
+    baseline.write_text("mkv_number,value_numeric\nMKV-1042,10\n", encoding="utf-8")
+    ledger = _MemoryLedger()
+    app = create_local_scanner_app(
+        target_csv=_UI_FIXTURE_DIR / "target.csv",
+        baseline_csv=baseline,
+        postgres_dsn=None,
+        request_id_column="request_id",
+        audit_ledger_repository=ledger,
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/scans", json={"environment": "DEV", "mkv_number": "MKV-9999"}
+        )
+    assert response.status_code == 200, response.text
+    assert ledger.runs[0].results[1].status == "ERROR"
+    assert "request_id" in ledger.runs[0].results[1].message
 
 
 def test_scan_rejects_manual_report_path() -> None:

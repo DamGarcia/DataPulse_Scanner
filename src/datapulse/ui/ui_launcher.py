@@ -97,12 +97,13 @@ def _build_local_suite(
 ) -> SuiteSpec:
     filters = [
         CsvFilter(column="mkv_number", **_mkv_filter_match(validated.mkv_number)),
-        CsvFilter(
-            column=request_id_column,
-            operator="IN",
-            value=validated.request_ids,
-        ),
     ]
+    if validated.request_ids:
+        filters.append(
+            CsvFilter(column=request_id_column, operator="IN", value=validated.request_ids)
+        )
+    else:
+        filters.append(CsvFilter(column=request_id_column, operator="IS NOT NULL"))
     if validated.source_system_filter is not None:
         filters.append(
             CsvFilter(
@@ -129,9 +130,10 @@ def _build_local_suite(
                 type="cross_table_comparison",
                 name="cross_table_comparison",
                 baseline_table="stability_result",
-                dedup_key_fields=("mkv_number", request_id_column),
+                dedup_key_fields=(request_id_column,),
                 metadata_fields=("source_system_name",),
                 compare_columns=("value_numeric",),
+                compare_all_columns=True,
                 target_environment=validated.environment,
             ),
         ),
@@ -177,6 +179,7 @@ def create_local_scanner_app(
                     path=baseline_csv,
                     header=True,
                 ),
+                scan_approved_relation=False,
             ),
             audit_ledger=audit_ledger,
         )
@@ -192,6 +195,7 @@ def create_local_scanner_app(
         ),
         audit_ledger_repository=audit_ledger_repository,
         ledger_policy_path=ledger_policy_path,
+        request_id_column=request_id_column,
     )
 
 
@@ -208,12 +212,13 @@ def _build_databricks_suite(
 
     filters = [
         DatabricksFilter(column="mkv_number", **_mkv_filter_match(validated.mkv_number)),
-        DatabricksFilter(
-            column=request_id_column,
-            operator="IN",
-            value=validated.request_ids,
-        ),
     ]
+    if validated.request_ids:
+        filters.append(
+            DatabricksFilter(column=request_id_column, operator="IN", value=validated.request_ids)
+        )
+    else:
+        filters.append(DatabricksFilter(column=request_id_column, operator="!=", value=None))
     if validated.source_system_filter is not None:
         filters.append(
             DatabricksFilter(
@@ -269,9 +274,10 @@ def _build_databricks_suite(
                 type="cross_table_comparison",
                 name="cross_table_comparison",
                 baseline_table=comparison.name,
-                dedup_key_fields=("mkv_number", request_id_column),
+                dedup_key_fields=(request_id_column,),
                 metadata_fields=("source_system_name",),
                 compare_columns=("value_numeric",),
+                compare_all_columns=True,
             ),
             NotNullCheckSpec(
                 type="not_null",
@@ -399,6 +405,7 @@ def create_databricks_scanner_app(
                 databricks_engine_factory=databricks_engine_factory,
                 profile_name=profile.profile_name,
                 profile_sha256=profile_sha256,
+                scan_approved_relation=False,
             ),
             audit_ledger=audit_ledger,
         )
@@ -449,6 +456,7 @@ def create_databricks_scanner_app(
         audit_ledger_repository=ledger,
         postgres_dsn=postgres_dsn,
         ledger_policy_path=ledger_policy_path,
+        request_id_column=request_id_column,
     )
 
 

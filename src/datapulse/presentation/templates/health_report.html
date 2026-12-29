@@ -39,7 +39,7 @@
         .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: #52617a; font-size: 13px; margin-top: 15px; }
         .legend span { display: inline-flex; gap: 6px; align-items: center; }
         .legend .dot { margin: 0; width: 8px; height: 8px; flex-basis: 8px; }
-        .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 20px; }
+        .summary-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-top: 20px; }
         .stat { background: white; border: 1px solid #dfe4ec; border-radius: 8px; padding: 14px 16px; }
         .stat-label { color: #52617a; font-size: 13px; }
         .stat-value { display: block; color: #202c80; font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -54,6 +54,7 @@
         .status-passed { background: #ddf5e9; color: #075c40; }
         .status-failed { background: #fde4e5; color: #982631; }
         .status-error { background: #fce4f0; color: #7a2649; }
+        .status-skipped { background: #e8edf2; color: #334155; }
         .diagnostics { min-width: 250px; }
         .diagnostics details { margin-top: 8px; }
         .diagnostics summary { cursor: pointer; color: #193b96; font-weight: 700; padding: 8px; border: 1px solid #d5dce7; border-radius: 5px; background: #f7f8fa; }
@@ -92,6 +93,10 @@
         <h1>DataPulse Health Report</h1>
         <p>Suite: {{ suite_name }} | Target: {{ target_path }}</p>
         <p>Generated: {{ execution_timestamp }}</p>
+        {% if scan_scope %}
+        <p>MK/V: {{ scan_scope.mkv_number }} | Source system: {{ scan_scope.source_system_filter or 'All source systems' }}</p>
+        <p>Request IDs: {% if scan_scope.request_ids %}{{ scan_scope.request_ids|join(', ') }}{% else %}All non-null request IDs{% endif %}</p>
+        {% endif %}
     </header>
 
     {% set failures = results|selectattr('status', 'equalto', 'FAILED')|list|length %}
@@ -145,6 +150,7 @@
         <div class="stat"><span class="stat-label">Passed</span><strong class="stat-value">{{ results|selectattr('status', 'equalto', 'PASSED')|list|length }}</strong></div>
         <div class="stat"><span class="stat-label">Failed</span><strong class="stat-value">{{ failures }}</strong></div>
         <div class="stat"><span class="stat-label">Errors</span><strong class="stat-value">{{ errors }}</strong></div>
+        <div class="stat"><span class="stat-label">Skipped</span><strong class="stat-value">{{ results|selectattr('status', 'equalto', 'SKIPPED')|list|length }}</strong></div>
     </section>
 
     <section class="panel" id="findings" aria-labelledby="findings-heading">
@@ -251,6 +257,12 @@
                     <td>{{ r.reason_code or 'N/A' }}</td>
                     <td class="diagnostics">
                         <div>{{ r.message }}</div>
+                        {% if r.metrics.get('target_only_columns') %}
+                        <div>Target columns not compared: {{ r.metrics['target_only_columns']|join(', ') }}</div>
+                        {% endif %}
+                        {% if r.metrics.get('approved_only_columns') %}
+                        <div>Approved columns not compared: {{ r.metrics['approved_only_columns']|join(', ') }}</div>
+                        {% endif %}
                         {% if r.metrics.get('issues_truncated') or r.metrics.get('pairs_truncated') or r.metrics.get('truncated_cluster_report') %}
                         <div class="badge">Reported samples truncated</div>
                         {% endif %}

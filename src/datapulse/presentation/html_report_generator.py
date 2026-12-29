@@ -13,7 +13,7 @@ from typing import Any
 from jinja2 import Environment, PackageLoader, select_autoescape
 from markupsafe import Markup
 
-from datapulse.core.check_result import CheckResult
+from datapulse.core.check_result import CheckResult, ScanScope
 
 _TOKEN_SPLIT_RE = re.compile(r"(\s+|[^\w\s]+)")
 
@@ -326,7 +326,7 @@ def _health_indicators(results: Sequence[CheckResult]) -> list[_Indicator]:
                 continue
             indicator.checks.append((index, result.check_name))
             metrics = result.metrics
-            if result.status == "ERROR":
+            if result.status in ("ERROR", "SKIPPED"):
                 indicator.incomplete = True
                 continue
 
@@ -362,7 +362,19 @@ def _health_indicators(results: Sequence[CheckResult]) -> list[_Indicator]:
                     ):
                         indicator.incomplete = True
                         continue
-                    indicator.incomplete |= bool(statuses.get("SKIP"))
+                    breakdown = metrics.get("column_breakdown")
+                    indicator.incomplete |= bool(
+                        statuses.get("SKIP")
+                        or metrics.get("target_only_columns")
+                        or metrics.get("approved_only_columns")
+                        or (
+                            isinstance(breakdown, dict)
+                            and any(
+                                isinstance(column, dict) and column.get("truncated")
+                                for column in breakdown.values()
+                            )
+                        )
+                    )
                 else:
                     columns = metrics.get("columns_evaluated")
                     if not isinstance(columns, list) or not columns:
@@ -508,7 +520,9 @@ class HtmlReportGenerator:
             autoescape=select_autoescape(["html", "xml"]),
         )
 
-    def generate(self, results: list[CheckResult], exit_code: int) -> str:
+    def generate(
+        self, results: list[CheckResult], exit_code: int, scan_scope: ScanScope | None = None
+    ) -> str:
         """Loads and renders the health_report.html template with canonical CheckResult metrics."""
         total_duration = sum(r.duration_ms for r in results)
         enriched_results = [
@@ -531,4 +545,5 @@ class HtmlReportGenerator:
             indicators=_health_indicators(results),
             findings=_finding_rows(results),
             execution_timestamp=datetime.datetime.now(datetime.UTC).isoformat(),
+            scan_scope=scan_scope,
         )

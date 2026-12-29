@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from datapulse.checks.builtin_checks import UniqueCountCheck
+from datapulse.context.sources.databricks_source import build_databricks_relation_query
 from datapulse.coordinator.scan_validation import validate_scan_parameters
 from datapulse.core.common import CheckStatus, ReasonCode
 from datapulse.plugins.check_registry import CheckRegistry
@@ -137,6 +138,23 @@ def test_databricks_suite_uses_profile_relations_and_scoped_filters(
     mkv_filter = suite.dataset.filters[0]
     assert (mkv_filter.operator, mkv_filter.value) == ("RLIKE", "^mkv?[- ]*1042$")
     assert suite.checks[1].baseline_table == "stability_result"
+
+
+def test_databricks_suite_scans_all_non_null_request_ids(tmp_path: Path) -> None:
+    path = tmp_path / "scanner-profile.yml"
+    path.write_text(_PROFILE, encoding="utf-8")
+    profile, _ = load_scanner_profile(path)
+    validated = validate_scan_parameters(
+        environment="DEV", mkv_number="MKV-1042", request_ids=""
+    )
+
+    suite = _build_databricks_suite(validated, profile, "request_id")
+
+    assert [(flt.column, flt.operator, flt.value) for flt in suite.dataset.filters] == [
+        ("mkv_number", "RLIKE", "^mkv?[- ]*1042$"),
+        ("request_id", "!=", None),
+    ]
+    assert "`request_id` IS NOT NULL" in build_databricks_relation_query(suite.dataset)
 
 
 def test_databricks_suite_enables_all_builtin_checks_with_sample_settings(
