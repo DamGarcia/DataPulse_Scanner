@@ -160,6 +160,10 @@ def verify_bundle() -> None:
     import importlib
     import importlib.util
 
+    from databricks.sql.thrift_api.TCLIService import ttypes
+    from thrift.protocol import TBinaryProtocol
+    from thrift.transport import TTransport
+
     from datapulse.coordinator.check_execution_engine import CheckExecutionEngine
     from datapulse.presentation.html_report_generator import HtmlReportGenerator
 
@@ -167,6 +171,14 @@ def verify_bundle() -> None:
         raise RuntimeError("The desktop bundle unexpectedly contains DuckDB.")
     importlib.import_module("databricks.sql")
     importlib.import_module("psycopg")
+    transport = TTransport.TMemoryBuffer()
+    protocol = TBinaryProtocol.TBinaryProtocolAccelerated(transport)
+    if protocol._fast_encode is None:
+        raise RuntimeError("The desktop bundle is missing the accelerated Thrift serializer.")
+    request = ttypes.TOpenSessionReq(
+        client_protocol=ttypes.TProtocolVersion.HIVE_CLI_SERVICE_PROTOCOL_V1
+    )
+    request.write(protocol)
     CheckExecutionEngine()
     HtmlReportGenerator(suite_name="verification", target_path="verification")
 
