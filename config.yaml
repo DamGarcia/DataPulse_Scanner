@@ -55,7 +55,7 @@ checks:
   - name: check_cross_table_comparison
     type: cross_table_comparison
     severity: CRITICAL
-    baseline_table: sdcp_dcmc_prod.data_product.stability_results
+    baseline_table: sdcp_dcmc_prod.data_product.stability_result
     dedup_key_fields: &prod_dedup_key_fields
       - test_item
       - test_item_component
@@ -149,4 +149,4 @@ checks:
   - name: check_domain_rule_scan
     type: domain_rule_scan
     severity: WARNING
-    uom_comparison_table: sdcp_dcmc_prod.data_product.stability_results
+    uom_comparison_table: sdcp_dcmc_prod.data_product.stability_result

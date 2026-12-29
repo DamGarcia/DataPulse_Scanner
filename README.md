@@ -89,7 +89,8 @@ datapulse ledger migrate --ledger-policy .\ledger_target.yml --env-file .env
 ```
 
 Migration requires an appropriate database role. Ask the database owner before
-running it.
+running it. The scanner role also needs `SELECT` on
+`datapulse_audit.schema_migration` to verify the installed schema version.
 
 ## Run the browser UI with CSV files
 
@@ -116,8 +117,9 @@ Open <http://127.0.0.1:8765>.
 1. Select an environment: **DEV**, **TEST**, **UAT**, or **PROD**.
 2. Enter the digits of the MK/V number after the fixed `MK/V-` prefix, for
    example `810001`. This matches `MK-`, `MKV-`, and `V-` values in the data.
-3. Enter one or more positive request IDs separated by commas, for example
-   `110001`.
+3. Optionally enter one or more positive request IDs separated by commas, for
+   example `110001`. Leave the field blank to scan all rows for the MK/V with
+   a non-null request ID.
 4. Optionally select a source system. The sample CSV uses `LIMS`.
 5. Select **Run scan**.
 
@@ -185,15 +187,17 @@ datapulse-ui `
 ```
 
 Open <http://127.0.0.1:8765>, then select the environment and enter the MK/V
-number digits and request IDs.
+number digits. Request IDs are optional; leave them blank to scan all matching
+rows with a non-null request ID.
 
 The profile contains approved catalog, schema, table, and warehouse coordinates;
 it should not contain credentials. Databricks authentication uses the configured
 workspace browser or organizational SSO flow. Obtain the profile and ledger
 policy from the deployment owner; do not independently replace profile values.
 
-The Databricks UI runs all built-in check types using settings compiled into the
-application. Additional checks use the columns and thresholds in the supplied
+The Databricks UI runs all built-in check types on the selected target scope
+using settings compiled into the application. Comparison checks use the full
+approved dataset as their reference. Additional checks use the columns and thresholds in the supplied
 `config.yaml` example, except that the unique check uses the combination of
 `mkv_number`, `batch_number`, `batch_utilization`, `test_name`, `test_component`,
 `stability_condition`, `time_point`, and `supply_chain_stage`. Pattern anomalies
@@ -202,6 +206,16 @@ runtime. Review the configured
 columns and rules against both tables before deployment; missing columns or
 unsuitable rules can cause errors or failed checks. Schema regression and drift
 use the ledger's schema baseline, which is separate from the comparison table.
+
+The comparison check examines distinct non-null values in all columns shared by
+the target and approved datasets. Columns present on only one side are reported
+as not compared. The configured request-ID column must exist in both datasets.
+The report and audit ledger record the selected scope. If no rows match, the
+row-count check fails and checks that cannot be assessed are marked skipped.
+
+The scanner requires the current audit-ledger schema. If startup reports that
+migration is required, ask the ledger operator to run `datapulse ledger migrate`
+against the approved target, then restart the scanner.
 
 ## Run a suite from the command line
 
