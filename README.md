@@ -20,8 +20,8 @@ Use DataPulse to:
 |---|---|---|
 | Browser UI with CSV files | Trying the supplied sample or scanning local CSVs | Python 3.11+, PostgreSQL |
 | Browser UI with Databricks | Scanning approved Databricks tables | Python 3.11+, PostgreSQL, Databricks access |
-| Windows desktop application | Organizations that distribute an approved Databricks scanner | DataPulse Windows bundle and per-user configuration |
 | Command line | Automated or reproducible suite runs | Python 3.11+, suite configuration, PostgreSQL |
+<!-- | Windows desktop application | Organizations that distribute an approved Databricks scanner | DataPulse Windows bundle and per-user configuration | -->
 
 ## Install
 
@@ -283,6 +283,7 @@ datapulse run config.yaml `
 Warnings and non-critical check failures do not block the gate. A run-level
 error takes precedence over a critical check failure.
 
+<!--
 ## Use the Windows desktop application
 
 The Windows desktop bundle opens the Databricks scanner in the default browser
@@ -314,6 +315,7 @@ The desktop application does not require Python or Docker on the user's
 machine. The default request-ID column is `era_document_id`; set
 `DATAPULSE_REQUEST_ID_COLUMN=request_id` in the process environment when a
 deployment uses that earlier convention.
+-->
 
 ## Command-line reference
 
