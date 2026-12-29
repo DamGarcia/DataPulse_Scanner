@@ -28,6 +28,7 @@ MANIFEST
 *.ruff
 .ruff_cache/
 *scripts/
+reports/
 
 # PyInstaller
 #  Usually these files are written by a python script from a template
