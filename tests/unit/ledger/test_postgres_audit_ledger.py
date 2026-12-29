@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
-from datapulse.core.check_result import CheckResult, Run
+from datapulse.core.check_result import CheckResult, Run, ScanScope
 from datapulse.core.common import CheckStatus, Severity
 from datapulse.core.schema_baseline import BaselineOrigin, ColumnSchema, SchemaBaseline
 from datapulse.ledger.postgres_audit_ledger import PostgresAuditLedgerRepository
@@ -89,8 +89,34 @@ def test_record_validation_run_uses_aligned_table_names_and_commits() -> None:
     assert any("datapulse_audit.validation_run" in sql for sql in sql_calls)
     assert any("datapulse_audit.check_result" in sql for sql in sql_calls)
     assert conn.cur.calls[0] == ("SELECT session_user", None)
-    assert conn.cur.calls[1][1][-1] == "scanner_user"
+    assert conn.cur.calls[1][1][-2] == "scanner_user"
     assert conn.commits == 1
+
+
+def test_record_validation_run_persists_readable_scan_scope() -> None:
+    conn = _Connection()
+    conn.cur._fetch = deque([("scanner_user",)])
+    repo = PostgresAuditLedgerRepository("postgresql://db", connection_factory=lambda _: conn)
+    scope = ScanScope(
+        mkv_number="mkv-1042", request_ids=(), request_id_column="request_id"
+    )
+    run = _run().model_copy(update={"scan_scope": scope})
+
+    repo.record_validation_run(run)
+
+    assert conn.cur.calls[1][1][-1] == scope.model_dump_json()
+
+
+@pytest.mark.parametrize(("migrated", "should_fail"), [(True, False), (False, True)])
+def test_scanner_requires_current_ledger_schema(migrated: bool, should_fail: bool) -> None:
+    conn = _Connection()
+    conn.cur._fetch = deque([(migrated,)])
+    repo = PostgresAuditLedgerRepository("postgresql://db", connection_factory=lambda _: conn)
+    if should_fail:
+        with pytest.raises(CheckConfigurationError, match="Contact the ledger operator"):
+            repo.require_scanner_schema()
+    else:
+        repo.require_scanner_schema()
 
 
 def test_record_validation_run_rejects_profile_changed_during_run() -> None:
@@ -154,12 +180,13 @@ def test_explicit_schema_migration_executes_postgres_ddl_and_commits() -> None:
     migration_scripts = [
         sql for sql in sql_calls if sql.startswith("-- DataPulse audit ledger schema")
     ]
-    assert len(migration_scripts) == 3
+    assert len(migration_scripts) == 4
     assert all(
         f"version {version}" in script for version, script in enumerate(migration_scripts, start=1)
     )
     assert "VALUES (3, 'stable shared-ledger identity marker')" in migration_scripts[2]
-    assert conn.commits == 3
+    assert "scan_scope_json" in migration_scripts[3]
+    assert conn.commits == 4
 
 
 def test_set_ledger_identity_claims_or_confirms_identity() -> None:

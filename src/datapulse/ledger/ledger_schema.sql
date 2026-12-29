@@ -249,6 +249,7 @@ CREATE TRIGGER schema_migration_no_truncate BEFORE TRUNCATE ON schema_migration
 -- GRANT SELECT, INSERT ON datapulse_audit.check_result TO datapulse_app;
 -- GRANT SELECT, INSERT ON datapulse_audit.drift_event TO datapulse_app;
 -- GRANT SELECT ON datapulse_audit.schema_baseline TO datapulse_app;
+-- GRANT SELECT ON datapulse_audit.schema_migration TO datapulse_app;
 -- GRANT SELECT ON datapulse_audit.active_scanner_profile TO datapulse_app;
 -- GRANT EXECUTE ON FUNCTION datapulse_audit.append_schema_baseline(
 --     TEXT, TEXT, TEXT, TEXT, INTEGER, UUID, TEXT, TEXT, TIMESTAMPTZ, JSONB

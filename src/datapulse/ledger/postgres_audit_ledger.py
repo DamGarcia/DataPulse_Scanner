@@ -122,6 +122,7 @@ class PostgresAuditLedgerRepository:
             Path(__file__).with_name("ledger_schema.sql"),
             Path(__file__).with_name("ledger_schema_v2.sql"),
             Path(__file__).with_name("ledger_schema_v3.sql"),
+            Path(__file__).with_name("ledger_schema_v4.sql"),
         )
         try:
             with self._connect() as conn:
@@ -135,6 +136,28 @@ class PostgresAuditLedgerRepository:
                         cur.close()
         except Exception as exc:
             raise CheckExecutionError(f"Failed to migrate PostgreSQL audit ledger: {exc}") from exc
+
+    def require_scanner_schema(self) -> None:
+        """Require the migration needed for auditable scanner runs."""
+        try:
+            with self._connect() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute(
+                        f"SELECT EXISTS (SELECT 1 FROM {self.schema_name}.schema_migration "
+                        "WHERE version = 4)"
+                    )
+                    row = cur.fetchone()
+                finally:
+                    if hasattr(cur, "close"):
+                        cur.close()
+        except Exception as exc:
+            raise CheckExecutionError("Unable to verify the audit ledger schema version.") from exc
+        if not row or row[0] is not True:
+            raise CheckConfigurationError(
+                "The audit ledger requires migration. Contact the ledger operator to run "
+                "'datapulse ledger migrate', then restart the scanner."
+            )
 
     def set_ledger_identity(self, ledger_id: str) -> None:
         """Claim an unassigned identity or confirm the existing identity."""
@@ -347,9 +370,9 @@ class PostgresAuditLedgerRepository:
                 environment, catalog, started_at, finished_at,
                 overall_status, exit_code, source_relation, source_version,
                 comparison_relation, comparison_version, run_actor, profile_name,
-                profile_sha256, writer_identity
+                profile_sha256, writer_identity, scan_scope_json
             ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb
             )
         """
         insert_baseline_sql = f"""
@@ -421,6 +444,11 @@ class PostgresAuditLedgerRepository:
                             validation_run.profile_name,
                             validation_run.profile_sha256,
                             writer_identity,
+                            (
+                                validation_run.scan_scope.model_dump_json()
+                                if validation_run.scan_scope is not None
+                                else None
+                            ),
                         ),
                     )
 
