@@ -148,13 +148,18 @@ class CsvFilter(_SpecModel):
     """Structured equality or membership filter applied while reading a CSV."""
 
     column: ColumnName
-    operator: Literal["=", "RLIKE", "IN"] = "="
-    value: CsvFilterValue
+    operator: Literal["=", "RLIKE", "IN", "IS NOT NULL"] = "="
+    value: CsvFilterValue | None = None
     case_insensitive: bool = False
 
     @model_validator(mode="after")
     def _validate_filter(self) -> Self:
-        if self.operator == "IN":
+        if self.operator == "IS NOT NULL":
+            if self.value is not None or self.case_insensitive:
+                raise ValueError("CSV IS NOT NULL filters cannot have a value or case modifier.")
+        elif self.value is None:
+            raise ValueError("CSV filters require a value.")
+        elif self.operator == "IN":
             if not isinstance(self.value, tuple) or not self.value:
                 raise ValueError("CSV IN filters require a non-empty sequence.")
             if self.case_insensitive:
@@ -310,6 +315,7 @@ class CrossTableComparisonCheckSpec(_CheckSpecBase):
     dedup_key_fields: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
     metadata_fields: Annotated[tuple[ColumnName, ...], Field(min_length=1)]
     compare_columns: tuple[ColumnName, ...] = ()
+    compare_all_columns: bool = False
     target_environment: TargetEnvironment | None = None
     environment_catalogs: dict[TargetEnvironment, Identifier] = Field(default_factory=dict)
     baseline_schema: Identifier | None = None

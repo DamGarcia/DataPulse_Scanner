@@ -15,6 +15,7 @@ from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecut
 from datapulse.core.check_result import CheckResult, derive_exit_code
 from datapulse.core.check_telemetry import DIAGNOSTIC_KEYS, RESERVED_METRIC_KEYS
 from datapulse.core.common import CheckStatus, ExitCode, ReasonCode, Severity
+from datapulse.presentation.html_report_generator import HtmlReportGenerator
 from datapulse.spec.specifications import (
     CheckSpec,
     CrossTableComparisonCheckSpec,
@@ -264,6 +265,45 @@ class TestPreCheck:
 
 
 class TestValueComparison:
+    def test_all_column_mode_compares_shared_columns_and_reports_unmatched(self, con, make_check):
+        _two_views(
+            con,
+            "SELECT 1 AS id, 'same' AS val, 'new' AS additional, 'x' AS target_only",
+            "SELECT 1 AS id, 'same' AS val, 'old' AS additional, 'x' AS approved_only",
+        )
+        result = make_check(compare_all_columns=True).evaluate(duckdb_ctx(con))
+
+        assert result.status == CheckStatus.FAILED
+        assert result.metrics["target_only_columns"] == ["target_only"]
+        assert result.metrics["approved_only_columns"] == ["approved_only"]
+        assert _field_result(result.metrics, "additional")["status"] == "FAIL"
+        report = HtmlReportGenerator("suite", "target").generate([result], 1)
+        assert "Target columns not compared: target_only" in report
+        assert "Approved columns not compared: approved_only" in report
+
+    def test_all_column_mode_errors_when_no_values_can_be_compared(self, con, make_check):
+        _two_views(
+            con,
+            "SELECT NULL::INTEGER AS id, NULL::VARCHAR AS val",
+            "SELECT 1 AS id, 'value' AS val",
+        )
+        result = make_check(compare_all_columns=True).evaluate(duckdb_ctx(con))
+
+        assert result.status == CheckStatus.ERROR
+        assert "comparable non-null values" in result.message
+
+    def test_all_column_mode_uses_configured_id_for_findings(self, con, make_check):
+        _two_views(
+            con,
+            "SELECT 12 AS era_document_id, 'new' AS val",
+            "SELECT 12 AS era_document_id, 'old' AS val",
+        )
+        result = make_check(
+            dedup_key_fields=("era_document_id",), compare_all_columns=True
+        ).evaluate(duckdb_ctx(con))
+
+        assert _field_result(result.metrics, "val")["request_ids"] == ["12"]
+
     def test_matches_distinct_sets_independently_of_row_keys(self, con, make_check):
         _two_views(
             con,

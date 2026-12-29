@@ -54,6 +54,7 @@ class CrossTableComparisonCheck(BaseCheck):
         dedup_key_fields: Iterable[ColumnName],
         metadata_fields: Iterable[ColumnName],
         compare_columns: Iterable[ColumnName] = (),
+        compare_all_columns: bool = False,
         target_environment: TargetEnvironment | None = None,
         environment_catalogs: Mapping[TargetEnvironment, Identifier] | None = None,
         baseline_schema: Identifier | None = None,
@@ -78,6 +79,7 @@ class CrossTableComparisonCheck(BaseCheck):
         )
         self.fuzzy_tolerance = fuzzy_tolerance
         self.max_sample_values = max_sample_values
+        self.compare_all_columns = compare_all_columns
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
@@ -93,6 +95,7 @@ class CrossTableComparisonCheck(BaseCheck):
             dedup_key_fields=spec.dedup_key_fields,
             metadata_fields=spec.metadata_fields,
             compare_columns=spec.compare_columns,
+            compare_all_columns=spec.compare_all_columns,
             target_environment=spec.target_environment,
             environment_catalogs=spec.environment_catalogs,
             baseline_schema=spec.baseline_schema,
@@ -178,7 +181,19 @@ class CrossTableComparisonCheck(BaseCheck):
     def pre_check(self, context: QualityGateExecutionContext) -> None:
         self._validate_config()
         context.format_relation()
-        context.require_columns((*self.dedup_key_fields, *self.compare_columns))
+        required_columns = (
+            self.dedup_key_fields
+            if self.compare_all_columns
+            else (*self.dedup_key_fields, *self.compare_columns)
+        )
+        if self.compare_all_columns:
+            missing = set(required_columns) - context.get_table_columns()
+            if missing:
+                raise CheckConfigurationError(
+                    f"Target dataset is missing required comparison columns: {sorted(missing)}."
+                )
+        else:
+            context.require_columns(required_columns)
         baseline_targets = self._resolve_baseline_targets(context)
 
         for _, relation_name in baseline_targets:
@@ -201,10 +216,17 @@ class CrossTableComparisonCheck(BaseCheck):
                 raise CheckConfigurationError(
                     f"Baseline relation '{relation_name}' does not exist or has no columns."
                 )
-            replace(context, virtual_table_identifier=relation_name).require_columns(
-                (*self.dedup_key_fields, *self.compare_columns),
-                available_columns=baseline_columns,
-            )
+            if self.compare_all_columns:
+                missing = set(required_columns) - baseline_columns
+                if missing:
+                    raise CheckConfigurationError(
+                        f"Approved dataset is missing required comparison columns: {sorted(missing)}."
+                    )
+            else:
+                replace(context, virtual_table_identifier=relation_name).require_columns(
+                    required_columns,
+                    available_columns=baseline_columns,
+                )
 
     def _load_distinct_values(
         self,
@@ -240,11 +262,14 @@ class CrossTableComparisonCheck(BaseCheck):
         target_columns: set[str],
     ) -> dict[str, list[str]]:
         requested_values = tuple(dict.fromkeys(values))
-        if not requested_values or "request_id" not in target_columns:
+        request_id_column = (
+            self.dedup_key_fields[0] if self.compare_all_columns else "request_id"
+        )
+        if not requested_values or request_id_column not in target_columns:
             return {}
 
         column_sql = _quote_for_dialect(column, context.dialect)
-        request_id_sql = _quote_for_dialect("request_id", context.dialect)
+        request_id_sql = _quote_for_dialect(request_id_column, context.dialect)
         cast_type = "STRING" if context.dialect == "databricks" else "VARCHAR"
         normalized_value = f"TRIM(CAST({column_sql} AS {cast_type}))"
         quoted_values = ", ".join(
@@ -355,15 +380,25 @@ class CrossTableComparisonCheck(BaseCheck):
                 )
             baseline_relations.append((env_label, relation_name, baseline_columns))
 
-        fields = tuple(
-            dict.fromkeys(
-                (
-                    *self.dedup_key_fields,
-                    *self.metadata_fields,
-                    *self.compare_columns,
+        unmatched_target: list[str] = []
+        unmatched_baseline: list[str] = []
+        if self.compare_all_columns:
+            baseline_columns = set.intersection(*(columns for _, _, columns in baseline_relations))
+            fields = tuple(sorted(target_columns & baseline_columns))
+            unmatched_target = sorted(target_columns - baseline_columns)
+            unmatched_baseline = sorted(baseline_columns - target_columns)
+            if not fields:
+                raise CheckExecutionError("Target and approved datasets have no shared columns.")
+        else:
+            fields = tuple(
+                dict.fromkeys(
+                    (
+                        *self.dedup_key_fields,
+                        *self.metadata_fields,
+                        *self.compare_columns,
+                    )
                 )
             )
-        )
         metadata_fields = set(self.metadata_fields)
         field_results: list[dict[str, Any]] = []
         column_breakdown: dict[str, dict[str, Any]] = {}
@@ -563,7 +598,10 @@ class CrossTableComparisonCheck(BaseCheck):
                 "no_match": len(new_values),
                 "offending_values": offending_values[: self.max_sample_values],
                 "total_found": len(fuzzy_matches) + len(new_values) + len(standalone_issues),
-                "truncated": len(offending_values) > self.max_sample_values,
+                "truncated": (
+                    len(fuzzy_matches) + len(new_values) + len(standalone_issues)
+                    > min(len(offending_values), self.max_sample_values)
+                ),
             }
             for item in reported_fuzzy:
                 fuzzy_near_matches[item["unapproved"]] = {
@@ -595,6 +633,14 @@ class CrossTableComparisonCheck(BaseCheck):
             "column_breakdown": column_breakdown,
             "fuzzy_near_matches": fuzzy_near_matches,
         }
+        if self.compare_all_columns:
+            metrics["target_only_columns"] = unmatched_target
+            metrics["approved_only_columns"] = unmatched_baseline
+            if not any(
+                result["approved_distinct"] and result["unapproved_distinct"]
+                for result in field_results
+            ):
+                raise CheckExecutionError("No shared columns contain comparable non-null values.")
         if any(result["status"] == "FAIL" for result in field_results):
             return (
                 CheckStatus.FAILED,
@@ -622,4 +668,15 @@ class CrossTableComparisonCheck(BaseCheck):
         self, context: QualityGateExecutionContext
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         self._validate_config()
+        if self.compare_all_columns:
+            row = context.engine.execute(
+                f"SELECT 1 FROM {context.format_relation()} LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return (
+                    CheckStatus.SKIPPED,
+                    ReasonCode.EMPTY_TARGET,
+                    "Not assessed because the target scope contains no rows.",
+                    {},
+                )
         return self._run_distinct_value_comparison(context)
