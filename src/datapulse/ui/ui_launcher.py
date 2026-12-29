@@ -100,7 +100,9 @@ def _build_local_suite(
     ]
     if validated.request_ids:
         filters.append(
-            CsvFilter(column=request_id_column, operator="IN", value=validated.request_ids)
+            CsvFilter(
+                column=request_id_column, operator="IN", value=validated.request_ids
+            )
         )
     else:
         filters.append(CsvFilter(column=request_id_column, operator="IS NOT NULL"))
@@ -158,7 +160,9 @@ def create_local_scanner_app(
     try:
         validate_sql_identifier(request_id_column)
     except CheckConfigurationError as exc:
-        raise ValueError("request_id_column must be a valid SQL column identifier.") from exc
+        raise ValueError(
+            "request_id_column must be a valid SQL column identifier."
+        ) from exc
 
     CheckRegistry()
 
@@ -211,14 +215,20 @@ def _build_databricks_suite(
         )
 
     filters = [
-        DatabricksFilter(column="mkv_number", **_mkv_filter_match(validated.mkv_number)),
+        DatabricksFilter(
+            column="mkv_number", **_mkv_filter_match(validated.mkv_number)
+        ),
     ]
     if validated.request_ids:
         filters.append(
-            DatabricksFilter(column=request_id_column, operator="IN", value=validated.request_ids)
+            DatabricksFilter(
+                column=request_id_column, operator="IN", value=validated.request_ids
+            )
         )
     else:
-        filters.append(DatabricksFilter(column=request_id_column, operator="!=", value=None))
+        filters.append(
+            DatabricksFilter(column=request_id_column, operator="!=", value=None)
+        )
     if validated.source_system_filter is not None:
         filters.append(
             DatabricksFilter(
@@ -361,7 +371,9 @@ def create_databricks_scanner_app(
     try:
         validate_sql_identifier(request_id_column)
     except CheckConfigurationError as exc:
-        raise ValueError("request_id_column must be a valid SQL column identifier.") from exc
+        raise ValueError(
+            "request_id_column must be a valid SQL column identifier."
+        ) from exc
 
     CheckRegistry()
 
@@ -373,7 +385,9 @@ def create_databricks_scanner_app(
     if revision_reader is None and isinstance(ledger, PostgresAuditLedgerRepository):
         revision_reader = ledger
     if revision_reader is None:
-        raise ValueError("A PostgreSQL profile revision reader is required for Databricks scans.")
+        raise ValueError(
+            "A PostgreSQL profile revision reader is required for Databricks scans."
+        )
 
     databricks_config = profile.warehouse_config()
 
@@ -534,7 +548,9 @@ def serve(
     try:
         parsed_host = ipaddress.ip_address(host)
     except ValueError as exc:
-        raise typer.BadParameter("Host must be an IPv4 or IPv6 loopback address.") from exc
+        raise typer.BadParameter(
+            "Host must be an IPv4 or IPv6 loopback address."
+        ) from exc
     if not parsed_host.is_loopback:
         raise typer.BadParameter("Host must be an IPv4 or IPv6 loopback address.")
 

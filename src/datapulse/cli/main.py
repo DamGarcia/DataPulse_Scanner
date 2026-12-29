@@ -215,20 +215,27 @@ def migrate_ledger(
     try:
         postgres_dsn = resolve_postgres_dsn(postgres_dsn, env_file=env_file)
     except CheckConfigurationError as exc:
-        safe_console_print(err_console, f"[bold red]Ledger configuration error:[/bold red] {exc}")
+        safe_console_print(
+            err_console, f"[bold red]Ledger configuration error:[/bold red] {exc}"
+        )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
     if not postgres_dsn or not postgres_dsn.strip():
         safe_console_print(
-            err_console, "[bold red]PostgreSQL audit ledger configuration is required[/bold red]"
+            err_console,
+            "[bold red]PostgreSQL audit ledger configuration is required[/bold red]",
         )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR))
     if ledger_policy is None:
-        safe_console_print(err_console, "[bold red]Ledger target policy is required[/bold red]")
+        safe_console_print(
+            err_console, "[bold red]Ledger target policy is required[/bold red]"
+        )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR))
     try:
         ledger = PostgresAuditLedgerRepository(postgres_dsn)
         migrate_approved_ledger(ledger, ledger_policy)
-        safe_console_print(console, "[green]✓[/green] PostgreSQL audit ledger migrated.")
+        safe_console_print(
+            console, "[green]✓[/green] PostgreSQL audit ledger migrated."
+        )
     except Exception as exc:
         safe_console_print(
             err_console,
@@ -297,7 +304,9 @@ def activate_profile(
             f"[green]Activated profile {profile.profile_name!r} at revision {revision}.[/green]",
         )
     except (CheckConfigurationError, CheckExecutionError) as exc:
-        safe_console_print(err_console, f"[bold red]Profile activation error:[/bold red] {exc}")
+        safe_console_print(
+            err_console, f"[bold red]Profile activation error:[/bold red] {exc}"
+        )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
 
@@ -397,18 +406,23 @@ def run(
     try:
         suite = load_suite(config_path)
     except ValueError as exc:
-        safe_console_print(err_console, f"[bold red]Configuration error:[/bold red] {exc}")
+        safe_console_print(
+            err_console, f"[bold red]Configuration error:[/bold red] {exc}"
+        )
         raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
 
     if dry_run:
         try:
             resolution_issues = CheckRegistry().validate_specs(suite.checks)
         except DuplicateRegistrationError as exc:
-            safe_console_print(err_console, "Suite preflight failed:", str(exc), markup=False)
+            safe_console_print(
+                err_console, "Suite preflight failed:", str(exc), markup=False
+            )
             raise typer.Exit(code=_to_posix(ExitCode.RUN_ERROR)) from exc
         if resolution_issues:
             safe_console_print(
-                err_console, f"[bold red]Suite preflight failed:[/bold red] {config_path.name}"
+                err_console,
+                f"[bold red]Suite preflight failed:[/bold red] {config_path.name}",
             )
             for issue in resolution_issues:
                 safe_console_print(
@@ -437,14 +451,18 @@ def run(
                 "provide --postgres-dsn or DATAPULSE_POSTGRES_DSN."
             )
         if ledger_policy is None:
-            raise ValueError("Ledger target policy is required: provide --ledger-policy.")
+            raise ValueError(
+                "Ledger target policy is required: provide --ledger-policy."
+            )
         ledger = approve_ledger_target(
             PostgresAuditLedgerRepository(postgres_dsn),
             ledger_policy,
         )
 
         primary_database = (
-            suite.dataset.database if isinstance(suite.dataset, DuckDBDatasetSpec) else None
+            suite.dataset.database
+            if isinstance(suite.dataset, DuckDBDatasetSpec)
+            else None
         )
         primary_is_external_duckdb = primary_database is not None
 
@@ -578,7 +596,9 @@ def run(
     try:
         _render_run(outcome, planned_checks=len(suite.checks))
     except Exception as exc:  # noqa: BLE001 - reporting must never change the verdict
-        safe_console_print(err_console, f"[yellow]Report rendering failed:[/yellow] {exc}")
+        safe_console_print(
+            err_console, f"[yellow]Report rendering failed:[/yellow] {exc}"
+        )
 
     raise typer.Exit(code=exit_status)
 

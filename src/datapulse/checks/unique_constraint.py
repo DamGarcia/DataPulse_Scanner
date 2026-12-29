@@ -53,7 +53,9 @@ class SqlUniqueCheck(BaseCheck):
     ) -> None:
         super().__init__(name=name, severity=severity)
         if not columns:
-            raise ValueError("At least one column must be supplied for uniqueness evaluation.")
+            raise ValueError(
+                "At least one column must be supplied for uniqueness evaluation."
+            )
 
         validated_columns = _validate_columns(columns)
 
@@ -73,7 +75,9 @@ class SqlUniqueCheck(BaseCheck):
         """Instantiate ``SqlUniqueCheck`` from a validated ``UniqueCheckSpec``."""
         cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
         if not isinstance(spec, UniqueCheckSpec):
-            raise TypeError(f"{cls.__name__} expects UniqueCheckSpec, got {type(spec).__name__}.")
+            raise TypeError(
+                f"{cls.__name__} expects UniqueCheckSpec, got {type(spec).__name__}."
+            )
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -120,7 +124,8 @@ class SqlUniqueCheck(BaseCheck):
         relation_sql = context.format_relation()
         quote_char = "`" if context.dialect == "databricks" else '"'
         quoted_columns = [
-            quote_column(col, strict_naming=False, quote_char=quote_char) for col in self.columns
+            quote_column(col, strict_naming=False, quote_char=quote_char)
+            for col in self.columns
         ]
         columns_csv = ", ".join(quoted_columns)
         columns_label = sanitize_text(", ".join(self.columns))
@@ -250,8 +255,7 @@ class SqlUniqueCheck(BaseCheck):
             ) from exc
 
         duplicate_samples: list[dict[str, Any]] = [
-            {str(key): value for key, value in row.items()}
-            for row in sample_df
+            {str(key): value for key, value in row.items()} for row in sample_df
         ]
 
         logger.warning(

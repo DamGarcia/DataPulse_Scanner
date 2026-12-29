@@ -92,7 +92,9 @@ class TestExecuteWithTimeout:
         try:
 
             def slow_query(c: duckdb.DuckDBPyConnection) -> object:
-                return c.execute("SELECT count(*) FROM range(500000) a, range(50000) b").fetchone()
+                return c.execute(
+                    "SELECT count(*) FROM range(500000) a, range(50000) b"
+                ).fetchone()
 
             with pytest.raises(duckdb.InterruptException):
                 execute_with_timeout(con, slow_query, max_execution_seconds=0.005)
@@ -106,7 +108,9 @@ class TestExecuteWithTimeout:
 
 
 class TestAttachDuckDBDatabase:
-    def test_attach_duckdb_database_idempotent_and_alias_collision(self, tmp_path: Path) -> None:
+    def test_attach_duckdb_database_idempotent_and_alias_collision(
+        self, tmp_path: Path
+    ) -> None:
         _, db_file, _, _, _ = _make_approved_db(tmp_path)
         resolved_db = db_file.resolve()
         con = duckdb.connect(":memory:")
@@ -127,7 +131,9 @@ class TestAttachDuckDBDatabase:
             )
             assert alias1 == alias2
 
-            with pytest.raises(RuntimeError, match="incompatible with requested read_only"):
+            with pytest.raises(
+                RuntimeError, match="incompatible with requested read_only"
+            ):
                 _attach_duckdb_database(
                     con,
                     dataset_name="items_ds",
@@ -191,7 +197,9 @@ class TestAttachDuckDBDatabase:
             )
             assert alias1 == alias2
 
-            with pytest.raises(RuntimeError, match="incompatible with requested read_only"):
+            with pytest.raises(
+                RuntimeError, match="incompatible with requested read_only"
+            ):
                 _attach_duckdb_database(
                     con,
                     dataset_name="items_ds",
@@ -227,7 +235,9 @@ class TestAttachDuckDBDatabase:
 
 
 class TestRegisterViewForInMemoryAndExternalDatabase:
-    def test_register_view_for_in_memory_and_external_database(self, tmp_path: Path) -> None:
+    def test_register_view_for_in_memory_and_external_database(
+        self, tmp_path: Path
+    ) -> None:
         con = duckdb.connect(":memory:")
         try:
             con.execute(
@@ -240,7 +250,9 @@ class TestRegisterViewForInMemoryAndExternalDatabase:
             local_src.register_view(con, "v_local")
             assert con.execute("SELECT count(*) FROM v_local").fetchone() == (1,)
 
-            _, db_file, sha256, path_pol, prov_pol = _make_approved_db(tmp_path, producer="etl")
+            _, db_file, sha256, path_pol, prov_pol = _make_approved_db(
+                tmp_path, producer="etl"
+            )
             ext_src = DuckDBDatasetSource.from_spec(
                 DuckDBDatasetSpec(name="ext_ds", database=db_file, table_name="items"),
                 path_policy=path_pol,
@@ -264,7 +276,9 @@ class TestColumnProjectionAndEmptyColumnsRejection:
     def test_column_projection_and_empty_columns_rejection(self) -> None:
         con = duckdb.connect(":memory:")
         try:
-            con.execute('CREATE TABLE metrics (id INT, "Customer Name" VARCHAR, secret INT);')
+            con.execute(
+                'CREATE TABLE metrics (id INT, "Customer Name" VARCHAR, secret INT);'
+            )
             con.execute("INSERT INTO metrics VALUES (1, 'Alice', 999);")
 
             src = DuckDBDatasetSource.from_spec(
@@ -284,7 +298,9 @@ class TestColumnProjectionAndEmptyColumnsRejection:
                 columns=(),
             )
             with pytest.raises(ValueError, match="empty `columns` list"):
-                DuckDBDatasetSource.from_spec(empty_cols_spec).register_view(con, "v_bad")
+                DuckDBDatasetSource.from_spec(empty_cols_spec).register_view(
+                    con, "v_bad"
+                )
         finally:
             con.close()
 
@@ -314,7 +330,9 @@ class TestTableRegistrationWithCustomSchemaAndMissingSchema:
                 table_name="events",
             )
             with pytest.raises(ValueError, match="non-empty `schema_name`"):
-                DuckDBDatasetSource.from_spec(missing_schema_spec).register_view(con, "v_no_schema")
+                DuckDBDatasetSource.from_spec(missing_schema_spec).register_view(
+                    con, "v_no_schema"
+                )
         finally:
             con.close()
 
@@ -361,7 +379,9 @@ class TestSampleSizeValidationAndLimitClause:
     def test_sample_size_limit_and_boundary_validation(self) -> None:
         con = duckdb.connect(":memory:")
         try:
-            con.execute("CREATE TABLE nums (n INT); INSERT INTO nums SELECT * FROM range(10);")
+            con.execute(
+                "CREATE TABLE nums (n INT); INSERT INTO nums SELECT * FROM range(10);"
+            )
             src = DuckDBDatasetSource.from_spec(
                 DuckDBDatasetSpec(name="nums_ds", table_name="nums", sample_size=3)
             )
@@ -373,8 +393,12 @@ class TestSampleSizeValidationAndLimitClause:
                 table_name="nums",
                 sample_size=DEFAULT_MAX_SAMPLE_SIZE + 1,
             )
-            with pytest.raises(ValueError, match="exceeds the maximum permitted operational limit"):
-                DuckDBDatasetSource.from_spec(over_limit_spec).register_view(con, "v_over")
+            with pytest.raises(
+                ValueError, match="exceeds the maximum permitted operational limit"
+            ):
+                DuckDBDatasetSource.from_spec(over_limit_spec).register_view(
+                    con, "v_over"
+                )
         finally:
             con.close()
 
@@ -385,7 +409,9 @@ class TestSampleSizeValidationAndLimitClause:
 
 
 class TestPinnedFileDescriptorLifecycle:
-    def test_pinned_fd_closed_on_success_and_provenance_failure(self, tmp_path: Path) -> None:
+    def test_pinned_fd_closed_on_success_and_provenance_failure(
+        self, tmp_path: Path
+    ) -> None:
         _, db_file, _, path_pol, prov_pol = _make_approved_db(tmp_path, producer="etl")
         expected_sha256 = hashlib.sha256(db_file.read_bytes()).hexdigest()
         con = duckdb.connect(":memory:")
@@ -400,7 +426,9 @@ class TestPinnedFileDescriptorLifecycle:
         try:
             with patch("os.open", side_effect=tracking_open):
                 bad_src = DuckDBDatasetSource.from_spec(
-                    DuckDBDatasetSpec(name="bad_hash", database=db_file, table_name="items"),
+                    DuckDBDatasetSpec(
+                        name="bad_hash", database=db_file, table_name="items"
+                    ),
                     path_policy=path_pol,
                     provenance_policy=prov_pol,
                     source_producer="etl",
@@ -410,7 +438,9 @@ class TestPinnedFileDescriptorLifecycle:
                     bad_src.register_view(con, "v_fail")
 
                 good_src = DuckDBDatasetSource.from_spec(
-                    DuckDBDatasetSpec(name="good_hash", database=db_file, table_name="items"),
+                    DuckDBDatasetSpec(
+                        name="good_hash", database=db_file, table_name="items"
+                    ),
                     path_policy=path_pol,
                     provenance_policy=prov_pol,
                     source_producer="etl",
@@ -435,7 +465,9 @@ class TestSQLInjectionAndMaliciousInputResistance:
     def test_sql_injection_blocked_in_identifiers_and_spec_fields(self) -> None:
         con = duckdb.connect(":memory:")
         try:
-            con.execute("CREATE TABLE safe_tbl (id INT); INSERT INTO safe_tbl VALUES (1);")
+            con.execute(
+                "CREATE TABLE safe_tbl (id INT); INSERT INTO safe_tbl VALUES (1);"
+            )
             src = DuckDBDatasetSource.from_spec(
                 DuckDBDatasetSpec(name="safe_ds", table_name="safe_tbl")
             )
@@ -474,7 +506,9 @@ class TestLoggingAndSecurityAuditBehavior:
         caplog.set_level(logging.INFO, logger=ds_mod.logger.name)
         try:
             src = DuckDBDatasetSource.from_spec(
-                DuckDBDatasetSpec(name="audited_dataset", database=db_file, table_name="items"),
+                DuckDBDatasetSpec(
+                    name="audited_dataset", database=db_file, table_name="items"
+                ),
                 path_policy=path_pol,
                 provenance_policy=prov_pol,
                 source_producer="audit_producer",

@@ -43,7 +43,9 @@ from datapulse.core.schema_baseline import BaselineOrigin
 @pytest.fixture
 def execution_context() -> Mock:
     context = Mock()
-    context.suite_specification = SimpleNamespace(dataset=SimpleNamespace(name="test_dataset"))
+    context.suite_specification = SimpleNamespace(
+        dataset=SimpleNamespace(name="test_dataset")
+    )
     context.get_column_types.return_value = {
         "amount": "DOUBLE",
     }
@@ -208,7 +210,6 @@ class TestStatExpressions:
             "min_epoch": 'MIN(epoch("created_at"))',
             "max_epoch": 'MAX(epoch("created_at"))',
         }
-
 
     def test_databricks_uses_spark_sql_on_backtick_quoted_columns(
         self,

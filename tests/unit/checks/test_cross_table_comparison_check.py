@@ -41,7 +41,9 @@ def _two_views(con: Any, target_sql: str, baseline_sql: str) -> None:
 
 
 def _field_result(metrics: dict[str, Any], field: str) -> dict[str, Any]:
-    return next(result for result in metrics["field_results"] if result["field"] == field)
+    return next(
+        result for result in metrics["field_results"] if result["field"] == field
+    )
 
 
 @pytest.fixture
@@ -72,9 +74,9 @@ class TestHelpers:
     def test_quotes_columns_and_relations_by_dialect(self):
         assert _quote_for_dialect("id", "duckdb") == '"id"'
         assert _quote_for_dialect("id", "databricks") == "`id`"
-        assert _quote_for_dialect("catalog.schema.table", "databricks", kind="relation") == (
-            "`catalog`.`schema`.`table`"
-        )
+        assert _quote_for_dialect(
+            "catalog.schema.table", "databricks", kind="relation"
+        ) == ("`catalog`.`schema`.`table`")
 
     @pytest.mark.parametrize(
         ("environment", "expected"),
@@ -153,7 +155,9 @@ class TestSpecification:
 
     def test_rejects_wrong_spec_and_unexpected_dependencies(self):
         with pytest.raises(TypeError, match="expects CrossTableComparisonCheckSpec"):
-            CrossTableComparisonCheck.from_spec(PluginCheckSpec(type="custom", name="custom"))
+            CrossTableComparisonCheck.from_spec(
+                PluginCheckSpec(type="custom", name="custom")
+            )
         spec = CrossTableComparisonCheckSpec(
             type="cross_table_comparison",
             name="parity_check",
@@ -187,9 +191,9 @@ class TestPreCheck:
             "SELECT 1 AS id, 'present' AS val",
         )
 
-        result = make_check(dedup_key_fields=("id",), metadata_fields=("val", "missing")).evaluate(
-            duckdb_ctx(con)
-        )
+        result = make_check(
+            dedup_key_fields=("id",), metadata_fields=("val", "missing")
+        ).evaluate(duckdb_ctx(con))
 
         assert_check_outcome(
             result, status=CheckStatus.FAILED, reason_code=ReasonCode.COLUMN_MISSING
@@ -240,7 +244,9 @@ class TestPreCheck:
         ).pre_check(context)
 
         describe_queries = [
-            query for query in connection.executed_queries if "DESCRIBE" in query.upper()
+            query
+            for query in connection.executed_queries
+            if "DESCRIBE" in query.upper()
         ]
         assert describe_queries == [
             'DESCRIBE "src_stability_results_123456789abc"."main"."stability_results"'
@@ -252,20 +258,26 @@ class TestPreCheck:
     )
     def test_describes_baseline_using_dialect_quoting(self, dialect, quote, make_check):
         connection = MockConnection(describe_rows=[("id",), ("val",)])
-        context = build_runtime_context(connection, DIALECT_VIEW_NAMES[dialect], dialect=dialect)
+        context = build_runtime_context(
+            connection, DIALECT_VIEW_NAMES[dialect], dialect=dialect
+        )
         relation = "catalog.schema.baseline" if dialect == "databricks" else "baseline"
 
         make_check(baseline_table=relation).pre_check(context)
 
         describe_queries = [
-            query for query in connection.executed_queries if "DESCRIBE" in query.upper()
+            query
+            for query in connection.executed_queries
+            if "DESCRIBE" in query.upper()
         ]
         assert describe_queries
         assert quote in describe_queries[0]
 
 
 class TestValueComparison:
-    def test_all_column_mode_compares_shared_columns_and_reports_unmatched(self, con, make_check):
+    def test_all_column_mode_compares_shared_columns_and_reports_unmatched(
+        self, con, make_check
+    ):
         _two_views(
             con,
             "SELECT 1 AS id, 'same' AS val, 'new' AS additional, 'x' AS target_only",
@@ -281,7 +293,9 @@ class TestValueComparison:
         assert "Target columns not compared: target_only" in report
         assert "Approved columns not compared: approved_only" in report
 
-    def test_all_column_mode_errors_when_no_values_can_be_compared(self, con, make_check):
+    def test_all_column_mode_errors_when_no_values_can_be_compared(
+        self, con, make_check
+    ):
         _two_views(
             con,
             "SELECT NULL::INTEGER AS id, NULL::VARCHAR AS val",
@@ -335,9 +349,9 @@ class TestValueComparison:
             """,
         )
 
-        status, reason, _, metrics = make_check(dedup_key_fields=("dedup_key",)).run_check(
-            duckdb_ctx(con)
-        )
+        status, reason, _, metrics = make_check(
+            dedup_key_fields=("dedup_key",)
+        ).run_check(duckdb_ctx(con))
         value_result = _field_result(metrics, "val")
 
         assert (status, reason) == (
@@ -372,7 +386,9 @@ class TestValueComparison:
             "SELECT 1 AS id, 'same' AS val, '99 ml' AS amount",
         )
 
-        status, _, _, metrics = make_check(compare_columns=("amount",)).run_check(duckdb_ctx(con))
+        status, _, _, metrics = make_check(compare_columns=("amount",)).run_check(
+            duckdb_ctx(con)
+        )
 
         assert status is CheckStatus.FAILED
         assert _field_result(metrics, "amount")["field_type"] == "COMPARE"
@@ -385,15 +401,17 @@ class TestValueComparison:
             "SELECT 1 AS id, NULL::VARCHAR AS val WHERE FALSE",
         )
 
-        status, reason, _, metrics = make_check(metadata_fields=("val", "missing_field")).run_check(
-            duckdb_ctx(con)
-        )
+        status, reason, _, metrics = make_check(
+            metadata_fields=("val", "missing_field")
+        ).run_check(duckdb_ctx(con))
         results = {item["field"]: item for item in metrics["field_results"]}
 
         assert (status, reason) == (CheckStatus.PASSED, None)
         assert results["missing_field"]["status"] == "SKIP"
         assert results["val"]["status"] == "WARN"
-        assert "Contains double space" in results["val"]["details"]["new"][0]["diagnosis"]
+        assert (
+            "Contains double space" in results["val"]["details"]["new"][0]["diagnosis"]
+        )
 
     def test_reports_baseline_context_and_promotion_relations(self, make_check):
         connection = MockConnection(
@@ -433,7 +451,9 @@ class TestValueComparison:
         )
         context = build_runtime_context(connection, DIALECT_VIEW_NAMES["duckdb"])
 
-        with pytest.raises(CheckExecutionError, match="Failed to retrieve distinct values"):
+        with pytest.raises(
+            CheckExecutionError, match="Failed to retrieve distinct values"
+        ):
             make_check().run_check(context)
 
 

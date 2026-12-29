@@ -99,7 +99,9 @@ def _extract_single_row(cursor: Any, expected_columns: list[str]) -> dict[str, A
         )
 
     row_values = rows[0]
-    if not isinstance(row_values, Sequence) or isinstance(row_values, (str, bytes, bytearray)):
+    if not isinstance(row_values, Sequence) or isinstance(
+        row_values, (str, bytes, bytearray)
+    ):
         raise CheckExecutionError("Aggregate query row is not a sequence of values.")
 
     description = getattr(cursor, "description", None)
@@ -150,7 +152,9 @@ class NotNullCheck(BaseCheck):
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
         cls._validate_runtime_deps(runtime_deps, allowed_keys=frozenset())
         if not isinstance(spec, NotNullCheckSpec):
-            raise TypeError(f"{cls.__name__} expects NotNullCheckSpec, got {type(spec).__name__}.")
+            raise TypeError(
+                f"{cls.__name__} expects NotNullCheckSpec, got {type(spec).__name__}."
+            )
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -172,9 +176,13 @@ class NotNullCheck(BaseCheck):
         self._validate_configuration(quote_char=quote_char)
         threshold = self.max_null_ratio
         table_identifier = context.format_relation()
-        columns = context.with_column_selection(self.columns, self.exclude_columns).selected_columns
+        columns = context.with_column_selection(
+            self.columns, self.exclude_columns
+        ).selected_columns
         validated_columns = [
-            quote_column(col, strict_naming=self.columns is not None, quote_char=quote_char)
+            quote_column(
+                col, strict_naming=self.columns is not None, quote_char=quote_char
+            )
             for col in columns
         ]
 
@@ -185,11 +193,15 @@ class NotNullCheck(BaseCheck):
         for col_id, alias in zip(validated_columns, expected_null_aliases, strict=True):
             aggregate_expressions.append(f"COUNT(*) - COUNT({col_id}) AS {alias}")
 
-        aggregate_query = f"SELECT {', '.join(aggregate_expressions)} FROM {table_identifier}"
+        aggregate_query = (
+            f"SELECT {', '.join(aggregate_expressions)} FROM {table_identifier}"
+        )
 
         try:
             cursor = context.con.execute(aggregate_query)
-            row = _extract_single_row(cursor, ["total_row_count", *expected_null_aliases])
+            row = _extract_single_row(
+                cursor, ["total_row_count", *expected_null_aliases]
+            )
         except CheckExecutionError:
             raise
         except Exception as exc:
@@ -197,7 +209,9 @@ class NotNullCheck(BaseCheck):
                 "Failed to execute not-null quality evaluation query."
             ) from exc
 
-        total_row_count = _coerce_strict_int(row["total_row_count"], field_name="total_row_count")
+        total_row_count = _coerce_strict_int(
+            row["total_row_count"], field_name="total_row_count"
+        )
         if total_row_count < 0:
             raise CheckExecutionError(
                 f"Invalid total_row_count ({total_row_count}): must be non-negative."

@@ -284,11 +284,15 @@ def test_row_count_check_from_spec_binds_fields_and_none_bounds(
     assert unbounded_check.max_rows is None
 
     # Only min_rows set means max_rows stays None; only max_rows set leaves min_rows None.
-    min_only_check = RowCountCheck.from_spec(make_row_count_spec(min_rows=1, max_rows=None))
+    min_only_check = RowCountCheck.from_spec(
+        make_row_count_spec(min_rows=1, max_rows=None)
+    )
     assert min_only_check.min_rows == 1
     assert min_only_check.max_rows is None
 
-    max_only_check = RowCountCheck.from_spec(make_row_count_spec(min_rows=None, max_rows=10))
+    max_only_check = RowCountCheck.from_spec(
+        make_row_count_spec(min_rows=None, max_rows=10)
+    )
     assert max_only_check.min_rows is None
     assert max_only_check.max_rows == 10
 
@@ -310,7 +314,10 @@ def test_validate_non_negative_int_accepts_valid_values(
     expected: int,
 ) -> None:
     """Accept zero and positive non-boolean integers."""
-    assert validate_non_negative_int(value, field_name="max_allowed_duplicates") == expected
+    assert (
+        validate_non_negative_int(value, field_name="max_allowed_duplicates")
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -401,7 +408,9 @@ def test_unique_count_check_round_trip_single_and_composite_columns(
 
 def test_row_count_check_round_trip(con: Any, context: Any) -> None:
     """Evaluate RowCountCheck built via from_spec against seeded DuckDB view."""
-    passing_check = RowCountCheck.from_spec(make_row_count_spec(min_rows=1, max_rows=10))
+    passing_check = RowCountCheck.from_spec(
+        make_row_count_spec(min_rows=1, max_rows=10)
+    )
     assert_check_outcome(
         passing_check.evaluate(context),
         status=CheckStatus.PASSED,

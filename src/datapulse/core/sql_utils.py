@@ -46,7 +46,9 @@ def normalize_dtype(dtype: Any) -> str:
 def validate_sql_identifier(identifier: str) -> str:
     """Validate a conventional, unquoted SQL identifier."""
     if not isinstance(identifier, str) or not identifier.strip():
-        raise CheckConfigurationError("SQL identifier cannot be empty or whitespace-only.")
+        raise CheckConfigurationError(
+            "SQL identifier cannot be empty or whitespace-only."
+        )
 
     normalized = identifier.strip()
 
@@ -66,7 +68,9 @@ def validate_sql_identifier(identifier: str) -> str:
 def validate_column_name(column_name: str) -> str:
     """Validate a logical database column name."""
     if not isinstance(column_name, str) or not column_name.strip():
-        raise CheckConfigurationError("SQL column name cannot be empty or whitespace-only.")
+        raise CheckConfigurationError(
+            "SQL column name cannot be empty or whitespace-only."
+        )
 
     normalized = column_name.strip()
 
@@ -87,9 +91,13 @@ def validate_identifier(
 ) -> str:
     """Validate an Identifier (strict naming) or ColumnName (when strict_naming=False)."""
     if not isinstance(identifier, str) or not identifier.strip():
-        raise CheckConfigurationError(f"SQL {kind} identifier cannot be empty or whitespace-only.")
+        raise CheckConfigurationError(
+            f"SQL {kind} identifier cannot be empty or whitespace-only."
+        )
     if "\x00" in identifier:
-        raise CheckConfigurationError(f"SQL {kind} identifier cannot contain null bytes.")
+        raise CheckConfigurationError(
+            f"SQL {kind} identifier cannot contain null bytes."
+        )
     if strict_naming and not IDENTIFIER_PATTERN.fullmatch(identifier):
         raise CheckConfigurationError(
             f"Invalid SQL {kind} identifier: {identifier!r}. "
@@ -192,7 +200,9 @@ def format_qualified_table(
 
     parts: list[str] = []
     if catalog_name is not None:
-        parts.append(quote_identifier(catalog_name, kind="catalog", quote_char=quote_char))
+        parts.append(
+            quote_identifier(catalog_name, kind="catalog", quote_char=quote_char)
+        )
     parts.append(quote_identifier(schema_name, kind="schema", quote_char=quote_char))
     parts.append(quote_identifier(table_name, kind="table", quote_char=quote_char))
     return ".".join(parts)

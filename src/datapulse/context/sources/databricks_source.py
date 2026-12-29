@@ -6,13 +6,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Self
 
+from datapulse.context.sources.dataset_source import DatasetSource
 from datapulse.core.check_exceptions import CheckConfigurationError, CheckExecutionError
 from datapulse.core.sql_utils import (
     quote_column,
     quote_relation,
     validate_sql_identifier,
 )
-from datapulse.context.sources.dataset_source import DatasetSource
 from datapulse.spec.specifications import (
     BaseDatasetSpec,
     DatabricksDatasetSpec,
@@ -66,7 +66,8 @@ def build_databricks_relation_query(spec: DatabricksDatasetSpec) -> str:
         relation += f" VERSION AS OF {spec.version}"
     if spec.columns:
         projected = ", ".join(
-            quote_column(col, strict_naming=False, quote_char="`") for col in spec.columns
+            quote_column(col, strict_naming=False, quote_char="`")
+            for col in spec.columns
         )
     else:
         projected = "*"
@@ -130,7 +131,9 @@ def pin_delta_snapshot(
         detail_cursor = engine.execute(f"DESCRIBE DETAIL {relation}")
         detail = detail_cursor.fetchone()
         if not detail:
-            raise CheckExecutionError(f"Databricks returned no table details for '{relation}'.")
+            raise CheckExecutionError(
+                f"Databricks returned no table details for '{relation}'."
+            )
         table_format = str(detail[0]).strip().lower()
         if table_format != "delta":
             raise CheckConfigurationError(
@@ -161,11 +164,15 @@ def get_databricks_session_user(engine: Any) -> str:
         cursor = engine.execute("SELECT session_user()")
         row = cursor.fetchone()
     except Exception as exc:
-        raise CheckExecutionError(f"Unable to obtain Databricks session_user(): {exc}") from exc
+        raise CheckExecutionError(
+            f"Unable to obtain Databricks session_user(): {exc}"
+        ) from exc
 
     actor = str(row[0]).strip() if row and row[0] is not None else ""
     if not actor:
-        raise CheckExecutionError("Databricks session_user() returned no authenticated principal.")
+        raise CheckExecutionError(
+            "Databricks session_user() returned no authenticated principal."
+        )
     return actor
 
 
@@ -181,7 +188,9 @@ def _render_filter_clause(flt: DatabricksFilter) -> str:
     if flt.operator == "RLIKE":
         # Spark string literals treat backslashes as escapes.
         pattern = str(flt.value).replace("\\", "\\\\")
-        return f"LOWER(TRIM(CAST({col_sql} AS STRING))) RLIKE {_format_literal(pattern)}"
+        return (
+            f"LOWER(TRIM(CAST({col_sql} AS STRING))) RLIKE {_format_literal(pattern)}"
+        )
     if flt.operator == "IN":
         if not isinstance(flt.value, Sequence) or isinstance(flt.value, (str, bytes)):
             raise CheckConfigurationError(
@@ -233,7 +242,7 @@ class DatabricksSqlWarehouseAdapter:
         connect_fn = connector_factory
         if connect_fn is None:
             try:
-                from databricks import sql as databricks_sql  # type: ignore[import-not-found]
+                from databricks import sql as databricks_sql
             except ImportError as exc:
                 raise CheckConfigurationError(
                     "databricks-sql-connector is required to connect to Databricks SQL Warehouse."

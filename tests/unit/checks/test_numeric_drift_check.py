@@ -75,7 +75,11 @@ def _build_baseline(
     created_by: str = "test_suite",
 ) -> SchemaBaseline:
     """Construct a valid SchemaBaseline using real domain models."""
-    raw_cols = columns_spec if columns_spec is not None else {"score": ("DOUBLE", {"mean": 100.0})}
+    raw_cols = (
+        columns_spec
+        if columns_spec is not None
+        else {"score": ("DOUBLE", {"mean": 100.0})}
+    )
     cols = tuple(
         ColumnSchema(name=col_name, dtype=dtype, stats=dict(stats))
         for col_name, (dtype, stats) in raw_cols.items()
@@ -202,14 +206,18 @@ class TestCalculateDrift:
         ) == (None, True, "null_state_transition")
 
     @pytest.mark.parametrize("observed", [0.0, -0.0])
-    def test_zero_baseline_with_zero_observed_passes_with_no_relative_drift(self, observed):
+    def test_zero_baseline_with_zero_observed_passes_with_no_relative_drift(
+        self, observed
+    ):
         # Relative drift is undefined against a zero denominator, so it is None (not 0.0).
         assert NumericBaselineDriftCheck._calculate_drift(
             baseline_mean=0.0, observed_mean=observed, threshold=0.15
         ) == (None, False, None)
 
     @pytest.mark.parametrize("observed", [0.001, -5.0, 42.0])
-    def test_zero_baseline_with_nonzero_observed_drifts_with_no_relative_drift(self, observed):
+    def test_zero_baseline_with_nonzero_observed_drifts_with_no_relative_drift(
+        self, observed
+    ):
         assert NumericBaselineDriftCheck._calculate_drift(
             baseline_mean=0.0, observed_mean=observed, threshold=0.15
         ) == (None, True, "zero_baseline_transition")
@@ -320,13 +328,17 @@ class TestConstruction:
     def test_column_names_are_stripped_after_validation(self, monkeypatch):
         # Validator is neutralised so this isolates the `.strip()` in __init__
         # from whatever whitespace policy validate_sql_identifier enforces.
-        monkeypatch.setattr(numeric_drift_module, "validate_sql_identifier", lambda _name: None)
+        monkeypatch.setattr(
+            numeric_drift_module, "validate_sql_identifier", lambda _name: None
+        )
         check = NumericBaselineDriftCheck(columns=["  score ", "latency"])
         assert check.columns == ["score", "latency"]
 
     def test_each_column_is_validated_at_construction(self, monkeypatch):
         seen: list[str] = []
-        monkeypatch.setattr(numeric_drift_module, "validate_sql_identifier", seen.append)
+        monkeypatch.setattr(
+            numeric_drift_module, "validate_sql_identifier", seen.append
+        )
         NumericBaselineDriftCheck(columns=["a", "b"])
         assert seen == ["a", "b"]
 
@@ -337,7 +349,9 @@ class TestConstruction:
 
     def test_threshold_and_baseline_are_not_validated_until_pre_check(self):
         # Construction must stay cheap & side-effect free; bad config surfaces in pre_check.
-        check = NumericBaselineDriftCheck(columns=["score"], schema_baseline=None, threshold=-1.0)
+        check = NumericBaselineDriftCheck(
+            columns=["score"], schema_baseline=None, threshold=-1.0
+        )
         assert check.threshold == -1.0
         assert check.schema_baseline is None
 
@@ -374,8 +388,12 @@ class TestFromSpec:
 
     def test_rejects_non_drift_spec(self):
         plugin = PluginCheckSpec(type="custom", name="p")
-        with pytest.raises(TypeError, match="expects DriftCheckSpec, got PluginCheckSpec"):
-            NumericBaselineDriftCheck.from_spec(plugin, schema_baseline=_build_baseline())
+        with pytest.raises(
+            TypeError, match="expects DriftCheckSpec, got PluginCheckSpec"
+        ):
+            NumericBaselineDriftCheck.from_spec(
+                plugin, schema_baseline=_build_baseline()
+            )
 
     def test_spec_type_is_checked_before_runtime_deps(self):
         plugin = PluginCheckSpec(type="custom", name="p")
@@ -412,7 +430,9 @@ class TestFromSpec:
             }
         )
         assert isinstance(spec, DriftCheckSpec)
-        check = NumericBaselineDriftCheck.from_spec(spec, schema_baseline=_build_baseline())
+        check = NumericBaselineDriftCheck.from_spec(
+            spec, schema_baseline=_build_baseline()
+        )
         assert check.columns == ["amount"]
         assert check.threshold == 0.1
 
@@ -426,7 +446,9 @@ class TestPreCheck:
         ctx = duckdb_ctx(con)
         assert make_check(columns=["score", "latency"]).pre_check(ctx) is None
 
-    @pytest.mark.parametrize("bad_threshold", [-0.01, float("inf"), float("-inf"), float("nan")])
+    @pytest.mark.parametrize(
+        "bad_threshold", [-0.01, float("inf"), float("-inf"), float("nan")]
+    )
     def test_rejects_invalid_numeric_threshold(self, con, make_check, bad_threshold):
         create_view(con, "SELECT 1.0 AS score")
         ctx = duckdb_ctx(con)
@@ -438,11 +460,15 @@ class TestPreCheck:
         # bool is an int subclass, so True/False must be rejected explicitly.
         create_view(con, "SELECT 1.0 AS score")
         ctx = duckdb_ctx(con)
-        with pytest.raises(CheckConfigurationError, match="threshold must be a finite number"):
+        with pytest.raises(
+            CheckConfigurationError, match="threshold must be a finite number"
+        ):
             make_check(threshold=bad_threshold).pre_check(ctx)  # type: ignore[arg-type]
 
     @pytest.mark.parametrize("threshold", [0, 0.0, 1, 0.15, 10.0])
-    def test_accepts_int_and_float_thresholds_including_zero(self, con, make_check, threshold):
+    def test_accepts_int_and_float_thresholds_including_zero(
+        self, con, make_check, threshold
+    ):
         create_view(con, "SELECT 1.0 AS score")
         ctx = duckdb_ctx(con)
         assert make_check(threshold=threshold).pre_check(ctx) is None
@@ -459,13 +485,17 @@ class TestPreCheck:
         ctx = duckdb_ctx(con)
         check = make_check(columns=["score"])
         check.schema_baseline = None
-        with pytest.raises(CheckConfigurationError, match="schema_baseline must be provided"):
+        with pytest.raises(
+            CheckConfigurationError, match="schema_baseline must be provided"
+        ):
             check.pre_check(ctx)
 
     def test_threshold_is_validated_before_columns_and_baseline(self, con):
         create_view(con, "SELECT 1.0 AS score")
         ctx = duckdb_ctx(con)
-        check = NumericBaselineDriftCheck(columns=[], schema_baseline=None, threshold=-1.0)
+        check = NumericBaselineDriftCheck(
+            columns=[], schema_baseline=None, threshold=-1.0
+        )
         with pytest.raises(CheckConfigurationError, match="threshold"):
             check.pre_check(ctx)
 
@@ -476,7 +506,9 @@ class TestPreCheck:
         with pytest.raises(CheckConfigurationError, match="At least one column"):
             check.pre_check(ctx)
 
-    def test_rejects_baseline_with_no_usable_mean_for_any_configured_column(self, con, make_check):
+    def test_rejects_baseline_with_no_usable_mean_for_any_configured_column(
+        self, con, make_check
+    ):
         create_view(con, "SELECT 1.0 AS score, 2.0 AS latency")
         ctx = duckdb_ctx(con)
         base = _build_baseline(
@@ -489,9 +521,13 @@ class TestPreCheck:
             CheckConfigurationError,
             match="No configured columns have available baseline mean statistics",
         ):
-            make_check(columns=["score", "latency"], schema_baseline=base).pre_check(ctx)
+            make_check(columns=["score", "latency"], schema_baseline=base).pre_check(
+                ctx
+            )
 
-    def test_rejects_when_configured_columns_are_absent_from_baseline(self, con, make_check):
+    def test_rejects_when_configured_columns_are_absent_from_baseline(
+        self, con, make_check
+    ):
         create_view(con, "SELECT 1.0 AS score")
         ctx = duckdb_ctx(con)
         base = _build_baseline(columns_spec={"other": ("DOUBLE", {"mean": 1.0})})
@@ -510,7 +546,9 @@ class TestPreCheck:
         with pytest.raises(CheckConfigurationError, match="No configured columns"):
             make_check(columns=["score"], schema_baseline=raw_base).pre_check(ctx)
 
-    def test_one_usable_baseline_mean_is_enough_for_pre_check_to_pass(self, con, make_check):
+    def test_one_usable_baseline_mean_is_enough_for_pre_check_to_pass(
+        self, con, make_check
+    ):
         # Partial coverage is allowed: run_check reports the rest as skipped.
         create_view(con, "SELECT 1.0 AS known_col, 2.0 AS unprofiled_col")
         ctx = duckdb_ctx(con)
@@ -520,10 +558,14 @@ class TestPreCheck:
                 "unprofiled_col": ("DOUBLE", {}),
             }
         )
-        check = make_check(columns=["known_col", "unprofiled_col"], schema_baseline=base)
+        check = make_check(
+            columns=["known_col", "unprofiled_col"], schema_baseline=base
+        )
         assert check.pre_check(ctx) is None
 
-    def test_baseline_means_are_only_required_for_configured_columns(self, con, make_check):
+    def test_baseline_means_are_only_required_for_configured_columns(
+        self, con, make_check
+    ):
         create_view(con, "SELECT 1.0 AS score")
         ctx = duckdb_ctx(con)
         base = _build_baseline(
@@ -532,9 +574,13 @@ class TestPreCheck:
                 "unrelated": ("DOUBLE", {}),
             }
         )
-        assert make_check(columns=["score"], schema_baseline=base).pre_check(ctx) is None
+        assert (
+            make_check(columns=["score"], schema_baseline=base).pre_check(ctx) is None
+        )
 
-    def test_missing_column_takes_precedence_over_baseline_problems(self, con, make_check):
+    def test_missing_column_takes_precedence_over_baseline_problems(
+        self, con, make_check
+    ):
         # Dataset-structure failures (COLUMN_MISSING) must not be masked by a
         # baseline-configuration failure.
         create_view(con, "SELECT 1.0 AS score")
@@ -555,7 +601,8 @@ class TestPreCheck:
         with pytest.raises(CheckValidationError) as exc:
             make_check(columns=["score", "missing_col"]).pre_check(ctx)
         assert (
-            str(exc.value) == "COLUMN_MISSING: Column 'missing_col' does not exist in dataset view "
+            str(exc.value)
+            == "COLUMN_MISSING: Column 'missing_col' does not exist in dataset view "
             "'target_view'. Available columns: ['score']."
         )
 
@@ -583,7 +630,9 @@ class TestPreCheck:
             pytest.param("1score", id="leading-digit"),
         ],
     )
-    def test_malformed_column_identifier_is_a_configuration_error(self, con, make_check, bad_name):
+    def test_malformed_column_identifier_is_a_configuration_error(
+        self, con, make_check, bad_name
+    ):
         quoted = bad_name.replace('"', '""')
         create_view(con, f'SELECT 1.0 AS score, 2.0 AS "{quoted}"')
         ctx = duckdb_ctx(con)
@@ -591,7 +640,9 @@ class TestPreCheck:
         with pytest.raises(CheckConfigurationError):
             make_check(columns=[bad_name]).pre_check(ctx)
 
-    def test_one_malformed_name_among_valid_ones_rejects_the_whole_check(self, con, make_check):
+    def test_one_malformed_name_among_valid_ones_rejects_the_whole_check(
+        self, con, make_check
+    ):
         create_view(con, 'SELECT 1.0 AS score, 2.0 AS "bad col"')
         ctx = duckdb_ctx(con)
         with pytest.raises(CheckConfigurationError):
@@ -676,7 +727,9 @@ class TestRunCheck:
         assert col_m["observation_count"] == 2
         assert col_m["total_row_count"] == 2
 
-    def test_fails_when_threshold_exceeded_and_emits_drift_events(self, con, make_check):
+    def test_fails_when_threshold_exceeded_and_emits_drift_events(
+        self, con, make_check
+    ):
         create_view(con, "SELECT * FROM (VALUES (150.0), (150.0)) AS t(score)")
         ctx = duckdb_ctx(con)
         base = _build_baseline(
@@ -718,13 +771,17 @@ class TestRunCheck:
         status, reason, _, metrics = make_check(columns=["score"]).run_check(ctx)
 
         assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_DETECTED)
-        assert metrics["drifted_columns"]['"score"']["relative_drift"] == pytest.approx(0.5)
+        assert metrics["drifted_columns"]['"score"']["relative_drift"] == pytest.approx(
+            0.5
+        )
 
     def test_drift_exactly_at_threshold_passes(self, con, make_check):
         create_view(con, "SELECT 115.0 AS score")
         ctx = duckdb_ctx(con)
 
-        status, reason, _, metrics = make_check(columns=["score"], threshold=0.15).run_check(ctx)
+        status, reason, _, metrics = make_check(
+            columns=["score"], threshold=0.15
+        ).run_check(ctx)
 
         assert (status, reason) == (CheckStatus.PASSED, None)
         assert metrics["drifted_column_count"] == 0
@@ -733,7 +790,9 @@ class TestRunCheck:
         create_view(con, "SELECT 100.5 AS score")
         ctx = duckdb_ctx(con)
 
-        status, reason, _, _ = make_check(columns=["score"], threshold=0.0).run_check(ctx)
+        status, reason, _, _ = make_check(columns=["score"], threshold=0.0).run_check(
+            ctx
+        )
 
         assert (status, reason) == (CheckStatus.FAILED, ReasonCode.DRIFT_DETECTED)
 
@@ -741,30 +800,40 @@ class TestRunCheck:
         create_view(con, "SELECT 150.0 AS score")
         ctx = duckdb_ctx(con)
 
-        status, _, _, metrics = make_check(columns=["score"], threshold=1).run_check(ctx)
+        status, _, _, metrics = make_check(columns=["score"], threshold=1).run_check(
+            ctx
+        )
 
         assert status is CheckStatus.PASSED
         threshold = metrics["evaluated_column_metrics"]['"score"']["threshold"]
         assert threshold == 1.0 and isinstance(threshold, float)
 
-    def test_integer_baseline_mean_is_accepted_and_coerced_to_float(self, con, make_check):
+    def test_integer_baseline_mean_is_accepted_and_coerced_to_float(
+        self, con, make_check
+    ):
         create_view(con, "SELECT 100.0 AS score")
         ctx = duckdb_ctx(con)
-        raw_base = _RawBaseline(version=1, columns=[_RawColumn(name="score", stats={"mean": 100})])
+        raw_base = _RawBaseline(
+            version=1, columns=[_RawColumn(name="score", stats={"mean": 100})]
+        )
 
-        _, _, _, metrics = make_check(columns=["score"], schema_baseline=raw_base).run_check(ctx)
+        _, _, _, metrics = make_check(
+            columns=["score"], schema_baseline=raw_base
+        ).run_check(ctx)
 
         expected = metrics["evaluated_column_metrics"]['"score"']["expected_mean"]
         assert expected == 100.0 and isinstance(expected, float)
 
-    def test_zero_baseline_and_zero_observed_passes_with_null_relative_drift(self, con, make_check):
+    def test_zero_baseline_and_zero_observed_passes_with_null_relative_drift(
+        self, con, make_check
+    ):
         create_view(con, "SELECT * FROM (VALUES (-1.0), (1.0)) AS t(score)")
         ctx = duckdb_ctx(con)
         base = _build_baseline(columns_spec={"score": ("DOUBLE", {"mean": 0.0})})
 
-        status, reason, _, metrics = make_check(columns=["score"], schema_baseline=base).run_check(
-            ctx
-        )
+        status, reason, _, metrics = make_check(
+            columns=["score"], schema_baseline=base
+        ).run_check(ctx)
 
         assert (status, reason) == (CheckStatus.PASSED, None)
         col_m = metrics["evaluated_column_metrics"]['"score"']
@@ -790,7 +859,9 @@ class TestRunCheck:
         assert drifted["relative_drift"] is None
         assert metrics["drift_events"][0]["observed"] == pytest.approx(0.001)
 
-    def test_negative_baseline_mean_is_evaluated_with_abs_denominator(self, con, make_check):
+    def test_negative_baseline_mean_is_evaluated_with_abs_denominator(
+        self, con, make_check
+    ):
         create_view(con, "SELECT -60.0 AS score")
         ctx = duckdb_ctx(con)
         base = _build_baseline(columns_spec={"score": ("DOUBLE", {"mean": -50.0})})
@@ -800,7 +871,9 @@ class TestRunCheck:
         ).run_check(ctx)
 
         assert status is CheckStatus.FAILED
-        assert metrics["drifted_columns"]['"score"']["relative_drift"] == pytest.approx(0.20)
+        assert metrics["drifted_columns"]['"score"']["relative_drift"] == pytest.approx(
+            0.20
+        )
 
     def test_integer_column_mean_is_evaluated(self, con, make_check):
         create_view(con, "SELECT * FROM (VALUES (90), (110)) AS t(score)")
@@ -848,7 +921,9 @@ class TestRunCheck:
             }
         )
 
-        _, _, _, metrics = make_check(columns=["b", "a"], schema_baseline=base).run_check(ctx)
+        _, _, _, metrics = make_check(
+            columns=["b", "a"], schema_baseline=base
+        ).run_check(ctx)
 
         assert metrics["evaluated_columns"] == ['"b"', '"a"']
 
@@ -951,16 +1026,18 @@ class TestRunCheck:
             }
         )
 
-        status, _, _, metrics = make_check(columns=["bad", "good"], schema_baseline=base).run_check(
-            ctx
-        )
+        status, _, _, metrics = make_check(
+            columns=["bad", "good"], schema_baseline=base
+        ).run_check(ctx)
 
         assert status is CheckStatus.ERROR
         assert metrics["evaluated_columns"] == ['"good"']
         assert metrics["columns_without_baseline"] == ["bad"]
         assert metrics["unevaluated_columns"] == {"bad": "runtime_mean_not_finite"}
 
-    def test_raises_configuration_error_when_no_columns_have_baseline_mean(self, con, make_check):
+    def test_raises_configuration_error_when_no_columns_have_baseline_mean(
+        self, con, make_check
+    ):
         create_view(con, "SELECT 10.0 AS a, 20.0 AS b")
         ctx = duckdb_ctx(con)
         base = _build_baseline(
@@ -970,10 +1047,14 @@ class TestRunCheck:
             }
         )
 
-        with pytest.raises(CheckConfigurationError, match="No configured columns have available"):
+        with pytest.raises(
+            CheckConfigurationError, match="No configured columns have available"
+        ):
             make_check(columns=["a", "b"], schema_baseline=base).run_check(ctx)
 
-    @pytest.mark.parametrize("bad_mean", ["not_a_number", float("nan"), float("inf"), True, [1.0]])
+    @pytest.mark.parametrize(
+        "bad_mean", ["not_a_number", float("nan"), float("inf"), True, [1.0]]
+    )
     def test_skips_invalid_baseline_mean_and_errors_when_none_remain(
         self, con, make_check, bad_mean
     ):
@@ -991,7 +1072,9 @@ class TestRunCheck:
             make_check(columns=["score"], schema_baseline=raw_base).run_check(ctx)
 
     def test_skips_all_null_column_and_errors_when_none_remain(self, con, make_check):
-        create_view(con, "SELECT * FROM (VALUES (NULL::DOUBLE), (NULL::DOUBLE)) AS t(score)")
+        create_view(
+            con, "SELECT * FROM (VALUES (NULL::DOUBLE), (NULL::DOUBLE)) AS t(score)"
+        )
         ctx = duckdb_ctx(con)
         raw_base = _RawBaseline(
             version=1,
@@ -1008,7 +1091,9 @@ class TestRunCheck:
         self, con, make_check
     ):
         # Baseline is fine here; it is the runtime column that has zero observations.
-        create_view(con, "SELECT * FROM (VALUES (NULL::DOUBLE), (NULL::DOUBLE)) AS t(score)")
+        create_view(
+            con, "SELECT * FROM (VALUES (NULL::DOUBLE), (NULL::DOUBLE)) AS t(score)"
+        )
         ctx = duckdb_ctx(con)
 
         # Baseline was validated up front, so this is a runtime/data condition.
@@ -1017,7 +1102,9 @@ class TestRunCheck:
         ):
             make_check(columns=["score"]).run_check(ctx)
 
-    def test_partial_nulls_evaluate_using_available_numeric_values(self, con, make_check):
+    def test_partial_nulls_evaluate_using_available_numeric_values(
+        self, con, make_check
+    ):
         create_view(
             con,
             "SELECT * FROM (VALUES (100.0), (100.0), (NULL::DOUBLE)) AS t(score)",
@@ -1044,7 +1131,9 @@ class TestRunCheck:
         with pytest.raises(CheckExecutionError) as exc:
             make_check(columns=["score"]).run_check(ctx)
 
-        assert str(exc.value) == ("Failed to retrieve runtime statistics for column 'score'.")
+        assert str(exc.value) == (
+            "Failed to retrieve runtime statistics for column 'score'."
+        )
         assert exc.value.__cause__ is not None
 
 
@@ -1056,7 +1145,9 @@ class TestRunCheckDriverContract:
 
     @staticmethod
     def _check(**kw: Any) -> NumericBaselineDriftCheck:
-        return NumericBaselineDriftCheck(columns=["score"], schema_baseline=_build_baseline(), **kw)
+        return NumericBaselineDriftCheck(
+            columns=["score"], schema_baseline=_build_baseline(), **kw
+        )
 
     def test_missing_baseline_is_rejected_before_any_sql_runs(self):
         ctx, con = _scripted_ctx()
@@ -1094,7 +1185,9 @@ class TestRunCheckDriverContract:
             }
         )
         ctx, con = _scripted_ctx((4,), (100.0, 4))
-        check = NumericBaselineDriftCheck(columns=["unprofiled", "known"], schema_baseline=base)
+        check = NumericBaselineDriftCheck(
+            columns=["unprofiled", "known"], schema_baseline=base
+        )
 
         _, _, _, metrics = check.run_check(ctx)
 
@@ -1162,7 +1255,9 @@ class TestRunCheckDriverContract:
         with pytest.raises(CheckExecutionError) as exc:
             self._check().run_check(ctx)
 
-        assert str(exc.value) == ("Unable to retrieve runtime statistics for column 'score'.")
+        assert str(exc.value) == (
+            "Unable to retrieve runtime statistics for column 'score'."
+        )
 
     @pytest.mark.parametrize(
         "count",
@@ -1222,7 +1317,9 @@ class TestRunCheckDriverContract:
             }
         )
         ctx, _ = _scripted_ctx((5,), (None, 0), (100.0, 5))
-        check = NumericBaselineDriftCheck(columns=["empty", "good"], schema_baseline=base)
+        check = NumericBaselineDriftCheck(
+            columns=["empty", "good"], schema_baseline=base
+        )
 
         _, _, _, metrics = check.run_check(ctx)
 
@@ -1245,7 +1342,9 @@ class TestRunCheckDriverContract:
         with pytest.raises(CheckExecutionError) as exc:
             self._check().run_check(ctx)
 
-        assert str(exc.value) == ("Failed to retrieve runtime statistics for column 'score'.")
+        assert str(exc.value) == (
+            "Failed to retrieve runtime statistics for column 'score'."
+        )
         assert exc.value.__cause__ is boom
 
     def test_stats_execution_error_is_reraised_unwrapped(self):
@@ -1257,7 +1356,9 @@ class TestRunCheckDriverContract:
 
         assert exc.value is original
 
-    @pytest.mark.parametrize("value", [100, Decimal("100.000000")], ids=["int", "decimal"])
+    @pytest.mark.parametrize(
+        "value", [100, Decimal("100.000000")], ids=["int", "decimal"]
+    )
     def test_observed_exact_numeric_mean_is_coerced_to_float(self, value):
         ctx, _ = _scripted_ctx((2,), (value, 2))
 
@@ -1317,7 +1418,9 @@ class TestEvaluateOutcomes:
         assert result.metrics["drifted_column_count"] == 1
         assert result.metrics["drift_events"][0]["column_name"] == "score"
 
-    def test_unprofiled_required_column_makes_evaluation_incomplete(self, con, make_check):
+    def test_unprofiled_required_column_makes_evaluation_incomplete(
+        self, con, make_check
+    ):
         create_view(con, "SELECT 100.0 AS known_col, 1.0 AS unprofiled_col")
         ctx = duckdb_ctx(con)
         base = _build_baseline(
@@ -1326,18 +1429,22 @@ class TestEvaluateOutcomes:
                 "unprofiled_col": ("DOUBLE", {}),
             }
         )
-        result = make_check(columns=["known_col", "unprofiled_col"], schema_baseline=base).evaluate(
-            ctx
-        )
+        result = make_check(
+            columns=["known_col", "unprofiled_col"], schema_baseline=base
+        ).evaluate(ctx)
 
-        assert_check_outcome(result, status=CheckStatus.ERROR, reason_code=ReasonCode.ENGINE_ERROR)
+        assert_check_outcome(
+            result, status=CheckStatus.ERROR, reason_code=ReasonCode.ENGINE_ERROR
+        )
         assert result.metrics["columns_without_baseline"] == ["unprofiled_col"]
         assert result.metrics["skipped_column_count"] == 1
         assert result.metrics["unevaluated_columns"] == {
             "unprofiled_col": "baseline_mean_unavailable"
         }
 
-    def test_all_null_required_column_identifies_incomplete_coverage(self, con, make_check):
+    def test_all_null_required_column_identifies_incomplete_coverage(
+        self, con, make_check
+    ):
         create_view(con, "SELECT NULL::DOUBLE AS score")
         ctx = duckdb_ctx(con)
 
@@ -1360,7 +1467,9 @@ class TestEvaluateOutcomes:
         )
         assert result.metrics["failed_stage"] == "pre_check"
 
-    def test_invalid_threshold_maps_to_error_configuration_invalid(self, con, make_check):
+    def test_invalid_threshold_maps_to_error_configuration_invalid(
+        self, con, make_check
+    ):
         create_view(con, "SELECT 100.0 AS score")
         ctx = duckdb_ctx(con)
         result = make_check(columns=["score"], threshold=-1.0).evaluate(ctx)
@@ -1372,7 +1481,9 @@ class TestEvaluateOutcomes:
         )
         assert result.metrics["failed_stage"] == "pre_check"
 
-    def test_missing_baseline_maps_to_error_configuration_invalid(self, con, make_check):
+    def test_missing_baseline_maps_to_error_configuration_invalid(
+        self, con, make_check
+    ):
         create_view(con, "SELECT 100.0 AS score")
         ctx = duckdb_ctx(con)
         check = make_check(columns=["score"])
@@ -1386,7 +1497,9 @@ class TestEvaluateOutcomes:
         )
         assert result.metrics["failed_stage"] == "pre_check"
 
-    def test_no_usable_baseline_stats_maps_to_error_configuration_invalid(self, con, make_check):
+    def test_no_usable_baseline_stats_maps_to_error_configuration_invalid(
+        self, con, make_check
+    ):
         create_view(con, "SELECT 100.0 AS score")
         ctx = duckdb_ctx(con)
         base = _build_baseline(columns_spec={"score": ("DOUBLE", {})})
@@ -1415,7 +1528,9 @@ class TestEvaluateOutcomes:
         )
 
     def test_all_null_runtime_column_maps_to_error_engine_error(self, con, make_check):
-        create_view(con, "SELECT * FROM (VALUES (NULL::DOUBLE), (NULL::DOUBLE)) AS t(score)")
+        create_view(
+            con, "SELECT * FROM (VALUES (NULL::DOUBLE), (NULL::DOUBLE)) AS t(score)"
+        )
         ctx = duckdb_ctx(con)
         result = make_check(columns=["score"]).evaluate(ctx)
 
@@ -1451,7 +1566,9 @@ class TestEvaluateOutcomes:
         )
         assert result.metrics["failed_stage"] == "run_check"
 
-    def test_telemetry_timings_json_roundtrip_and_no_reserved_key_collision(self, con, make_check):
+    def test_telemetry_timings_json_roundtrip_and_no_reserved_key_collision(
+        self, con, make_check
+    ):
         create_view(con, "SELECT * FROM (VALUES (100.0), (105.0)) AS t(score)")
         ctx = duckdb_ctx(con)
         check = make_check(columns=["score"])
@@ -1468,7 +1585,9 @@ class TestEvaluateOutcomes:
         }
         assert CheckResult.model_validate_json(result.model_dump_json()) == result
 
-    def test_failed_result_with_none_relative_drift_roundtrips_through_json(self, con, make_check):
+    def test_failed_result_with_none_relative_drift_roundtrips_through_json(
+        self, con, make_check
+    ):
         # Zero-baseline drift carries relative_drift=None; it must survive serialisation.
         create_view(con, "SELECT 5.0 AS score")
         ctx = duckdb_ctx(con)
@@ -1489,20 +1608,26 @@ class TestEvaluateOutcomes:
         result = NumericBaselineDriftCheck(
             severity=sev,
             columns=["score"],
-            schema_baseline=_build_baseline(columns_spec={"score": ("DOUBLE", {"mean": 100.0})}),
+            schema_baseline=_build_baseline(
+                columns_spec={"score": ("DOUBLE", {"mean": 100.0})}
+            ),
             threshold=0.15,
         ).evaluate(ctx)
 
         blocking = sev is Severity.CRITICAL
         assert result.is_blocking is blocking
-        assert derive_exit_code([result]) is (ExitCode.CHECKS_FAILED if blocking else ExitCode.OK)
+        assert derive_exit_code([result]) is (
+            ExitCode.CHECKS_FAILED if blocking else ExitCode.OK
+        )
 
 
 # ============================================================================
 #   Real DuckDB integration
 # ============================================================================
 class TestAgainstRealDuckDB:
-    def test_csv_fixture_confidence_score_drift_evaluation(self, con, sample_csv_path, make_check):
+    def test_csv_fixture_confidence_score_drift_evaluation(
+        self, con, sample_csv_path, make_check
+    ):
         create_view(
             con,
             f"SELECT * FROM read_csv_auto('{sample_csv_path.as_posix()}')",
@@ -1510,7 +1635,9 @@ class TestAgainstRealDuckDB:
         )
         ctx = build_runtime_context(con, DIALECT_VIEW_NAMES["duckdb"], dialect="duckdb")
 
-        base_ok = _build_baseline(columns_spec={"confidence_score": ("DOUBLE", {"mean": 0.90})})
+        base_ok = _build_baseline(
+            columns_spec={"confidence_score": ("DOUBLE", {"mean": 0.90})}
+        )
         ok_res = make_check(
             columns=["confidence_score"],
             schema_baseline=base_ok,
@@ -1559,6 +1686,6 @@ class TestAgainstRealDuckDB:
         )
         assert result.metrics["evaluated_column_count"] == 2
         assert list(result.metrics["drifted_columns"]) == ['"shifted"']
-        assert result.metrics["drifted_columns"]['"shifted"']["relative_drift"] == pytest.approx(
-            0.5
-        )
+        assert result.metrics["drifted_columns"]['"shifted"'][
+            "relative_drift"
+        ] == pytest.approx(0.5)

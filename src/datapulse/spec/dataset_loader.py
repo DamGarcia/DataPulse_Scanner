@@ -103,7 +103,10 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
             )
         duckdb_module = sys.modules.get("duckdb")
         if (
-            (duckdb_module is not None and isinstance(con, duckdb_module.DuckDBPyConnection))
+            (
+                duckdb_module is not None
+                and isinstance(con, duckdb_module.DuckDBPyConnection)
+            )
             or con is None
             or not hasattr(con, "execute")
         ):
@@ -115,7 +118,9 @@ class DatabricksDatasetLoader(BaseDatasetLoader):
         source.register_view(con, view_name)
 
 
-class DatasetLoaderRegistry(BaseRegistry[type[BaseDatasetSpec], Callable[..., BaseDatasetLoader]]):
+class DatasetLoaderRegistry(
+    BaseRegistry[type[BaseDatasetSpec], Callable[..., BaseDatasetLoader]]
+):
     """Maps specs to trusted loader factories; DuckDB factories enforce source policy."""
 
     def __init__(self, *, register_placeholders: bool = True) -> None:
@@ -127,9 +132,13 @@ class DatasetLoaderRegistry(BaseRegistry[type[BaseDatasetSpec], Callable[..., Ba
         """Register each known dataset specification with its dedicated loader."""
         self.register(CsvDatasetSpec, CsvDatasetLoader, allow_override=True)
         self.register(DuckDBDatasetSpec, DuckDBDatasetLoader, allow_override=True)
-        self.register(DatabricksDatasetSpec, DatabricksDatasetLoader, allow_override=True)
+        self.register(
+            DatabricksDatasetSpec, DatabricksDatasetLoader, allow_override=True
+        )
 
-    def get_loader(self, spec: BaseDatasetSpec, **loader_kwargs: Any) -> BaseDatasetLoader:
+    def get_loader(
+        self, spec: BaseDatasetSpec, **loader_kwargs: Any
+    ) -> BaseDatasetLoader:
         """Resolve and instantiate the most specific registered loader factory."""
         for cls in type(spec).__mro__:
             if cls in self._registry:

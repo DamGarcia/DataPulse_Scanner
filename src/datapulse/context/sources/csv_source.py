@@ -38,7 +38,9 @@ def _render_filter(filter_spec: CsvFilter) -> str:
         strict_naming=False,
     )
     expression = (
-        f"LOWER(TRIM(CAST({column} AS VARCHAR)))" if filter_spec.case_insensitive else column
+        f"LOWER(TRIM(CAST({column} AS VARCHAR)))"
+        if filter_spec.case_insensitive
+        else column
     )
     if filter_spec.operator == "IS NOT NULL":
         return f"{column} IS NOT NULL"
@@ -91,7 +93,9 @@ class CsvDatasetSource(DatasetSource):
     def from_spec(cls, spec: BaseDatasetSpec, **kwargs: Any) -> Self:
         """Construct a CsvDatasetSource from a validated CsvDatasetSpec."""
         if not isinstance(spec, CsvDatasetSpec):
-            raise TypeError(f"{cls.__name__} expects CsvDatasetSpec, got {type(spec).__name__}.")
+            raise TypeError(
+                f"{cls.__name__} expects CsvDatasetSpec, got {type(spec).__name__}."
+            )
 
         header_value: bool | int | None
         if spec.header is None:
@@ -190,7 +194,8 @@ class CsvDatasetSource(DatasetSource):
                     "omit `columns` (None) to select all columns."
                 )
             projection = ", ".join(
-                quote_identifier(col, kind="column", strict_naming=False) for col in self.columns
+                quote_identifier(col, kind="column", strict_naming=False)
+                for col in self.columns
             )
         else:
             projection = "*"

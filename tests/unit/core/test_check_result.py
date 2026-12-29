@@ -367,7 +367,9 @@ class TestCheckResultReasonValidation:
         assert set(ALLOWED_REASONS) == set(CheckStatus)
 
     def test_allowed_reasons_are_frozen_sets(self) -> None:
-        assert all(isinstance(reasons, frozenset) for reasons in ALLOWED_REASONS.values())
+        assert all(
+            isinstance(reasons, frozenset) for reasons in ALLOWED_REASONS.values()
+        )
 
 
 # ===========================================================================

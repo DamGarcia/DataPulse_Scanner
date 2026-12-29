@@ -127,7 +127,9 @@ class NormalizationClusterCheck(BaseCheck):
                     field_name="max_distinct_threshold",
                 )
                 if self.max_distinct_threshold < 2:
-                    raise ValueError("max_distinct_threshold must be an integer greater than 1.")
+                    raise ValueError(
+                        "max_distinct_threshold must be an integer greater than 1."
+                    )
             except (TypeError, ValueError) as exc:
                 self.logger.error(NormalizationClusterEvent.CONFIGURATION_INVALID.value)
                 raise CheckConfigurationError(str(exc)) from exc
@@ -148,7 +150,9 @@ class NormalizationClusterCheck(BaseCheck):
             or not (0.0 <= float(self.min_similarity_ratio) <= 1.0)
         ):
             self.logger.error(NormalizationClusterEvent.CONFIGURATION_INVALID.value)
-            raise CheckConfigurationError("min_similarity_ratio must be between 0.0 and 1.0.")
+            raise CheckConfigurationError(
+                "min_similarity_ratio must be between 0.0 and 1.0."
+            )
 
     @classmethod
     def from_spec(
@@ -188,7 +192,9 @@ class NormalizationClusterCheck(BaseCheck):
     def _selected_columns(
         self, context: QualityGateExecutionContext, available_columns: Collection[str]
     ) -> tuple[str, ...]:
-        configured = self.columns if self.columns is not None else sorted(available_columns)
+        configured = (
+            self.columns if self.columns is not None else sorted(available_columns)
+        )
         excluded = CLUSTER_EXCLUDE_FIELDS | set(self.exclude_columns)
         selected = tuple(column for column in configured if column not in excluded)
         if not selected:
@@ -273,7 +279,10 @@ class NormalizationClusterCheck(BaseCheck):
 
             value_counts[string_value] = value_counts.get(string_value, 0) + raw_cnt
 
-        if self.max_distinct_threshold is not None and len(rows) > self.max_distinct_threshold:
+        if (
+            self.max_distinct_threshold is not None
+            and len(rows) > self.max_distinct_threshold
+        ):
             raise CheckExecutionError(
                 f"Column '{column}' distinct count exceeds "
                 f"max_distinct_threshold ({self.max_distinct_threshold})."
@@ -293,7 +302,9 @@ class NormalizationClusterCheck(BaseCheck):
                 skipped_empty_keys += 1
                 continue
 
-            normalized_values_by_key[normalized_key].append({"value": value, "count": count})
+            normalized_values_by_key[normalized_key].append(
+                {"value": value, "count": count}
+            )
 
         detected_clusters: list[dict[str, Any]] = []
         all_offending_values: list[dict[str, Any]] = []
@@ -439,7 +450,8 @@ class NormalizationClusterCheck(BaseCheck):
             "columns_skipped": {
                 column: (
                     "excluded_by_check_policy"
-                    if column in CLUSTER_EXCLUDE_FIELDS or column in self.exclude_columns
+                    if column in CLUSTER_EXCLUDE_FIELDS
+                    or column in self.exclude_columns
                     else "column_not_found"
                 )
                 for column in self.columns or ()
@@ -480,7 +492,9 @@ class NormalizationClusterCheck(BaseCheck):
                 ClusterLogField.CLUSTER_COUNT.value: cluster_count,
                 ClusterLogField.DURATION_MS.value: duration_ms,
                 ClusterLogField.SKIPPED_EMPTY_KEYS.value: total_skipped_empty,
-                ClusterLogField.SKIPPED_OVERSIZED_VALUES.value: (total_skipped_oversized),
+                ClusterLogField.SKIPPED_OVERSIZED_VALUES.value: (
+                    total_skipped_oversized
+                ),
             },
         )
 

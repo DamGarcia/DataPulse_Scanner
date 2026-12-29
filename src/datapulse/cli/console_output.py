@@ -15,7 +15,9 @@ def safe_console_print(console: Console, *objects: object, **kwargs: Any) -> Non
         if fallback is None:
             return
         try:
-            fallback.write(f"DataPulse CLI output failed ({type(exc).__name__}): {exc}\n")
+            fallback.write(
+                f"DataPulse CLI output failed ({type(exc).__name__}): {exc}\n"
+            )
             fallback.flush()
         except Exception:
             # No writable diagnostic stream remains; keep the command's exit contract.

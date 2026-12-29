@@ -180,7 +180,10 @@ def test_databricks_sql_cast_and_date_expressions(
     """Databricks SQL helpers emit ``STRING`` casts and ``try_to_date(..., 'MM/dd/yyyy')``."""
     ctx = spark_harness.build_context()
     assert ctx.sql_cast_string("raw_col") == "CAST(raw_col AS STRING)"
-    assert ctx.sql_valid_mdy_date("date_col") == "try_to_date(date_col, 'dd/MM/yyyy') IS NOT NULL"
+    assert (
+        ctx.sql_valid_mdy_date("date_col")
+        == "try_to_date(date_col, 'dd/MM/yyyy') IS NOT NULL"
+    )
 
 
 @pytest.mark.parametrize(

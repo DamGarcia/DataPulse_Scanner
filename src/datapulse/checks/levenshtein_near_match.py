@@ -62,7 +62,9 @@ def lev_distance(left: str, right: str) -> int:
         for right_index, right_char in enumerate(right, start=1):
             insertion_cost = current_row[right_index - 1] + 1
             deletion_cost = previous_row[right_index] + 1
-            substitution_cost = previous_row[right_index - 1] + (left_char != right_char)
+            substitution_cost = previous_row[right_index - 1] + (
+                left_char != right_char
+            )
             current_row.append(min(insertion_cost, deletion_cost, substitution_cost))
         previous_row = current_row
 
@@ -78,7 +80,9 @@ def _lev_distance_with_limit(left: str, right: str, limit: int) -> int | None:
 
     right_length = len(right)
     beyond_limit = limit + 1
-    previous_row = [index if index <= limit else beyond_limit for index in range(right_length + 1)]
+    previous_row = [
+        index if index <= limit else beyond_limit for index in range(right_length + 1)
+    ]
 
     for left_index, left_char in enumerate(left, start=1):
         current_row = [beyond_limit] * (right_length + 1)
@@ -93,7 +97,9 @@ def _lev_distance_with_limit(left: str, right: str, limit: int) -> int | None:
             substitution_cost = previous_row[right_index - 1] + (
                 left_char != right[right_index - 1]
             )
-            current_row[right_index] = min(insertion_cost, deletion_cost, substitution_cost)
+            current_row[right_index] = min(
+                insertion_cost, deletion_cost, substitution_cost
+            )
         previous_row = current_row
 
     distance = previous_row[-1]
@@ -187,7 +193,9 @@ class LevenshteinNearMatchCheck(BaseCheck):
             or not (0.0 <= float(self.max_pct_difference) <= 100.0)
         ):
             self._log_configuration_error("max_pct_difference", self.max_pct_difference)
-            raise CheckConfigurationError("max_pct_difference must be between 0.0 and 100.0.")
+            raise CheckConfigurationError(
+                "max_pct_difference must be between 0.0 and 100.0."
+            )
 
         try:
             validate_non_negative_int(
@@ -195,12 +203,18 @@ class LevenshteinNearMatchCheck(BaseCheck):
                 field_name="max_distinct_threshold",
             )
         except ValueError as exc:
-            self._log_configuration_error("max_distinct_threshold", self.max_distinct_threshold)
+            self._log_configuration_error(
+                "max_distinct_threshold", self.max_distinct_threshold
+            )
             raise CheckConfigurationError(str(exc)) from exc
 
         if self.max_distinct_threshold < 2:
-            self._log_configuration_error("max_distinct_threshold", self.max_distinct_threshold)
-            raise CheckConfigurationError("max_distinct_threshold must be greater than 1.")
+            self._log_configuration_error(
+                "max_distinct_threshold", self.max_distinct_threshold
+            )
+            raise CheckConfigurationError(
+                "max_distinct_threshold must be greater than 1."
+            )
 
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
@@ -242,7 +256,9 @@ class LevenshteinNearMatchCheck(BaseCheck):
         context.format_relation()
 
         available_columns = context.get_table_columns()
-        columns_to_check, skipped_columns = self._configured_column_state(available_columns)
+        columns_to_check, skipped_columns = self._configured_column_state(
+            available_columns
+        )
         for column, reason in skipped_columns.items():
             if reason == "column_not_found":
                 self.logger.warning(
@@ -254,7 +270,8 @@ class LevenshteinNearMatchCheck(BaseCheck):
             tuple(
                 column
                 for column in self.columns or ()
-                if column not in LEV_EXCLUDE_FIELDS and column not in self.exclude_columns
+                if column not in LEV_EXCLUDE_FIELDS
+                and column not in self.exclude_columns
             ),
             available_columns=available_columns,
         )
@@ -268,7 +285,9 @@ class LevenshteinNearMatchCheck(BaseCheck):
         self._validate_configuration(quote_char=quote_char)
         relation_sql = context.format_relation()
         available_columns = context.get_table_columns()
-        columns_to_check, skipped_columns = self._configured_column_state(available_columns)
+        columns_to_check, skipped_columns = self._configured_column_state(
+            available_columns
+        )
         if not columns_to_check:
             raise CheckValidationError(
                 "No configured Levenshtein columns are available for evaluation."
@@ -298,7 +317,9 @@ class LevenshteinNearMatchCheck(BaseCheck):
         distinct_value_count = 0
 
         for column in columns_to_check:
-            column_sql = quote_column(column, strict_naming=False, quote_char=quote_char)
+            column_sql = quote_column(
+                column, strict_naming=False, quote_char=quote_char
+            )
             normalized_value = f"TRIM(CAST({column_sql} AS {cast_type}))"
             query = (
                 f"SELECT {normalized_value} AS val, COUNT(*) AS cnt "
@@ -360,7 +381,9 @@ class LevenshteinNearMatchCheck(BaseCheck):
                         continue
 
                     comparisons_performed += 1
-                    distance = _lev_distance_with_limit(value_a, value_b, self.max_distance)
+                    distance = _lev_distance_with_limit(
+                        value_a, value_b, self.max_distance
+                    )
                     if distance is None:
                         continue
 
@@ -402,13 +425,21 @@ class LevenshteinNearMatchCheck(BaseCheck):
             }
 
         violation_ratio = (
-            len(violating_values) / distinct_value_count if distinct_value_count else 0.0
+            len(violating_values) / distinct_value_count
+            if distinct_value_count
+            else 0.0
         )
         reported_pairs = all_pairs[: self.MAX_REPORTED_PAIRS]
         if "request_id" in available_columns:
-            request_id_sql = quote_column("request_id", strict_naming=False, quote_char=quote_char)
-            for pair, (column, value_a, value_b) in zip(reported_pairs, raw_pair_values):
-                column_sql = quote_column(column, strict_naming=False, quote_char=quote_char)
+            request_id_sql = quote_column(
+                "request_id", strict_naming=False, quote_char=quote_char
+            )
+            for pair, (column, value_a, value_b) in zip(
+                reported_pairs, raw_pair_values
+            ):
+                column_sql = quote_column(
+                    column, strict_naming=False, quote_char=quote_char
+                )
                 normalized_value = f"TRIM(CAST({column_sql} AS {cast_type}))"
                 query = (
                     f"SELECT DISTINCT CAST({request_id_sql} AS {cast_type}) AS rid "
@@ -426,7 +457,9 @@ class LevenshteinNearMatchCheck(BaseCheck):
                         f"near-match pair in column '{column}'."
                     ) from exc
                 pair["request_ids"] = sorted(
-                    sanitize_text(str(row[0])) for row in request_rows if row and row[0] is not None
+                    sanitize_text(str(row[0]))
+                    for row in request_rows
+                    if row and row[0] is not None
                 )
 
         self.logger.info(
@@ -470,7 +503,9 @@ class LevenshteinNearMatchCheck(BaseCheck):
             )
 
         skipped_summary = (
-            f" {len(skipped_columns)} column(s) were skipped." if skipped_columns else ""
+            f" {len(skipped_columns)} column(s) were skipped."
+            if skipped_columns
+            else ""
         )
         return (
             CheckStatus.PASSED,

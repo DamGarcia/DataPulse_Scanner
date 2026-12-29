@@ -76,8 +76,12 @@ class MockConnection:
     ) -> None:
         """Initialize the connection test double and its canned result sets."""
         self.result = result
-        self.describe_rows = describe_rows if describe_rows is not None else [("id", "BIGINT")]
-        self.rows = rows if rows is not None else ([result] if result is not None else [])
+        self.describe_rows = (
+            describe_rows if describe_rows is not None else [("id", "BIGINT")]
+        )
+        self.rows = (
+            rows if rows is not None else ([result] if result is not None else [])
+        )
         self.error = error
         self.run_error = run_error
         self.executed_queries: list[str] = []
@@ -140,7 +144,9 @@ class MockConnection:
 class _FakeSparkDataFrame:
     """Minimal slice of a PySpark DataFrame used by `_SparkCursorProxy`."""
 
-    def __init__(self, rows: list[tuple[Any, ...]], columns: list[str] | None = None) -> None:
+    def __init__(
+        self, rows: list[tuple[Any, ...]], columns: list[str] | None = None
+    ) -> None:
         """Initialize the fake frame with rows and optional column names."""
         self._rows = rows
         self._columns = columns
@@ -177,7 +183,9 @@ class FakeSparkSession:
         self.executed_queries.append(query)
         if _is_describe(query):
             return _FakeSparkDataFrame(list(self._describe_rows))
-        return _FakeSparkDataFrame([tuple(self._aggregate.values())], list(self._aggregate))
+        return _FakeSparkDataFrame(
+            [tuple(self._aggregate.values())], list(self._aggregate)
+        )
 
 
 def create_view(con: Any, select_sql: str, view_name: str = "target_view") -> None:

@@ -109,7 +109,8 @@ class SuiteRunCoordinator:
         writer = ReportWriter(json_reports_dir)
         run_id_str = str(run.run_id)
         written = [
-            writer.write_check_status(result, suite_run_id=run_id_str) for result in run.results
+            writer.write_check_status(result, suite_run_id=run_id_str)
+            for result in run.results
         ]
         return tuple(written)
 

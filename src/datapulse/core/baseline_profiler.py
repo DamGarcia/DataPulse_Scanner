@@ -47,7 +47,9 @@ def _kind(dtype: str) -> str:
     return "other"  # nested/blob/etc.: null rate only
 
 
-def _stat_expressions(kind: str, col: str, dialect: EngineDialect = "duckdb") -> dict[str, str]:
+def _stat_expressions(
+    kind: str, col: str, dialect: EngineDialect = "duckdb"
+) -> dict[str, str]:
     """SQL aggregate per statistic. `col` must already be quoted for `dialect`."""
     exprs = {"null_count": f"COUNT(*) - COUNT({col})"}
     if kind == "other":
@@ -76,7 +78,10 @@ def _stat_expressions(kind: str, col: str, dialect: EngineDialect = "duckdb") ->
         exprs["true_rate"] = f"AVG(CAST({col} AS INTEGER))"
     elif kind == "temporal":
         epoch = "unix_timestamp" if dialect == "databricks" else "epoch"
-        exprs |= {"min_epoch": f"MIN({epoch}({col}))", "max_epoch": f"MAX({epoch}({col}))"}
+        exprs |= {
+            "min_epoch": f"MIN({epoch}({col}))",
+            "max_epoch": f"MAX({epoch}({col}))",
+        }
     return exprs
 
 
@@ -109,7 +114,9 @@ def build_first_run_baseline(
     column_types = context.get_column_types()
 
     if not column_types:
-        raise CheckExecutionError("Cannot create a baseline from a dataset with no columns.")
+        raise CheckExecutionError(
+            "Cannot create a baseline from a dataset with no columns."
+        )
 
     quote_char = quote_char_for_dialect(context.dialect)
     plan: list[tuple[str, str, dict[str, str]]] = [

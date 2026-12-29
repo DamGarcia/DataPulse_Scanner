@@ -49,11 +49,15 @@ from datapulse.spec.specifications import (
 
 
 class _SpyLoader(BaseDatasetLoader):
-    def __init__(self, fn: Callable[[Any, duckdb.DuckDBPyConnection, str], None]) -> None:
+    def __init__(
+        self, fn: Callable[[Any, duckdb.DuckDBPyConnection, str], None]
+    ) -> None:
         super().__init__()
         self._fn = fn
 
-    def register_view(self, spec: Any, con: duckdb.DuckDBPyConnection, view_name: str) -> None:
+    def register_view(
+        self, spec: Any, con: duckdb.DuckDBPyConnection, view_name: str
+    ) -> None:
         self._fn(spec, con, view_name)
 
 
@@ -248,7 +252,9 @@ def test_databricks_missing_columns_do_not_execute_check_query() -> None:
             name="data", catalog="main", schema="quality", table_name="records"
         ),
         checks=(
-            NotNullCheckSpec(name="required", type="not_null", columns=("missing_a", "missing_b")),
+            NotNullCheckSpec(
+                name="required", type="not_null", columns=("missing_a", "missing_b")
+            ),
         ),
     )
     run = CheckExecutionEngine(
@@ -264,7 +270,9 @@ def test_databricks_missing_columns_do_not_execute_check_query() -> None:
         "missing_b",
     ]
     assert run.results[0].metrics["error_details"]["available_columns"] == ["id"]
-    assert not any(query.lstrip().upper().startswith("SELECT COUNT") for query in queries)
+    assert not any(
+        query.lstrip().upper().startswith("SELECT COUNT") for query in queries
+    )
 
 
 def test_existing_suite_preserves_its_audit_fingerprint() -> None:
@@ -277,16 +285,24 @@ def test_existing_suite_preserves_its_audit_fingerprint() -> None:
         checks=(NotNullCheckSpec(name="required", type="not_null", columns=("name",)),),
     )
 
-    run = CheckExecutionEngine(loader_registry=_registry_with_loader(register_view)).execute_suite(suite)
+    run = CheckExecutionEngine(
+        loader_registry=_registry_with_loader(register_view)
+    ).execute_suite(suite)
 
-    assert run.spec_sha256 == "95f70b21d898d0319e3b50abaaf1abf3220918d7d01a4fb12081781ff26146ec"
+    assert (
+        run.spec_sha256
+        == "95f70b21d898d0319e3b50abaaf1abf3220918d7d01a4fb12081781ff26146ec"
+    )
 
     changed_suite = SuiteSpec(
         name="hash_compatibility",
         dataset=suite.dataset,
         checks=(
             NotNullCheckSpec(
-                name="required", type="not_null", columns=("name",), exclude_columns=("other",)
+                name="required",
+                type="not_null",
+                columns=("name",),
+                exclude_columns=("other",),
             ),
         ),
     )
@@ -323,14 +339,17 @@ def test_plugin_column_selection_changes_legacy_audit_fingerprint() -> None:
     selected = SuiteSpec(
         name="plugin_hash",
         dataset=dataset,
-        checks=(PluginCheckSpec(name="custom", type="custom_plugin", columns=("name",)),),
+        checks=(
+            PluginCheckSpec(name="custom", type="custom_plugin", columns=("name",)),
+        ),
     )
 
     legacy_run = engine.execute_suite(legacy)
     selected_run = engine.execute_suite(selected)
 
     assert (
-        legacy_run.spec_sha256 == "a5738e2e0012de5f7e0472c04977112463f2cfb2caca8c827aca1e445b38609b"
+        legacy_run.spec_sha256
+        == "a5738e2e0012de5f7e0472c04977112463f2cfb2caca8c827aca1e445b38609b"
     )
     assert selected_run.spec_sha256 != legacy_run.spec_sha256
 
@@ -499,7 +518,9 @@ class TestDuckDBConnectionAndRegistryIntegration:
     ) -> None:
         db_path = tmp_path / "DuckDB_TestDB.db"
         with duckdb.connect(str(db_path)) as con:
-            con.execute("CREATE TABLE stability_results (dedup_key VARCHAR, vendor VARCHAR)")
+            con.execute(
+                "CREATE TABLE stability_results (dedup_key VARCHAR, vendor VARCHAR)"
+            )
             con.execute("INSERT INTO stability_results VALUES ('key-1', 'Example')")
 
         loader_registry = DatasetLoaderRegistry()
@@ -550,8 +571,18 @@ class TestDuckDBConnectionAndRegistryIntegration:
         ("catalog", "table", "baseline_status", "baseline_reason"),
         [
             ("DuckDB_TestDB", "stability_results", CheckStatus.PASSED, None),
-            ("OtherCatalog", "stability_results", CheckStatus.ERROR, ReasonCode.DATASET_NOT_FOUND),
-            ("DuckDB_TestDB", "missing_results", CheckStatus.ERROR, ReasonCode.DATASET_NOT_FOUND),
+            (
+                "OtherCatalog",
+                "stability_results",
+                CheckStatus.ERROR,
+                ReasonCode.DATASET_NOT_FOUND,
+            ),
+            (
+                "DuckDB_TestDB",
+                "missing_results",
+                CheckStatus.ERROR,
+                ReasonCode.DATASET_NOT_FOUND,
+            ),
         ],
     )
     def test_external_duckdb_qualified_baseline_is_scanned(
@@ -665,7 +696,9 @@ class TestDuckDBConnectionAndRegistryIntegration:
         engine = CheckExecutionEngine(loader_registry=loader_reg)
         suite = _make_suite()
 
-        con, _ = engine._open_initialized_connection(suite, suite.dataset, "view_int_ds")
+        con, _ = engine._open_initialized_connection(
+            suite, suite.dataset, "view_int_ds"
+        )
         try:
             assert con.execute("SELECT id FROM view_int_ds").fetchone() == (42,)
         finally:
@@ -685,14 +718,20 @@ class TestDuckDBConnectionAndRegistryIntegration:
                 closed["flag"] = True
                 self._inner.close()
 
-        monkeypatch.setattr(duckdb, "connect", lambda *a, **kw: _ConnProxy(orig_connect(*a, **kw)))
+        monkeypatch.setattr(
+            duckdb, "connect", lambda *a, **kw: _ConnProxy(orig_connect(*a, **kw))
+        )
 
         def _fail(spec: Any, con: duckdb.DuckDBPyConnection, view: str) -> None:
             raise RuntimeError("loader failure")
 
-        failing_engine = CheckExecutionEngine(loader_registry=_registry_with_loader(_fail))
+        failing_engine = CheckExecutionEngine(
+            loader_registry=_registry_with_loader(_fail)
+        )
         with pytest.raises(RuntimeError, match="loader failure"):
-            failing_engine._open_initialized_connection(suite, suite.dataset, "view_err")
+            failing_engine._open_initialized_connection(
+                suite, suite.dataset, "view_err"
+            )
         assert closed["flag"] is True
 
 
@@ -765,7 +804,9 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
             def close(self) -> None:
                 self._inner.close()
 
-        monkeypatch.setattr(duckdb, "connect", lambda *a, **kw: _ConnSpy(real_connect(*a, **kw)))
+        monkeypatch.setattr(
+            duckdb, "connect", lambda *a, **kw: _ConnSpy(real_connect(*a, **kw))
+        )
 
         def _timeout_once(con: Any, op: Any, *, max_execution_seconds: float) -> Any:
             calls["n"] += 1
@@ -816,7 +857,9 @@ class TestCheckExecutionFailFastAndTimeoutIntegration:
                 closed["flag"] = True
                 self._inner.close()
 
-        monkeypatch.setattr(duckdb, "connect", lambda *a, **kw: _Conn(real_connect(*a, **kw)))
+        monkeypatch.setattr(
+            duckdb, "connect", lambda *a, **kw: _Conn(real_connect(*a, **kw))
+        )
 
         ledger = MagicMock()
         ledger.latest_baseline.side_effect = RuntimeError("ledger down")

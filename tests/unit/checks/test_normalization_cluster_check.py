@@ -786,7 +786,9 @@ class TestEvaluation:
         assert offending["value_a"] == "Acme, Inc."
         assert offending["value_b"] == "ACME Inc"
 
-    def test_drops_whole_cluster_when_any_pair_is_below_threshold(self, con, dataset_spec):
+    def test_drops_whole_cluster_when_any_pair_is_below_threshold(
+        self, con, dataset_spec
+    ):
         create_source_table(
             con,
             rows=[
@@ -809,7 +811,9 @@ class TestEvaluation:
         assert col_metrics["total_found"] == 0
         assert col_metrics["offending_values"] == []
 
-    def test_compares_every_pair_not_only_the_canonical_variant(self, con, dataset_spec):
+    def test_compares_every_pair_not_only_the_canonical_variant(
+        self, con, dataset_spec
+    ):
         canonical = "abcdefghijklmnopqrst"
         variant_a = "abcde----------fghijklmnopqrst"
         variant_b = "abcdefghijklmno----------pqrst"
@@ -831,7 +835,9 @@ class TestEvaluation:
         assert status is CheckStatus.PASSED
         assert metrics["per_column"]["company_name"]["cluster_count"] == 0
 
-    def test_caps_offending_values_per_column_and_sets_truncated_flag(self, con, dataset_spec):
+    def test_caps_offending_values_per_column_and_sets_truncated_flag(
+        self, con, dataset_spec
+    ):
         rows: list[tuple[Any, ...]] = []
         for idx in range(30):
             canonical = f"Vendor_{idx:02d}"
@@ -974,7 +980,9 @@ class TestEvaluation:
         with pytest.raises(CheckExecutionError):
             check.run_check(context)
 
-    def test_default_check_handles_more_than_two_thousand_distinct_values(self, con, dataset_spec):
+    def test_default_check_handles_more_than_two_thousand_distinct_values(
+        self, con, dataset_spec
+    ):
         create_source_table(
             con,
             rows=[(f"Vendor {index}",) for index in range(2_001)],
@@ -1062,8 +1070,14 @@ class TestStandardEventLogging:
 
         assert started_records
         assert completed_records
-        assert structured_field(started_records[0], ClusterLogField.COLUMN) == "company_name"
-        assert structured_field(completed_records[0], ClusterLogField.COLUMN) == "company_name"
+        assert (
+            structured_field(started_records[0], ClusterLogField.COLUMN)
+            == "company_name"
+        )
+        assert (
+            structured_field(completed_records[0], ClusterLogField.COLUMN)
+            == "company_name"
+        )
 
     def test_cluster_event_contains_structured_fields(
         self,
@@ -1184,7 +1198,9 @@ class TestStandardEventLogging:
 
         assert records
         assert any(
-            isinstance(structured_field(record, ClusterLogField.DURATION_MS), (int, float))
+            isinstance(
+                structured_field(record, ClusterLogField.DURATION_MS), (int, float)
+            )
             and structured_field(record, ClusterLogField.DURATION_MS) >= 0
             for record in records
         )
@@ -1241,7 +1257,8 @@ class TestStandardEventLogging:
         assert records
         assert any(
             structured_field(record, ClusterLogField.COLUMN) == "company_name"
-            and structured_field(record, ClusterLogField.ORIGINAL_LENGTH) == len(oversized_value)
+            and structured_field(record, ClusterLogField.ORIGINAL_LENGTH)
+            == len(oversized_value)
             for record in records
         )
 
@@ -1272,7 +1289,8 @@ class TestStandardEventLogging:
 
         assert records
         assert any(
-            structured_field(record, ClusterLogField.SKIPPED_EMPTY_KEYS) == 1 for record in records
+            structured_field(record, ClusterLogField.SKIPPED_EMPTY_KEYS) == 1
+            for record in records
         )
 
     def test_completion_event_contains_skipped_oversized_count(
@@ -1340,8 +1358,12 @@ class TestCheckLifecycle:
         assert result.status == CheckStatus.ERROR
         assert result.reason_code == ReasonCode.CONFIGURATION_INVALID
 
-    def test_missing_configured_columns_fail_with_available_schema(self, populated_context):
-        check = NormalizationClusterCheck(columns=("company_name", "missing_a", "missing_b"))
+    def test_missing_configured_columns_fail_with_available_schema(
+        self, populated_context
+    ):
+        check = NormalizationClusterCheck(
+            columns=("company_name", "missing_a", "missing_b")
+        )
 
         result = check.evaluate(populated_context)
 

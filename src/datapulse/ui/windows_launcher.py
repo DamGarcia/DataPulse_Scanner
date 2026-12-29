@@ -40,7 +40,9 @@ def create_desktop_app(config_directory: Path) -> FastAPI:
     return create_databricks_scanner_app(
         profile_path=profile,
         postgres_dsn=dsn,
-        request_id_column=os.environ.get("DATAPULSE_REQUEST_ID_COLUMN", DEFAULT_REQUEST_ID_COLUMN),
+        request_id_column=os.environ.get(
+            "DATAPULSE_REQUEST_ID_COLUMN", DEFAULT_REQUEST_ID_COLUMN
+        ),
         ledger_policy_path=policy,
     )
 
@@ -59,7 +61,9 @@ class DesktopLauncher:
         root.resizable(False, False)
         self.status = tk.StringVar(value="Starting scanner...")
         tk.Label(root, textvariable=self.status, padx=24, pady=16).pack()
-        self.open_button = tk.Button(root, text="Open Scanner", command=self.open_browser)
+        self.open_button = tk.Button(
+            root, text="Open Scanner", command=self.open_browser
+        )
         self.open_button.pack(pady=(0, 8))
         self.open_button.config(state=tk.DISABLED)
         tk.Button(root, text="Exit", command=self.stop).pack(pady=(0, 16))
@@ -91,7 +95,9 @@ class DesktopLauncher:
                 listener.bind(("127.0.0.1", 0))
                 listener.listen(128)
                 self.url = f"http://127.0.0.1:{listener.getsockname()[1]}"
-                self.server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
+                self.server = uvicorn.Server(
+                    uvicorn.Config(app, log_config=None, access_log=False)
+                )
                 if self.stopping.is_set():
                     return
                 self.server.run(sockets=[listener])
@@ -112,7 +118,9 @@ class DesktopLauncher:
     def _poll(self) -> None:
         if not self.errors.empty():
             error = self.errors.get()
-            messagebox.showerror("DataPulse Scanner", f"Unable to run scanner:\n{error}")
+            messagebox.showerror(
+                "DataPulse Scanner", f"Unable to run scanner:\n{error}"
+            )
             self.root.destroy()
             return
         if self.stopping.is_set():
@@ -127,7 +135,9 @@ class DesktopLauncher:
             self.open_button.config(state=tk.NORMAL)
             self.open_browser()
         elif not self.worker.is_alive():
-            messagebox.showerror("DataPulse Scanner", "The scanner service stopped unexpectedly.")
+            messagebox.showerror(
+                "DataPulse Scanner", "The scanner service stopped unexpectedly."
+            )
             self.root.destroy()
             return
         self.root.after(100, self._poll)
@@ -139,7 +149,9 @@ class DesktopLauncher:
             except webbrowser.Error:
                 opened = False
             if not opened:
-                messagebox.showinfo("DataPulse Scanner", f"Open this address:\n{self.url}")
+                messagebox.showinfo(
+                    "DataPulse Scanner", f"Open this address:\n{self.url}"
+                )
 
     def stop(self) -> None:
         self.stopping.set()
@@ -174,7 +186,9 @@ def verify_bundle() -> None:
     transport = TTransport.TMemoryBuffer()
     protocol = TBinaryProtocol.TBinaryProtocolAccelerated(transport)
     if protocol._fast_encode is None:
-        raise RuntimeError("The desktop bundle is missing the accelerated Thrift serializer.")
+        raise RuntimeError(
+            "The desktop bundle is missing the accelerated Thrift serializer."
+        )
     request = ttypes.TOpenSessionReq(
         client_protocol=ttypes.TProtocolVersion.HIVE_CLI_SERVICE_PROTOCOL_V1
     )

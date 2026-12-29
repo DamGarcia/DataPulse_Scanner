@@ -10,8 +10,8 @@ from urllib.request import urlopen
 import pytest
 from fastapi import FastAPI
 
-from datapulse.ui.fastapi_app import create_scanner_app
 from datapulse.ui import windows_launcher
+from datapulse.ui.fastapi_app import create_scanner_app
 
 
 def test_desktop_requires_approved_configuration(tmp_path: Path) -> None:
@@ -31,7 +31,9 @@ def test_main_uses_documents_for_user_configuration(
     monkeypatch.setattr(
         windows_launcher,
         "DesktopLauncher",
-        lambda _root, config_directory: received.update(config_directory=config_directory),
+        lambda _root, config_directory: received.update(
+            config_directory=config_directory
+        ),
     )
     monkeypatch.setattr(windows_launcher.Path, "home", lambda: tmp_path)
 
@@ -128,7 +130,9 @@ def test_desktop_starts_loopback_service_and_shuts_down(
     monkeypatch.setattr(windows_launcher.tk, "Button", Widget)
     monkeypatch.setattr(windows_launcher.tk, "StringVar", Widget)
     opened: list[str] = []
-    monkeypatch.setattr(windows_launcher.webbrowser, "open", lambda url: opened.append(url) or True)
+    monkeypatch.setattr(
+        windows_launcher.webbrowser, "open", lambda url: opened.append(url) or True
+    )
     launcher = windows_launcher.DesktopLauncher(Root(), tmp_path)  # type: ignore[arg-type]
     try:
         deadline = time.monotonic() + 10

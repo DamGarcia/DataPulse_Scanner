@@ -27,7 +27,9 @@ class SchemaRegressionCheck(BaseCheck):
     ) -> None:
         super().__init__(name=name, severity=severity)
         if schema_baseline is None:
-            raise ValueError(f"{self.__class__.__name__} requires a non-None 'schema_baseline'.")
+            raise ValueError(
+                f"{self.__class__.__name__} requires a non-None 'schema_baseline'."
+            )
         for column in schema_baseline.columns:
             validate_sql_identifier(column.name)
         self.schema_baseline = schema_baseline
@@ -45,7 +47,9 @@ class SchemaRegressionCheck(BaseCheck):
         )
         baseline = runtime_deps.get("schema_baseline")
         if baseline is None:
-            raise ValueError(f"{cls.__name__} requires 'schema_baseline' in runtime_deps.")
+            raise ValueError(
+                f"{cls.__name__} requires 'schema_baseline' in runtime_deps."
+            )
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -58,7 +62,9 @@ class SchemaRegressionCheck(BaseCheck):
         identifier = context.virtual_table_identifier
         try:
             if not isinstance(identifier, str) or not identifier.strip():
-                raise CheckConfigurationError("Dataset relation identifier cannot be empty.")
+                raise CheckConfigurationError(
+                    "Dataset relation identifier cannot be empty."
+                )
 
             parts = identifier.split(".")
             if context.dialect == "databricks":
@@ -103,8 +109,8 @@ class SchemaRegressionCheck(BaseCheck):
         baseline_columns: dict[str, str] = {}
         for column in self.schema_baseline.columns:
             validate_sql_identifier(column.name)
-            baseline_columns[self._normalize_column_name(column.name)] = normalize_dtype(
-                column.dtype
+            baseline_columns[self._normalize_column_name(column.name)] = (
+                normalize_dtype(column.dtype)
             )
 
         missing_columns, type_mismatches, added_columns = self._diff_schemas(
@@ -194,7 +200,9 @@ class SchemaRegressionCheck(BaseCheck):
                 metrics,
             )
 
-        reason = ReasonCode.COLUMN_MISSING if missing_columns else ReasonCode.SCHEMA_CHANGED
+        reason = (
+            ReasonCode.COLUMN_MISSING if missing_columns else ReasonCode.SCHEMA_CHANGED
+        )
         return (
             CheckStatus.FAILED,
             reason,
@@ -247,7 +255,9 @@ class SchemaRegressionCheck(BaseCheck):
                         "column": col_name,
                     },
                 )
-                raise ValueError(f"Duplicate column name detected in runtime schema: {col_name!r}")
+                raise ValueError(
+                    f"Duplicate column name detected in runtime schema: {col_name!r}"
+                )
             runtime_columns[col_name] = normalize_dtype(raw_dtype)
 
         return runtime_columns
@@ -259,7 +269,9 @@ class SchemaRegressionCheck(BaseCheck):
         runtime_columns: dict[str, str],
     ) -> tuple[list[str], dict[str, dict[str, str]], list[str]]:
         """Compute missing columns, type mismatches, and added columns."""
-        missing_columns = [col for col in baseline_columns if col not in runtime_columns]
+        missing_columns = [
+            col for col in baseline_columns if col not in runtime_columns
+        ]
         type_mismatches = {
             col: {
                 "expected": baseline_columns[col],

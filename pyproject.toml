@@ -34,6 +34,7 @@ databricks = ["databricks-sql-connector>=4.0.0"]
 windows-build = ["databricks-sql-connector>=4.0.0", "pyinstaller>=6.0"]
 dev = [
     "duckdb>=1.1.0",
+    "numpy",
     "pytest>=7.4.0",
     "ruff>=0.2.0",
     "mypy>=1.8.0",
@@ -80,6 +81,12 @@ packages = ["datapulse"]
 explicit_package_bases = true
 warn_return_any = true
 warn_unused_configs = true
+
+# Optional dependencies: type-check the same whether or not they are installed.
+[[tool.mypy.overrides]]
+module = ["databricks.*", "thrift.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
 
 [tool.pydantic-mypy]
 init_forbid_extra = true

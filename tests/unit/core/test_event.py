@@ -231,7 +231,9 @@ class TestAuditLoggingReservedFieldSafety:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         logger = logging.getLogger("datapulse.audit.test")
-        extra = {field.value: f"val_{field.name.lower()}" for field in AuditLedgerLogField}
+        extra = {
+            field.value: f"val_{field.name.lower()}" for field in AuditLedgerLogField
+        }
 
         with caplog.at_level(logging.INFO, logger=logger.name):
             logger.info(AuditLedgerEvent.RUN_PERSISTED, extra=extra)

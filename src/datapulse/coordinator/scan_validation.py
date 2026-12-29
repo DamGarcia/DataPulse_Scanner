@@ -123,7 +123,10 @@ def validate_environment(environment: str) -> TargetEnvironment:
             details={"field": "environment"},
         )
     env_upper = environment.strip().upper()
-    if env_upper not in VALID_ENVIRONMENTS or env_upper not in ENVIRONMENT_PROMOTION_CHAIN:
+    if (
+        env_upper not in VALID_ENVIRONMENTS
+        or env_upper not in ENVIRONMENT_PROMOTION_CHAIN
+    ):
         raise CheckValidationError(
             f"Unsupported environment '{environment}'. "
             f"Expected one of {sorted(VALID_ENVIRONMENTS)}.",
@@ -153,7 +156,9 @@ def validate_source_system_filter(
         )
     if allowed_values is not None:
         allowed_set = {
-            item.strip() for item in allowed_values if isinstance(item, str) and item.strip()
+            item.strip()
+            for item in allowed_values
+            if isinstance(item, str) and item.strip()
         }
         if cleaned not in allowed_set:
             raise CheckValidationError(
@@ -174,7 +179,11 @@ def validate_automated_runner_auth(
     """Fail fast before execution when an automated run lacks approved non-interactive auth."""
     if not automated_run:
         return
-    if not auth_approved or not has_non_interactive_credentials or engine_factory is None:
+    if (
+        not auth_approved
+        or not has_non_interactive_credentials
+        or engine_factory is None
+    ):
         raise CheckConfigurationError(
             "Automated runner execution requires approved non-interactive "
             "credentials and an engine factory."

@@ -339,14 +339,16 @@ def create_scanner_app(
             schema_name=postgres_schema_name,
         )
     if ledger_policy_path is None and (
-        postgres_dsn or isinstance(audit_ledger,
-                                   PostgresAuditLedgerRepository)
+        postgres_dsn or isinstance(audit_ledger, PostgresAuditLedgerRepository)
     ):
         raise CheckConfigurationError(
             "Ledger target policy is required for PostgreSQL audit ledgers."
         )
     if ledger_policy_path is not None:
-        if not isinstance(audit_ledger, PostgresAuditLedgerRepository) or not postgres_dsn:
+        if (
+            not isinstance(audit_ledger, PostgresAuditLedgerRepository)
+            or not postgres_dsn
+        ):
             raise ValueError(
                 "A PostgreSQL ledger and DSN are required for ledger target verification."
             )
@@ -364,7 +366,9 @@ def create_scanner_app(
     ) -> tuple[str, ...]:
         env_key = environment.strip().upper()
         if env_key not in VALID_ENVIRONMENTS:
-            raise HTTPException(status_code=400, detail="Unsupported environment selected.")
+            raise HTTPException(
+                status_code=400, detail="Unsupported environment selected."
+            )
         try:
             values = source_systems_provider(env_key, mkv_number)
         except CheckValidationError:
@@ -479,7 +483,9 @@ def create_scanner_app(
         try:
             report_html = HtmlReportGenerator(
                 suite_name=run.suite_name,
-                target_path=str(getattr(suite.dataset, "path", None) or run.dataset_name),
+                target_path=str(
+                    getattr(suite.dataset, "path", None) or run.dataset_name
+                ),
             ).generate(
                 results=list(run.results),
                 exit_code=run.posix_exit_code,

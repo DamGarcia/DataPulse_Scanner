@@ -71,7 +71,9 @@ class ScannerProfile(BaseModel):
     def _validate_connection_and_environments(self) -> ScannerProfile:
         """Validate required connection fields and supported environments."""
         if not str(self.server_hostname).strip() or not str(self.http_path).strip():
-            raise ValueError("Databricks server_hostname and http_path must be non-empty.")
+            raise ValueError(
+                "Databricks server_hostname and http_path must be non-empty."
+            )
         if not self.environments:
             raise ValueError("Scanner profile must define at least one environment.")
         invalid_environments = set(self.environments) - _VALID_ENVIRONMENTS
@@ -94,7 +96,9 @@ def load_scanner_profile(path: Path) -> tuple[ScannerProfile, str]:
     try:
         content = path.read_bytes()
     except OSError as exc:
-        raise CheckConfigurationError(f"Unable to read scanner profile at '{path}': {exc}") from exc
+        raise CheckConfigurationError(
+            f"Unable to read scanner profile at '{path}': {exc}"
+        ) from exc
 
     try:
         parsed = yaml.safe_load(content)

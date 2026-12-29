@@ -48,14 +48,18 @@ class NumericBaselineDriftCheck(BaseCheck):
     @classmethod
     def from_spec(cls, spec: CheckSpec, **runtime_deps: Any) -> Self:
         if not isinstance(spec, DriftCheckSpec):
-            raise TypeError(f"{cls.__name__} expects DriftCheckSpec, got {type(spec).__name__}.")
+            raise TypeError(
+                f"{cls.__name__} expects DriftCheckSpec, got {type(spec).__name__}."
+            )
         cls._validate_runtime_deps(
             runtime_deps,
             allowed_keys=frozenset({"schema_baseline"}),
         )
         baseline = runtime_deps.get("schema_baseline")
         if baseline is None:
-            raise ValueError(f"{cls.__name__} requires 'schema_baseline' in runtime_deps.")
+            raise ValueError(
+                f"{cls.__name__} requires 'schema_baseline' in runtime_deps."
+            )
         return cls(
             name=spec.name,
             severity=spec.severity,
@@ -88,7 +92,9 @@ class NumericBaselineDriftCheck(BaseCheck):
         stats_by_col = {col.name: col.stats for col in baseline.columns}
         means: dict[str, float] = {}
         for column_name in self.columns:
-            mean = self._usable_baseline_mean(stats_by_col.get(column_name, {}).get("mean"))
+            mean = self._usable_baseline_mean(
+                stats_by_col.get(column_name, {}).get("mean")
+            )
             if mean is not None:
                 means[column_name] = mean
         if not means:
@@ -113,7 +119,9 @@ class NumericBaselineDriftCheck(BaseCheck):
                 "At least one column must be supplied for drift evaluation."
             )
         if self.schema_baseline is None:
-            raise CheckConfigurationError("schema_baseline must be provided for drift evaluation.")
+            raise CheckConfigurationError(
+                "schema_baseline must be provided for drift evaluation."
+            )
 
         context.format_relation()
         quote_char = quote_char_for_dialect(context.dialect)
@@ -158,7 +166,9 @@ class NumericBaselineDriftCheck(BaseCheck):
     ) -> tuple[CheckStatus, ReasonCode | None, str, dict[str, Any]]:
         baseline = self.schema_baseline
         if baseline is None:
-            raise CheckConfigurationError("schema_baseline must be provided for drift evaluation.")
+            raise CheckConfigurationError(
+                "schema_baseline must be provided for drift evaluation."
+            )
 
         baseline_means = self._require_baseline_means(baseline)
 
@@ -172,7 +182,9 @@ class NumericBaselineDriftCheck(BaseCheck):
         except CheckExecutionError:
             raise
         except Exception as exc:
-            raise CheckExecutionError("Unable to retrieve runtime dataset row count.") from exc
+            raise CheckExecutionError(
+                "Unable to retrieve runtime dataset row count."
+            ) from exc
 
         if (
             total_row_count_result is None
@@ -225,8 +237,12 @@ class NumericBaselineDriftCheck(BaseCheck):
                 )
 
             raw_observed_mean, observation_count = mean_result[0], mean_result[1]
-            if isinstance(observation_count, bool) or not isinstance(observation_count, int):
-                raise CheckExecutionError(f"Invalid observation count for column '{column_name}'.")
+            if isinstance(observation_count, bool) or not isinstance(
+                observation_count, int
+            ):
+                raise CheckExecutionError(
+                    f"Invalid observation count for column '{column_name}'."
+                )
 
             if observation_count == 0 or raw_observed_mean is None:
                 columns_without_baseline.append(column_name)
@@ -236,7 +252,9 @@ class NumericBaselineDriftCheck(BaseCheck):
             if isinstance(raw_observed_mean, bool) or not isinstance(
                 raw_observed_mean, (int, float, Decimal)
             ):
-                raise CheckExecutionError(f"Invalid observed mean for column '{column_name}'.")
+                raise CheckExecutionError(
+                    f"Invalid observed mean for column '{column_name}'."
+                )
 
             observed_mean = float(raw_observed_mean)
             if not math.isfinite(observed_mean):

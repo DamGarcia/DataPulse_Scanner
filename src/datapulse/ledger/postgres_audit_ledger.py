@@ -66,13 +66,17 @@ def resolve_postgres_dsn(
     missing = [key for key in _DB_SETTING_KEYS if key not in settings]
     if missing:
         raise CheckConfigurationError(
-            "PostgreSQL connection settings are incomplete; missing " + ", ".join(missing) + "."
+            "PostgreSQL connection settings are incomplete; missing "
+            + ", ".join(missing)
+            + "."
         )
 
     try:
         port = int(settings["DB_PORT"] or "")
     except ValueError as exc:
-        raise CheckConfigurationError("DB_PORT must be an integer from 1 to 65535.") from exc
+        raise CheckConfigurationError(
+            "DB_PORT must be an integer from 1 to 65535."
+        ) from exc
     if not 1 <= port <= 65535:
         raise CheckConfigurationError("DB_PORT must be an integer from 1 to 65535.")
 
@@ -98,7 +102,9 @@ class PostgresAuditLedgerRepository:
         schema_name: str = "datapulse_audit",
     ) -> None:
         if not dsn or not dsn.strip():
-            raise CheckConfigurationError("PostgreSQL DSN/connection string must be non-empty.")
+            raise CheckConfigurationError(
+                "PostgreSQL DSN/connection string must be non-empty."
+            )
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", schema_name) is None:
             raise CheckConfigurationError("Invalid PostgreSQL schema_name.")
         self.dsn = dsn.strip()
@@ -135,7 +141,9 @@ class PostgresAuditLedgerRepository:
                     if hasattr(cur, "close"):
                         cur.close()
         except Exception as exc:
-            raise CheckExecutionError(f"Failed to migrate PostgreSQL audit ledger: {exc}") from exc
+            raise CheckExecutionError(
+                f"Failed to migrate PostgreSQL audit ledger: {exc}"
+            ) from exc
 
     def require_scanner_schema(self) -> None:
         """Require the migration needed for auditable scanner runs."""
@@ -152,7 +160,9 @@ class PostgresAuditLedgerRepository:
                     if hasattr(cur, "close"):
                         cur.close()
         except Exception as exc:
-            raise CheckExecutionError("Unable to verify the audit ledger schema version.") from exc
+            raise CheckExecutionError(
+                "Unable to verify the audit ledger schema version."
+            ) from exc
         if not row or row[0] is not True:
             raise CheckConfigurationError(
                 "The audit ledger requires migration. Contact the ledger operator to run "
@@ -188,7 +198,9 @@ class PostgresAuditLedgerRepository:
                     if hasattr(cur, "close"):
                         cur.close()
         except Exception as exc:
-            raise CheckExecutionError("Failed to set PostgreSQL ledger identity.") from exc
+            raise CheckExecutionError(
+                "Failed to set PostgreSQL ledger identity."
+            ) from exc
         if not claimed:
             raise CheckConfigurationError(
                 "PostgreSQL ledger already has a different approved identity."
@@ -209,7 +221,9 @@ class PostgresAuditLedgerRepository:
                         cur.execute("SELECT current_database(), inet_server_port()")
                         row = cur.fetchone()
                         if not row:
-                            raise CheckExecutionError("PostgreSQL server identity is unavailable.")
+                            raise CheckExecutionError(
+                                "PostgreSQL server identity is unavailable."
+                            )
                         return (
                             None,
                             str(row[0]).strip(),
@@ -229,7 +243,9 @@ class PostgresAuditLedgerRepository:
                     if hasattr(cur, "close"):
                         cur.close()
         except Exception as exc:
-            raise CheckExecutionError("Failed to read PostgreSQL ledger identity.") from exc
+            raise CheckExecutionError(
+                "Failed to read PostgreSQL ledger identity."
+            ) from exc
         if not row:
             raise CheckExecutionError("PostgreSQL ledger identity marker is missing.")
         return (
@@ -453,7 +469,10 @@ class PostgresAuditLedgerRepository:
                     )
 
                     if new_baseline is not None:
-                        if new_baseline.source_relation != validation_run.source_relation:
+                        if (
+                            new_baseline.source_relation
+                            != validation_run.source_relation
+                        ):
                             raise CheckExecutionError(
                                 "SchemaBaseline.source_relation does not match Run.source_relation."
                             )
@@ -506,20 +525,28 @@ class PostgresAuditLedgerRepository:
                                 stamped.created_by,
                                 stamped.origin.value,
                                 _to_iso_timestamp(stamped.created_at),
-                                json.dumps(_sanitize_json_value(stamped.model_dump(mode="json"))),
+                                json.dumps(
+                                    _sanitize_json_value(
+                                        stamped.model_dump(mode="json")
+                                    )
+                                ),
                             ),
                         )
 
                     for item in validation_run.results:
                         assert isinstance(item, CheckResult)
                         item_status = getattr(item.status, "value", str(item.status))
-                        item_severity = getattr(item.severity, "value", str(item.severity))
+                        item_severity = getattr(
+                            item.severity, "value", str(item.severity)
+                        )
                         item_reason = (
                             getattr(item.reason_code, "value", str(item.reason_code))
                             if item.reason_code is not None
                             else None
                         )
-                        metrics_json = json.dumps(_sanitize_json_value(dict(item.metrics or {})))
+                        metrics_json = json.dumps(
+                            _sanitize_json_value(dict(item.metrics or {}))
+                        )
                         cur.execute(
                             insert_check_sql,
                             (

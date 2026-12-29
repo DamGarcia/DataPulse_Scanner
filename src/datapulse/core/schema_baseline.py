@@ -13,7 +13,9 @@ from datapulse.core.common import ColumnName, Identifier, UtcDatetime
 class BaselineOrigin(StrEnum):
     """How the schema baseline was created."""
 
-    AUTO_FIRST_RUN = "AUTO_FIRST_RUN"  # unreviewed: whatever the data looked like on day one
+    AUTO_FIRST_RUN = (
+        "AUTO_FIRST_RUN"  # unreviewed: whatever the data looked like on day one
+    )
     EXPLICIT_UPDATE = "EXPLICIT_UPDATE"  # a person ran `baseline update`
 
 

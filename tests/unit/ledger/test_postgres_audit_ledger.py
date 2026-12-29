@@ -71,7 +71,9 @@ def _run() -> Run:
 
 def test_constructor_rejects_invalid_schema_name() -> None:
     with pytest.raises(CheckConfigurationError):
-        PostgresAuditLedgerRepository("postgresql://db", schema_name="ledger; DROP TABLE x")
+        PostgresAuditLedgerRepository(
+            "postgresql://db", schema_name="ledger; DROP TABLE x"
+        )
 
 
 def test_record_validation_run_uses_aligned_table_names_and_commits() -> None:
@@ -96,7 +98,9 @@ def test_record_validation_run_uses_aligned_table_names_and_commits() -> None:
 def test_record_validation_run_persists_readable_scan_scope() -> None:
     conn = _Connection()
     conn.cur._fetch = deque([("scanner_user",)])
-    repo = PostgresAuditLedgerRepository("postgresql://db", connection_factory=lambda _: conn)
+    repo = PostgresAuditLedgerRepository(
+        "postgresql://db", connection_factory=lambda _: conn
+    )
     scope = ScanScope(
         mkv_number="mkv-1042", request_ids=(), request_id_column="request_id"
     )
@@ -108,12 +112,18 @@ def test_record_validation_run_persists_readable_scan_scope() -> None:
 
 
 @pytest.mark.parametrize(("migrated", "should_fail"), [(True, False), (False, True)])
-def test_scanner_requires_current_ledger_schema(migrated: bool, should_fail: bool) -> None:
+def test_scanner_requires_current_ledger_schema(
+    migrated: bool, should_fail: bool
+) -> None:
     conn = _Connection()
     conn.cur._fetch = deque([(migrated,)])
-    repo = PostgresAuditLedgerRepository("postgresql://db", connection_factory=lambda _: conn)
+    repo = PostgresAuditLedgerRepository(
+        "postgresql://db", connection_factory=lambda _: conn
+    )
     if should_fail:
-        with pytest.raises(CheckConfigurationError, match="Contact the ledger operator"):
+        with pytest.raises(
+            CheckConfigurationError, match="Contact the ledger operator"
+        ):
             repo.require_scanner_schema()
     else:
         repo.require_scanner_schema()
@@ -126,13 +136,16 @@ def test_record_validation_run_rejects_profile_changed_during_run() -> None:
         "postgresql://db",
         connection_factory=lambda _dsn: conn,
     )
-    run = _run().model_copy(update={"profile_name": "stability", "profile_sha256": "a" * 64})
+    run = _run().model_copy(
+        update={"profile_name": "stability", "profile_sha256": "a" * 64}
+    )
 
     with pytest.raises(CheckExecutionError, match="profile changed during the run"):
         repo.record_validation_run(run)
 
     assert not any(
-        "INSERT INTO datapulse_audit.validation_run" in sql for sql, _params in conn.cur.calls
+        "INSERT INTO datapulse_audit.validation_run" in sql
+        for sql, _params in conn.cur.calls
     )
     assert conn.commits == 0
 
@@ -182,7 +195,8 @@ def test_explicit_schema_migration_executes_postgres_ddl_and_commits() -> None:
     ]
     assert len(migration_scripts) == 4
     assert all(
-        f"version {version}" in script for version, script in enumerate(migration_scripts, start=1)
+        f"version {version}" in script
+        for version, script in enumerate(migration_scripts, start=1)
     )
     assert "VALUES (3, 'stable shared-ledger identity marker')" in migration_scripts[2]
     assert "scan_scope_json" in migration_scripts[3]

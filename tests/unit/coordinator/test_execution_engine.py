@@ -104,7 +104,9 @@ class _DictRegistry:
             raise KeyError(check_type)
         return self._handlers[check_type]
 
-    def validate_specs(self, specs: tuple[Any, ...]) -> tuple[CheckResolutionIssue, ...]:
+    def validate_specs(
+        self, specs: tuple[Any, ...]
+    ) -> tuple[CheckResolutionIssue, ...]:
         return tuple(
             CheckResolutionIssue(
                 check_name=spec.name,
@@ -226,7 +228,9 @@ class TestDatabricksSnapshotExecution:
         )
         pinned_relations: list[str] = []
 
-        def pin_snapshot(spec: DatabricksDatasetSpec, _engine: Any) -> DatabricksDatasetSpec:
+        def pin_snapshot(
+            spec: DatabricksDatasetSpec, _engine: Any
+        ) -> DatabricksDatasetSpec:
             relation = f"{spec.catalog}.{spec.schema_name}.{spec.table_name}"
             pinned_relations.append(relation)
             version = 17 if spec is target else 29
@@ -255,7 +259,9 @@ class TestDatabricksSnapshotExecution:
         monkeypatch.setattr(
             ee_mod, "get_databricks_session_user", lambda _engine: "actor@example.com"
         )
-        monkeypatch.setattr(ee_mod, "build_first_run_baseline", MagicMock(return_value=baseline))
+        monkeypatch.setattr(
+            ee_mod, "build_first_run_baseline", MagicMock(return_value=baseline)
+        )
         now = datetime.now(UTC)
         result = CheckResult(
             check_name="compare",
@@ -306,7 +312,9 @@ class TestBaselineSpecHashAndDrift:
         ledger_only = CheckExecutionEngine(audit_ledger=ledger)
         ledger.latest_baseline.return_value = None
         created = _make_baseline(version=1, created_by="actor_x")
-        monkeypatch.setattr(ee_mod, "build_first_run_baseline", MagicMock(return_value=created))
+        monkeypatch.setattr(
+            ee_mod, "build_first_run_baseline", MagicMock(return_value=created)
+        )
 
         resolved, is_new = ledger_only._resolve_baseline("orders_ds", MagicMock())
         assert resolved == created
@@ -317,8 +325,12 @@ class TestBaselineSpecHashAndDrift:
         s2 = _make_suite(table_name="t_a")
         s3 = _make_suite(table_name="t_b")
 
-        assert CheckExecutionEngine._calculate_spec_hash(s1) == CheckExecutionEngine._calculate_spec_hash(s2)
-        assert CheckExecutionEngine._calculate_spec_hash(s1) != CheckExecutionEngine._calculate_spec_hash(s3)
+        assert CheckExecutionEngine._calculate_spec_hash(
+            s1
+        ) == CheckExecutionEngine._calculate_spec_hash(s2)
+        assert CheckExecutionEngine._calculate_spec_hash(
+            s1
+        ) != CheckExecutionEngine._calculate_spec_hash(s3)
 
     def test_extract_drift_events_filters_invalid_and_non_failed(self) -> None:
         now = datetime.now(UTC)
@@ -333,8 +345,18 @@ class TestBaselineSpecHashAndDrift:
             message="drift",
             metrics={
                 "drift_events": [
-                    {"column_name": "col1", "metric": "psi", "observed": 0.5, "threshold": 0.2},
-                    {"column_name": "col2", "metric": "psi", "observed": True, "threshold": 0.2},
+                    {
+                        "column_name": "col1",
+                        "metric": "psi",
+                        "observed": 0.5,
+                        "threshold": 0.2,
+                    },
+                    {
+                        "column_name": "col2",
+                        "metric": "psi",
+                        "observed": True,
+                        "threshold": 0.2,
+                    },
                     {
                         "column_name": "col3",
                         "metric": "psi",
@@ -355,7 +377,12 @@ class TestBaselineSpecHashAndDrift:
             message="ok",
             metrics={
                 "drift_events": [
-                    {"column_name": "col4", "metric": "psi", "observed": 0.9, "threshold": 0.2}
+                    {
+                        "column_name": "col4",
+                        "metric": "psi",
+                        "observed": 0.9,
+                        "threshold": 0.2,
+                    }
                 ]
             },
             duration_ms=1,
@@ -398,7 +425,9 @@ class TestPoliciesAndEvaluateSpec:
                 raise AssertionError("unreachable")
 
         engine = CheckExecutionEngine(
-            registry=cast(Any, _DictRegistry({"not_null": object, "bad_plug": _BadPlugin}))
+            registry=cast(
+                Any, _DictRegistry({"not_null": object, "bad_plug": _BadPlugin})
+            )
         )
 
         r_unknown = engine._evaluate_spec(
@@ -413,7 +442,9 @@ class TestPoliciesAndEvaluateSpec:
         assert r_invalid_cls.status is CheckStatus.ERROR
         assert r_invalid_cls.reason_code == ReasonCode.ENGINE_ERROR
 
-        r_plug_err = engine._evaluate_spec(PluginCheckSpec(name="p2", type="bad_plug"), MagicMock())
+        r_plug_err = engine._evaluate_spec(
+            PluginCheckSpec(name="p2", type="bad_plug"), MagicMock()
+        )
         assert r_plug_err.status is CheckStatus.ERROR
         assert r_plug_err.reason_code == ReasonCode.PLUGIN_LOAD_FAILED
 
@@ -432,8 +463,12 @@ class TestExecuteSuiteAndLedger:
         def unexpected_dataset_setup(*args: Any, **kwargs: Any) -> None:
             pytest.fail("unresolved check types must fail before dataset setup")
 
-        monkeypatch.setattr(engine, "_open_initialized_connection", unexpected_dataset_setup)
-        suite = _make_suite(checks=(PluginCheckSpec(name="missing_check", type="missing_plugin"),))
+        monkeypatch.setattr(
+            engine, "_open_initialized_connection", unexpected_dataset_setup
+        )
+        suite = _make_suite(
+            checks=(PluginCheckSpec(name="missing_check", type="missing_plugin"),)
+        )
 
         run = engine.execute_suite(suite)
 
@@ -509,7 +544,9 @@ class TestExecuteSuiteAndLedger:
         monkeypatch.setattr(
             "datapulse.core.registry.importlib.metadata.entry_points",
             lambda: SimpleNamespace(
-                select=lambda *, group: entry_points if group == "datapulse.checks" else ()
+                select=lambda *, group: (
+                    entry_points if group == "datapulse.checks" else ()
+                )
             ),
         )
         ledger = MagicMock()
@@ -521,9 +558,14 @@ class TestExecuteSuiteAndLedger:
         monkeypatch.setattr(
             engine,
             "_open_initialized_connection",
-            lambda *args, **kwargs: (MagicMock(), SimpleNamespace(dialect="databricks")),
+            lambda *args, **kwargs: (
+                MagicMock(),
+                SimpleNamespace(dialect="databricks"),
+            ),
         )
-        monkeypatch.setattr(engine, "_resolve_baseline", lambda *args, **kwargs: (candidate, True))
+        monkeypatch.setattr(
+            engine, "_resolve_baseline", lambda *args, **kwargs: (candidate, True)
+        )
         suite = _make_suite(
             checks=(
                 PluginCheckSpec(name="first_check", type="first_plugin"),
@@ -549,7 +591,9 @@ class TestExecuteSuiteAndLedger:
         _, persisted_kwargs = ledger.record_validation_run.call_args
         assert persisted_kwargs["new_baseline"] is None
 
-    def test_empty_scanner_scope_still_assesses_schema_with_existing_baseline(self, tmp_path):
+    def test_empty_scanner_scope_still_assesses_schema_with_existing_baseline(
+        self, tmp_path
+    ):
         target_path = tmp_path / "target.csv"
         target_path.write_text("id\n1\n", encoding="utf-8")
         suite = SuiteSpec(
@@ -567,7 +611,9 @@ class TestExecuteSuiteAndLedger:
         )
         engine = CheckExecutionEngine(
             schema_baseline=_make_baseline(),
-            scan_scope=ScanScope(mkv_number="mkv-1042", request_ids=(), request_id_column="id"),
+            scan_scope=ScanScope(
+                mkv_number="mkv-1042", request_ids=(), request_id_column="id"
+            ),
         )
 
         run = engine.execute_suite(suite)
@@ -594,7 +640,9 @@ class TestExecuteSuiteAndLedger:
         ):
             CheckExecutionEngine().execute_suite(suite)
 
-    def test_within_table_check_scans_approved_and_target_relations(self, tmp_path) -> None:
+    def test_within_table_check_scans_approved_and_target_relations(
+        self, tmp_path
+    ) -> None:
         target_path = tmp_path / "target_records.csv"
         target_path.write_text(
             "vendor\nNorth\nNorth!\nBad  Place\n",
@@ -725,12 +773,16 @@ class TestExecuteSuiteAndLedger:
         ]
         assert run.results[1].metrics["issue_counts"] == {"UOM_MISMATCH": 1}
 
-    def test_dataset_override_and_ledger_persistence(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_dataset_override_and_ledger_persistence(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         _patch_unit_execution(monkeypatch)
         recorded: dict[str, Any] = {}
         chk_cls = _make_check_cls(recorded)
         created = _make_baseline(version=1)
-        monkeypatch.setattr(ee_mod, "build_first_run_baseline", MagicMock(return_value=created))
+        monkeypatch.setattr(
+            ee_mod, "build_first_run_baseline", MagicMock(return_value=created)
+        )
         ledger = MagicMock()
         ledger.latest_baseline.return_value = None
 
@@ -756,7 +808,9 @@ class TestExecuteSuiteAndLedger:
         chk_cls = _make_check_cls(recorded)
         initial = _make_baseline(version=1)
         winner = _make_baseline(version=2)
-        monkeypatch.setattr(ee_mod, "build_first_run_baseline", MagicMock(return_value=initial))
+        monkeypatch.setattr(
+            ee_mod, "build_first_run_baseline", MagicMock(return_value=initial)
+        )
 
         # 1. Retry succeeds with winner baseline
         ledger_ok = MagicMock()
@@ -808,9 +862,14 @@ class TestExecuteSuiteAndLedger:
         )
         with pytest.raises(BaselineConflictError):
             eng_exp.execute_suite(cmp_suite)
-        assert ledger_exp.record_validation_run.call_count == _MAX_BASELINE_CONFLICT_RETRIES
+        assert (
+            ledger_exp.record_validation_run.call_count
+            == _MAX_BASELINE_CONFLICT_RETRIES
+        )
 
-    def test_timestamps_and_spec_sha256_on_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_timestamps_and_spec_sha256_on_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         _patch_unit_execution(monkeypatch)
         recorded: dict[str, Any] = {}
         chk_cls = _make_check_cls(recorded)

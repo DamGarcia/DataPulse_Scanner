@@ -104,7 +104,8 @@ def build_error_diagnostics(
 
     if isinstance(exc, CheckError) and exc.details:
         sanitized_details: dict[str, JsonValue] = {
-            sanitize_text(str(k), max_len=256): to_json_value(v) for k, v in exc.details.items()
+            sanitize_text(str(k), max_len=256): to_json_value(v)
+            for k, v in exc.details.items()
         }
         if summary_metrics:
             for key, val in summary_metrics.items():

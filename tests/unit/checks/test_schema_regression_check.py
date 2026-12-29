@@ -79,7 +79,11 @@ DATABRICKS_RELATION = "main.default.orders"
 
 
 def _events_from_caplog(caplog: pytest.LogCaptureFixture) -> list[Any]:
-    return [record.__dict__.get("event") for record in caplog.records if "event" in record.__dict__]
+    return [
+        record.__dict__.get("event")
+        for record in caplog.records
+        if "event" in record.__dict__
+    ]
 
 
 # ----------------------------------------------------------------------------
@@ -346,11 +350,15 @@ class TestPreCheck:
             if dialect == "duckdb"
             else FakeSparkSession(describe_rows=[], aggregate={})
         )
-        view_name = DIALECT_VIEW_NAMES["duckdb"] if dialect == "duckdb" else DATABRICKS_RELATION
+        view_name = (
+            DIALECT_VIEW_NAMES["duckdb"] if dialect == "duckdb" else DATABRICKS_RELATION
+        )
         context = build_runtime_context(engine, view_name, dialect=dialect)
         assert make_check().pre_check(context) is None
 
-    def test_does_not_query_the_engine(self, make_check: Callable[..., SchemaRegressionCheck]):
+    def test_does_not_query_the_engine(
+        self, make_check: Callable[..., SchemaRegressionCheck]
+    ):
         conn = MockConnection()
         make_check().pre_check(_duckdb_ctx(conn))
         assert conn.executed_queries == []
@@ -363,7 +371,9 @@ class TestPreCheck:
         caplog.set_level(logging.WARNING)
         with pytest.raises(CheckConfigurationError):
             make_check().pre_check(_duckdb_ctx(MockConnection(), view_name='bad"view'))
-        assert SchemaRegressionEvent.CONFIGURATION_INVALID in _events_from_caplog(caplog)
+        assert SchemaRegressionEvent.CONFIGURATION_INVALID in _events_from_caplog(
+            caplog
+        )
 
     def test_bare_name_is_rejected_for_databricks_dialect(
         self, make_check: Callable[..., SchemaRegressionCheck]
@@ -377,7 +387,9 @@ class TestPreCheck:
         self, make_check: Callable[..., SchemaRegressionCheck]
     ):
         with pytest.raises(CheckConfigurationError):
-            make_check().pre_check(_duckdb_ctx(MockConnection(), view_name=DATABRICKS_RELATION))
+            make_check().pre_check(
+                _duckdb_ctx(MockConnection(), view_name=DATABRICKS_RELATION)
+            )
 
 
 # ============================================================================
@@ -392,7 +404,9 @@ class TestRunCheck:
     ):
         caplog.set_level(logging.INFO)
         create_view(con, MATCHING_VIEW_SQL)
-        status, reason, message, metrics = make_check(version=7).run_check(_duckdb_ctx(con))
+        status, reason, message, metrics = make_check(version=7).run_check(
+            _duckdb_ctx(con)
+        )
         assert (status, reason) == (CheckStatus.PASSED, None)
         assert "matches baseline version 7" in message
         assert metrics["baseline_version"] == 7
@@ -459,9 +473,9 @@ class TestRunCheck:
         self, con: DuckDBPyConnection, make_check: Callable[..., SchemaRegressionCheck]
     ):
         create_view(con, f"{MATCHING_VIEW_SQL}, 1::BIGINT AS extra")
-        status, reason, message, metrics = make_check(allow_added_columns=False).run_check(
-            _duckdb_ctx(con)
-        )
+        status, reason, message, metrics = make_check(
+            allow_added_columns=False
+        ).run_check(_duckdb_ctx(con))
         assert (status, reason) == (CheckStatus.FAILED, ReasonCode.SCHEMA_CHANGED)
         assert metrics["added_columns"] == ["extra"]
         assert "1 added column(s)" in message
@@ -494,7 +508,9 @@ class TestRunCheck:
         conn = MockConnection(describe_rows=[("ID", "BIGINT"), ("id", "BIGINT")])
         with pytest.raises(ValueError, match="Duplicate column name"):
             make_check().run_check(_duckdb_ctx(conn))
-        assert SchemaRegressionEvent.DUPLICATE_COLUMN_DETECTED in _events_from_caplog(caplog)
+        assert SchemaRegressionEvent.DUPLICATE_COLUMN_DETECTED in _events_from_caplog(
+            caplog
+        )
 
     def test_lookup_failure_logs_query_failed_event(
         self,
@@ -535,11 +551,14 @@ class TestRunCheck:
     def test_reads_schema_through_dialect_metadata_query(
         self, make_check: Callable[..., SchemaRegressionCheck]
     ):
-        duck_conn = MockConnection(describe_rows=[("id", "BIGINT"), ("name", "VARCHAR")])
+        duck_conn = MockConnection(
+            describe_rows=[("id", "BIGINT"), ("name", "VARCHAR")]
+        )
         make_check().run_check(_duckdb_ctx(duck_conn))
         assert duck_conn.executed_queries
         assert all(
-            "PRAGMA TABLE_INFO" in " ".join(q.upper().split()) for q in duck_conn.executed_queries
+            "PRAGMA TABLE_INFO" in " ".join(q.upper().split())
+            for q in duck_conn.executed_queries
         )
 
         spark = FakeSparkSession(
@@ -548,7 +567,9 @@ class TestRunCheck:
         )
         make_check().run_check(_databricks_ctx(spark))
         assert spark.executed_queries
-        assert all(q.lstrip().upper().startswith("DESCRIBE") for q in spark.executed_queries)
+        assert all(
+            q.lstrip().upper().startswith("DESCRIBE") for q in spark.executed_queries
+        )
 
     def test_does_not_mutate_baseline(
         self, con: DuckDBPyConnection, make_check: Callable[..., SchemaRegressionCheck]
@@ -666,7 +687,9 @@ class TestEvaluateOutcomes:
 
     def test_post_check_exception_maps_to_engine_error(self, con: DuckDBPyConnection):
         create_view(con, MATCHING_VIEW_SQL)
-        result = _RaisingPostCheck(schema_baseline=_baseline()).evaluate(_duckdb_ctx(con))
+        result = _RaisingPostCheck(schema_baseline=_baseline()).evaluate(
+            _duckdb_ctx(con)
+        )
         assert_check_outcome(
             result,
             status=CheckStatus.ERROR,
@@ -676,7 +699,9 @@ class TestEvaluateOutcomes:
 
     def test_post_check_non_result_maps_to_engine_error(self, con: DuckDBPyConnection):
         create_view(con, MATCHING_VIEW_SQL)
-        result = _WrongTypePostCheck(schema_baseline=_baseline()).evaluate(_duckdb_ctx(con))
+        result = _WrongTypePostCheck(schema_baseline=_baseline()).evaluate(
+            _duckdb_ctx(con)
+        )
         assert_check_outcome(
             result,
             status=CheckStatus.ERROR,
@@ -716,7 +741,9 @@ class TestEvaluateOutcomes:
         ).evaluate(_duckdb_ctx(con))
         blocking = sev is Severity.CRITICAL
         assert result.is_blocking is blocking
-        assert derive_exit_code([result]) is (ExitCode.CHECKS_FAILED if blocking else ExitCode.OK)
+        assert derive_exit_code([result]) is (
+            ExitCode.CHECKS_FAILED if blocking else ExitCode.OK
+        )
 
 
 # ============================================================================

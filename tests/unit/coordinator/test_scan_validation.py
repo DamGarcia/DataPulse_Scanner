@@ -60,7 +60,10 @@ def test_request_ids_reject_invalid_values(value: object) -> None:
 
 
 def test_source_system_filter_must_match_allowed_distinct_values() -> None:
-    assert validate_source_system_filter("  CRM  ", allowed_values=["ERP", "CRM", "LIMS"]) == "CRM"
+    assert (
+        validate_source_system_filter("  CRM  ", allowed_values=["ERP", "CRM", "LIMS"])
+        == "CRM"
+    )
     with pytest.raises(CheckValidationError):
         validate_source_system_filter("UNKNOWN", allowed_values=["CRM"])
 

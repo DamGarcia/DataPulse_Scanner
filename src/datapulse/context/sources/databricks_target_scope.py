@@ -142,8 +142,7 @@ def build_scoped_target_ocr_sql(
     validate_sql_identifier(catalog)
     if environment not in ("DEV", "TEST", "UAT", "PROD"):
         raise CheckValidationError(
-            "environment must be DEV, TEST, UAT, or PROD "
-            "before generating target SQL.",
+            "environment must be DEV, TEST, UAT, or PROD before generating target SQL.",
             details={"field": "environment"},
         )
 
@@ -164,7 +163,9 @@ def build_scoped_target_ocr_sql(
     schema_cfg.validate()
 
     def _raw_rel(tbl: str) -> str:
-        return quote_relation(f"{catalog}.{schema_cfg.raw_schema}.{tbl}", quote_char="`")
+        return quote_relation(
+            f"{catalog}.{schema_cfg.raw_schema}.{tbl}", quote_char="`"
+        )
 
     ed_rel = _raw_rel(schema_cfg.extraction_data_table)
     rq_rel = _raw_rel(schema_cfg.request_table)

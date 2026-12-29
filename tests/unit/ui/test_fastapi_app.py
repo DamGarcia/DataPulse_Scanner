@@ -91,7 +91,9 @@ def test_ui_server_startup_failure_uses_run_error_exit_code(
         monkeypatch.setattr(
             ui_launcher,
             "create_local_scanner_app",
-            lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("scanner setup unavailable")),
+            lambda **_kwargs: (_ for _ in ()).throw(
+                RuntimeError("scanner setup unavailable")
+            ),
         )
     else:
         monkeypatch.setattr(
@@ -102,7 +104,9 @@ def test_ui_server_startup_failure_uses_run_error_exit_code(
         monkeypatch.setattr(
             ui_launcher.uvicorn,
             "run",
-            lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("server socket unavailable")),
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(
+                OSError("server socket unavailable")
+            ),
         )
 
     result = CliRunner().invoke(
@@ -135,8 +139,12 @@ def test_ui_launcher_passes_default_and_explicit_request_id_column(
     tmp_path: Path,
 ) -> None:
     received: dict[str, Any] = {}
-    factory = "create_databricks_scanner_app" if databricks else "create_local_scanner_app"
-    monkeypatch.setattr(ui_launcher, factory, lambda **kwargs: received.update(kwargs) or object())
+    factory = (
+        "create_databricks_scanner_app" if databricks else "create_local_scanner_app"
+    )
+    monkeypatch.setattr(
+        ui_launcher, factory, lambda **kwargs: received.update(kwargs) or object()
+    )
     monkeypatch.setattr(ui_launcher.uvicorn, "run", lambda *_args, **_kwargs: None)
     args = [
         "--postgres-dsn",
@@ -374,7 +382,9 @@ def test_local_ui_scans_with_default_request_id_column(tmp_path: Path) -> None:
     for name in ("target.csv", "baseline.csv"):
         path = tmp_path / name
         contents = (_UI_FIXTURE_DIR / name).read_text(encoding="utf-8")
-        path.write_text(contents.replace("request_id,", "era_document_id,", 1), encoding="utf-8")
+        path.write_text(
+            contents.replace("request_id,", "era_document_id,", 1), encoding="utf-8"
+        )
         paths.append(path)
     ledger = _MemoryLedger()
     app = create_local_scanner_app(
@@ -387,7 +397,11 @@ def test_local_ui_scans_with_default_request_id_column(tmp_path: Path) -> None:
     with TestClient(app) as client:
         response = client.post(
             "/api/scans",
-            json={"environment": "DEV", "mkv_number": "MKV-1042", "request_ids": "1001"},
+            json={
+                "environment": "DEV",
+                "mkv_number": "MKV-1042",
+                "request_ids": "1001",
+            },
         )
 
     assert response.status_code == 200
@@ -430,7 +444,9 @@ def test_local_ui_scans_requested_scope_and_records_it(
     assert run.results[0].metrics["row_count"] == expected_count
     assert run.scan_scope.mkv_number == "mkv-1042"
     assert run.scan_scope.request_ids == ((1,) if request_ids else ())
-    assert ("All non-null request IDs" in response.json()["report_html"]) is (not request_ids)
+    assert ("All non-null request IDs" in response.json()["report_html"]) is (
+        not request_ids
+    )
 
 
 def test_empty_target_skips_comparison_and_records_failed_row_count() -> None:

@@ -82,7 +82,9 @@ class TestSqlAuthorTrustLevelEnum:
         assert SqlAuthorTrustLevel.UNTRUSTED_USER.value == "untrusted_user"
         assert SqlAuthorTrustLevel.ADMIN_CONTROLLED.value == "admin_controlled"
         assert SqlAuthorTrustLevel.DEVELOPER_AUTHORED.value == "developer_authored"
-        assert DuckDBDatasetSource.author_trust_level is SqlAuthorTrustLevel.UNTRUSTED_USER
+        assert (
+            DuckDBDatasetSource.author_trust_level is SqlAuthorTrustLevel.UNTRUSTED_USER
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +115,9 @@ class TestValidateMaxExecutionSeconds:
             None,
         ],
     )
-    def test_validate_max_execution_seconds_rejects_invalid(self, bad_val: object) -> None:
+    def test_validate_max_execution_seconds_rejects_invalid(
+        self, bad_val: object
+    ) -> None:
         with pytest.raises(ValueError, match="max_execution_seconds"):
             validate_max_execution_seconds(bad_val)  # type: ignore[arg-type]
 
@@ -130,7 +134,9 @@ class TestExecuteWithTimeout:
             mock_timer = MagicMock()
             timer_cls.return_value = mock_timer
 
-            result = execute_with_timeout(con, lambda _: "ok", max_execution_seconds=5.0)
+            result = execute_with_timeout(
+                con, lambda _: "ok", max_execution_seconds=5.0
+            )
 
             assert result == "ok"
             timer_cls.assert_called_once_with(5.0, con.interrupt)
@@ -150,7 +156,10 @@ class TestPolicyDataclasses:
         sql_pol = SqlExecutionPolicy()
         assert sql_pol.allow_custom_sql is False
         assert sql_pol.allowed_trust_levels == frozenset(
-            {SqlAuthorTrustLevel.DEVELOPER_AUTHORED, SqlAuthorTrustLevel.ADMIN_CONTROLLED}
+            {
+                SqlAuthorTrustLevel.DEVELOPER_AUTHORED,
+                SqlAuthorTrustLevel.ADMIN_CONTROLLED,
+            }
         )
         assert sql_pol.disable_external_access is True
         assert sql_pol.lock_configuration is True
@@ -300,11 +309,15 @@ class TestResolveApprovedDatabasePath:
         with pytest.raises(ValueError, match="Invalid database path"):
             _resolve_approved_database_path("   ", path_policy=path_policy)
         with pytest.raises(ValueError, match="Invalid database path"):
-            _resolve_approved_database_path(f"{db_file}\x00.duckdb", path_policy=path_policy)
+            _resolve_approved_database_path(
+                f"{db_file}\x00.duckdb", path_policy=path_policy
+            )
 
         outside_db = tmp_path / "outside.duckdb"
         _create_duckdb_file(outside_db)
-        with pytest.raises(PermissionError, match="outside all approved data directories"):
+        with pytest.raises(
+            PermissionError, match="outside all approved data directories"
+        ):
             _resolve_approved_database_path(outside_db, path_policy=path_policy)
 
         bad_ext = approved_dir / "data.sqlite"
@@ -385,7 +398,9 @@ class TestVerifyDatabaseProvenance:
         self,
         tmp_path: Path,
     ) -> None:
-        _, db_file, sha256, _, prov_policy = _make_approved_db(tmp_path, producer="curated_etl")
+        _, db_file, sha256, _, prov_policy = _make_approved_db(
+            tmp_path, producer="curated_etl"
+        )
         fd = os.open(db_file, os.O_RDONLY)
         try:
             rec = _verify_database_provenance(
@@ -408,7 +423,9 @@ class TestVerifyDatabaseProvenance:
                     resolved_db_path=db_file,
                     pinned_fd=fd,
                     read_only=True,
-                    provenance_policy=DatabaseProvenancePolicy(allow_external_databases=False),
+                    provenance_policy=DatabaseProvenancePolicy(
+                        allow_external_databases=False
+                    ),
                     source_producer="curated_etl",
                     expected_sha256=sha256,
                 )
@@ -584,7 +601,9 @@ class TestAuditRecordFieldsAndSinkInvocation:
 
 
 class TestBuildDatabaseAlias:
-    def test_build_database_alias_is_deterministic_and_scoped(self, tmp_path: Path) -> None:
+    def test_build_database_alias_is_deterministic_and_scoped(
+        self, tmp_path: Path
+    ) -> None:
         p1 = tmp_path / "a.duckdb"
         p2 = tmp_path / "b.duckdb"
         alias_a1 = _build_database_alias("orders", p1)
@@ -612,7 +631,9 @@ class TestAttachDuckDBDatabase:
         alias = _build_database_alias(dataset_name, db_file)
 
         con = MagicMock()
-        con.execute.return_value.fetchall.return_value = [(alias, str(other_file), True)]
+        con.execute.return_value.fetchall.return_value = [
+            (alias, str(other_file), True)
+        ]
 
         fd = os.open(db_file, os.O_RDONLY)
         try:
@@ -636,7 +657,9 @@ class TestAttachDuckDBDatabase:
 
         seed_con = duckdb.connect(str(db_file))
         try:
-            seed_con.execute("CREATE TABLE orders (id INT); INSERT INTO orders VALUES (1);")
+            seed_con.execute(
+                "CREATE TABLE orders (id INT); INSERT INTO orders VALUES (1);"
+            )
         finally:
             seed_con.close()
         os.chmod(db_file, 0o400)
@@ -701,7 +724,9 @@ class TestDuckDBDatasetSourceConstruction:
         assert isinstance(src, DuckDBDatasetSource)
         assert src.spec == spec
 
-        csv_spec = CsvDatasetSpec(name="users_csv", path=tmp_path / "users.csv", header=True)
+        csv_spec = CsvDatasetSpec(
+            name="users_csv", path=tmp_path / "users.csv", header=True
+        )
         with pytest.raises(TypeError, match="expects DuckDBDatasetSpec"):
             DuckDBDatasetSource.from_spec(csv_spec)
 
@@ -720,6 +745,8 @@ class TestInvalidOrIncompleteDuckDBSpecs:
             DuckDBDatasetSpec(name="ambiguous", table_name="t1", sql_query="SELECT 1")
 
         con = MagicMock()
-        bypassed = DuckDBDatasetSpec.model_construct(name="bypassed", schema_name="main")
+        bypassed = DuckDBDatasetSpec.model_construct(
+            name="bypassed", schema_name="main"
+        )
         with pytest.raises(ValueError, match="must define either"):
             DuckDBDatasetSource.from_spec(bypassed).register_view(con, "v_bypassed")

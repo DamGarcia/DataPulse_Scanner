@@ -226,7 +226,16 @@ def test_databricks_suite_uniqueness_uses_full_composite_key(
         "batch_utilization VARCHAR, test_name VARCHAR, test_component VARCHAR, "
         "stability_condition VARCHAR, time_point VARCHAR, supply_chain_stage VARCHAR)"
     )
-    original = ("MKV-1042", "batch", "use", "test", "component", "condition", "time", "stage")
+    original = (
+        "MKV-1042",
+        "batch",
+        "use",
+        "test",
+        "component",
+        "condition",
+        "time",
+        "stage",
+    )
     con.execute("INSERT INTO target_view VALUES (?, ?, ?, ?, ?, ?, ?, ?)", original)
     for index in range(len(original)):
         variant = list(original)

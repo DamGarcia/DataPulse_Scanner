@@ -35,7 +35,9 @@ EXPECTED_QUOTED_RELATION: dict[EngineDialect, str] = {
 
 def _seed_execution_view(con: Any) -> None:
     """Seed the execution-context module's relevant catalog shape."""
-    con.execute("CREATE TABLE source_data (id INTEGER, name VARCHAR, department VARCHAR)")
+    con.execute(
+        "CREATE TABLE source_data (id INTEGER, name VARCHAR, department VARCHAR)"
+    )
     con.execute("INSERT INTO source_data VALUES (1, 'Alice', 'IT'), (2, 'Bob', 'HR')")
     con.execute("CREATE VIEW target_view AS SELECT * FROM source_data")
 

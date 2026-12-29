@@ -131,7 +131,9 @@ class BaseDatasetSpec(_SpecModel):
     """Base contract defining source-agnostic ingestion semantics."""
 
     name: Identifier
-    sample_size: Annotated[StrictInt, Field(ge=1, le=DEFAULT_MAX_SAMPLE_SIZE)] | None = None
+    sample_size: (
+        Annotated[StrictInt, Field(ge=1, le=DEFAULT_MAX_SAMPLE_SIZE)] | None
+    ) = None
     columns: tuple[ColumnName, ...] | None = None
 
     @field_validator("sample_size", mode="before")
@@ -156,7 +158,9 @@ class CsvFilter(_SpecModel):
     def _validate_filter(self) -> Self:
         if self.operator == "IS NOT NULL":
             if self.value is not None or self.case_insensitive:
-                raise ValueError("CSV IS NOT NULL filters cannot have a value or case modifier.")
+                raise ValueError(
+                    "CSV IS NOT NULL filters cannot have a value or case modifier."
+                )
         elif self.value is None:
             raise ValueError("CSV filters require a value.")
         elif self.operator == "IN":
@@ -167,7 +171,9 @@ class CsvFilter(_SpecModel):
         elif isinstance(self.value, tuple):
             raise ValueError("CSV equality filters require a scalar value.")
         elif self.case_insensitive and not isinstance(self.value, str):
-            raise ValueError("case_insensitive CSV filters require a string equality value.")
+            raise ValueError(
+                "case_insensitive CSV filters require a string equality value."
+            )
         return self
 
 
@@ -220,8 +226,12 @@ class DatabricksFilter(_SpecModel):
 
     @model_validator(mode="after")
     def _validate_case_insensitive(self) -> Self:
-        if self.case_insensitive and (self.operator != "=" or not isinstance(self.value, str)):
-            raise ValueError("Case-insensitive Databricks filters require string equality.")
+        if self.case_insensitive and (
+            self.operator != "=" or not isinstance(self.value, str)
+        ):
+            raise ValueError(
+                "Case-insensitive Databricks filters require string equality."
+            )
         return self
 
 
@@ -317,10 +327,14 @@ class CrossTableComparisonCheckSpec(_CheckSpecBase):
     compare_columns: tuple[ColumnName, ...] = ()
     compare_all_columns: bool = False
     target_environment: TargetEnvironment | None = None
-    environment_catalogs: dict[TargetEnvironment, Identifier] = Field(default_factory=dict)
+    environment_catalogs: dict[TargetEnvironment, Identifier] = Field(
+        default_factory=dict
+    )
     baseline_schema: Identifier | None = None
     fuzzy_tolerance: Annotated[float, Field(ge=0.0, le=1.0)] = 0.8
-    max_sample_values: Annotated[int, Field(ge=1, le=100)] = DEFAULT_MAX_OFFENDING_VALUES
+    max_sample_values: Annotated[int, Field(ge=1, le=100)] = (
+        DEFAULT_MAX_OFFENDING_VALUES
+    )
 
     @property
     def effective_compare_columns(self) -> tuple[ColumnName, ...]:
@@ -351,7 +365,9 @@ class ClusterDetectionCheckSpec(_CheckSpecBase):
     columns: Annotated[tuple[ColumnName, ...], Field(min_length=1)] | None = None
     exclude_columns: tuple[ColumnName, ...] = ()
     include_cluster_values: bool = True
-    max_offending_values: Annotated[int, Field(ge=1, le=100)] = DEFAULT_MAX_OFFENDING_VALUES
+    max_offending_values: Annotated[int, Field(ge=1, le=100)] = (
+        DEFAULT_MAX_OFFENDING_VALUES
+    )
     min_similarity_ratio: Annotated[float, Field(ge=0.0, le=1.0)] = 0.7
     max_distinct_threshold: Annotated[int, Field(ge=2)] | None = None
 

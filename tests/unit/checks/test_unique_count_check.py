@@ -162,7 +162,9 @@ class TestConstruction:
         "max_allowed_duplicates",
         [True, False, 1.5, "2"],
     )
-    def test_rejects_non_integer_duplicate_threshold(self, make_check, max_allowed_duplicates):
+    def test_rejects_non_integer_duplicate_threshold(
+        self, make_check, max_allowed_duplicates
+    ):
         with pytest.raises(CheckConfigurationError):
             make_check(max_allowed_duplicates=max_allowed_duplicates)
 
@@ -200,7 +202,9 @@ class TestFromSpec:
             UniqueCountCheck.from_spec(wrong_spec)
 
     def test_rejects_unexpected_runtime_deps(self, severity):
-        spec = UniqueCheckSpec(name="unique_id", type="unique", severity=severity, columns=("id",))
+        spec = UniqueCheckSpec(
+            name="unique_id", type="unique", severity=severity, columns=("id",)
+        )
         with pytest.raises(TypeError):
             UniqueCountCheck.from_spec(spec, unexpected_dep=object())
 
@@ -263,7 +267,9 @@ class TestPreCheck:
 # ============================================================================
 class TestRunCheckAndPostCheck:
     def test_returns_expected_tuple_and_metrics_on_pass_and_fail(self, make_check, con):
-        con.execute("CREATE TABLE source_data (id INTEGER, name VARCHAR, department VARCHAR)")
+        con.execute(
+            "CREATE TABLE source_data (id INTEGER, name VARCHAR, department VARCHAR)"
+        )
         con.execute("INSERT INTO source_data VALUES (1, 'Alice', 'IT')")
         con.execute("CREATE VIEW target_view AS SELECT * FROM source_data")
         ctx = build_runtime_context(con, "target_view", dialect="duckdb")
@@ -293,7 +299,9 @@ class TestRunCheckAndPostCheck:
         assert result.metrics["checked_column_count"] == 2
         assert result.metrics["dialect"] == "duckdb"
 
-    def test_invalid_post_check_return_maps_to_engine_error(self, make_check, monkeypatch):
+    def test_invalid_post_check_return_maps_to_engine_error(
+        self, make_check, monkeypatch
+    ):
         check = make_check()
         ctx, _ = _mock_ctx(result=(0,), columns=("id",))
         monkeypatch.setattr(check, "post_check", lambda _ctx, _res: "invalid_result")
@@ -330,7 +338,9 @@ class TestRunCheckErrors:
 # ============================================================================
 class TestEvaluateOutcomes:
     @pytest.mark.parametrize("dialect", DIALECTS)
-    def test_missing_columns_report_complete_schema_before_data_query(self, make_check, dialect):
+    def test_missing_columns_report_complete_schema_before_data_query(
+        self, make_check, dialect
+    ):
         ctx, conn = _mock_ctx(columns=("id", "name"), dialect=dialect)
 
         result = make_check(columns=("missing_a", "id", "missing_b")).evaluate(ctx)
@@ -383,7 +393,9 @@ class TestEvaluateOutcomes:
         )
         result = check.evaluate(ctx)
 
-        assert_check_outcome(result, status=expected_status, reason_code=expected_reason)
+        assert_check_outcome(
+            result, status=expected_status, reason_code=expected_reason
+        )
         assert result.metrics["duplicate_count"] == duplicate_count
         assert result.metrics["dialect"] == dialect
 
@@ -435,7 +447,9 @@ class TestEvaluateOutcomes:
 #  Real DuckDB
 # ============================================================================
 class TestAgainstRealDuckDB:
-    def test_composite_columns_pass_when_pairs_are_unique(self, composite_check, seeded_ctx):
+    def test_composite_columns_pass_when_pairs_are_unique(
+        self, composite_check, seeded_ctx
+    ):
         assert_check_outcome(
             composite_check.evaluate(seeded_ctx),
             status=CheckStatus.PASSED,
@@ -462,7 +476,9 @@ class TestAgainstRealDuckDB:
         )
         assert result.metrics["duplicate_count"] == 1
 
-    def test_sql_distinct_treats_repeated_null_tuples_as_duplicates(self, composite_check, con):
+    def test_sql_distinct_treats_repeated_null_tuples_as_duplicates(
+        self, composite_check, con
+    ):
         create_view(
             con,
             """

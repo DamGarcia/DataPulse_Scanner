@@ -36,7 +36,8 @@ def test_resolve_dsn_uses_explicit_and_process_values_before_env_file(
     monkeypatch.setenv("DATAPULSE_POSTGRES_DSN", "postgresql://from-process")
 
     assert (
-        resolve_postgres_dsn("postgresql://explicit", env_file=env_file) == "postgresql://explicit"
+        resolve_postgres_dsn("postgresql://explicit", env_file=env_file)
+        == "postgresql://explicit"
     )
     assert resolve_postgres_dsn(None, env_file=env_file) == "postgresql://from-process"
 

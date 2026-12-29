@@ -105,7 +105,9 @@ def test_identifier_pattern_matches_sql_utils_single_source() -> None:
         (MDY_DATE_PATTERN, r"^\d{1,2}/\d{1,2}/\d{4}$"),
     ],
 )
-def test_canonical_constants_types_and_values(pattern_value: str, expected_str: str) -> None:
+def test_canonical_constants_types_and_values(
+    pattern_value: str, expected_str: str
+) -> None:
     """All canonical raw regex and format constants are non-empty strings with expected values."""
     assert isinstance(pattern_value, str)
     assert len(pattern_value) > 0
@@ -207,7 +209,15 @@ def test_six_general_purpose_regex_patterns_positive_and_negative(
 
 def test_missing_uom_space_pattern_matches_unspaced_values() -> None:
     """``RE_MISSING_UOM_SPACE`` matches unspaced number-unit tokens like ``10mg``."""
-    for sample in ["10mg", "2.5ml", "100MCG", "500g", "2kg", "1.25L", "dose: 50mg daily"]:
+    for sample in [
+        "10mg",
+        "2.5ml",
+        "100MCG",
+        "500g",
+        "2kg",
+        "1.25L",
+        "dose: 50mg daily",
+    ]:
         assert RE_MISSING_UOM_SPACE.search(sample) is not None, (
             f"Expected match for {sample!r} in {RE_MISSING_UOM_SPACE.pattern!r}"
         )
@@ -256,7 +266,9 @@ def test_all_eight_date_format_patterns_defined() -> None:
         ("04.12.2026", "DD.MM.YYYY"),
     ],
 )
-def test_detect_date_format_covers_supported_formats(sample: str, expected_format: str) -> None:
+def test_detect_date_format_covers_supported_formats(
+    sample: str, expected_format: str
+) -> None:
     """``detect_date_format`` recognizes valid structural samples across configured formats."""
     assert detect_date_format(sample) == expected_format
 
@@ -313,7 +325,9 @@ def test_detect_date_format_whitespace_normalization_and_unrecognized() -> None:
         ("   ", False),
     ],
 )
-def test_is_valid_mdy_date_calendar_and_leap_year_rules(candidate: str, expected: bool) -> None:
+def test_is_valid_mdy_date_calendar_and_leap_year_rules(
+    candidate: str, expected: bool
+) -> None:
     """``is_valid_mdy_date`` enforces real calendar dates, leap years, and DD/MM/YYYY format."""
     assert is_valid_mdy_date(candidate) is expected
 
@@ -423,7 +437,9 @@ def test_inspect_special_characters_non_string_logs_type_without_leaking_pii(
         detect_date_format,
     ],
 )
-def test_public_functions_reject_non_string_inputs_safely(func: Any, invalid_input: Any) -> None:
+def test_public_functions_reject_non_string_inputs_safely(
+    func: Any, invalid_input: Any
+) -> None:
     """Public helpers handle non-string inputs cleanly without raising TypeError/AttributeError."""
     result = func(invalid_input)
     if func is is_valid_mdy_date:

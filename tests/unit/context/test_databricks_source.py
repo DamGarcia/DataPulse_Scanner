@@ -116,7 +116,9 @@ def test_build_relation_query_renders_mkv_pattern_filter() -> None:
     query = build_databricks_relation_query(
         _spec(
             filters=(
-                DatabricksFilter(column="mkv_number", operator="RLIKE", value=r"^mkv\d+$"),
+                DatabricksFilter(
+                    column="mkv_number", operator="RLIKE", value=r"^mkv\d+$"
+                ),
             )
         )
     )
@@ -125,6 +127,8 @@ def test_build_relation_query_renders_mkv_pattern_filter() -> None:
 
 
 def test_databricks_session_user_fails_closed_when_missing() -> None:
-    assert get_databricks_session_user(_Engine([("user@example.com",)])) == ("user@example.com")
+    assert get_databricks_session_user(_Engine([("user@example.com",)])) == (
+        "user@example.com"
+    )
     with pytest.raises(CheckExecutionError, match="no authenticated principal"):
         get_databricks_session_user(_Engine([(None,)]))

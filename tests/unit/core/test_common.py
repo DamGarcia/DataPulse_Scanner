@@ -207,7 +207,9 @@ class TestCoreEnumsAndExitConversion:
             pytest.param(ExitCode.RUN_ERROR, 2, id="run_error_to_2"),
         ],
     )
-    def test_exit_code_numeric_conversion(self, code: ExitCode, expected_int: int) -> None:
+    def test_exit_code_numeric_conversion(
+        self, code: ExitCode, expected_int: int
+    ) -> None:
         via_method = code.to_int()
         via_helper = exit_code_to_int(code)
         assert via_method == expected_int

@@ -27,7 +27,9 @@ class SqlExecutionEngine(Protocol):
 
     def execute(self, query: str) -> Any:
         """Execute a read-only SQL query and return a cursor or result handle."""
-        raise NotImplementedError("SqlExecutionEngine.execute must be implemented by adapters.")
+        raise NotImplementedError(
+            "SqlExecutionEngine.execute must be implemented by adapters."
+        )
 
 
 class DatabricksSparkAdapter:
@@ -106,7 +108,9 @@ class RuntimeExecutionContext:
 
     def format_relation(self, relation_name: str | None = None) -> str:
         """Validate and quote a relation for the active SQL dialect."""
-        target = self.virtual_table_identifier if relation_name is None else relation_name
+        target = (
+            self.virtual_table_identifier if relation_name is None else relation_name
+        )
         quote_char = "`" if self.dialect == "databricks" else '"'
         return quote_relation(target, quote_char=quote_char)
 
@@ -131,7 +135,9 @@ class RuntimeExecutionContext:
             )
         rows = cursor.fetchall()
         columns = (
-            [desc[0] for desc in cursor.description] if getattr(cursor, "description", None) else []
+            [desc[0] for desc in cursor.description]
+            if getattr(cursor, "description", None)
+            else []
         )
         if not columns:
             return [{str(i): value for i, value in enumerate(row)} for row in rows]
@@ -223,11 +229,18 @@ class RuntimeExecutionContext:
         return {col_name for col_name, _ in pairs}
 
     def require_columns(
-        self, columns: Sequence[str], *, available_columns: Collection[str] | None = None
+        self,
+        columns: Sequence[str],
+        *,
+        available_columns: Collection[str] | None = None,
     ) -> None:
         """Validate required column names against the effective dataset schema."""
-        available = self.get_table_columns() if available_columns is None else available_columns
-        missing = list(dict.fromkeys(column for column in columns if column not in available))
+        available = (
+            self.get_table_columns() if available_columns is None else available_columns
+        )
+        missing = list(
+            dict.fromkeys(column for column in columns if column not in available)
+        )
         if missing:
             if len(missing) == 1:
                 message = (

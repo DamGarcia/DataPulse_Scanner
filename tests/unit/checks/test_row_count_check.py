@@ -175,7 +175,9 @@ class TestFromSpec:
 # ============================================================================
 class TestPreCheck:
     def test_rejects_invalid_view_name(self, make_check, con):
-        bad_context = build_runtime_context(con, 'target_view"; DROP TABLE source_data;--')
+        bad_context = build_runtime_context(
+            con, 'target_view"; DROP TABLE source_data;--'
+        )
         with pytest.raises(CheckConfigurationError):
             make_check().pre_check(bad_context)
 
@@ -274,7 +276,9 @@ class TestEvaluateOutcomes:
         ctx, _ = _mock_ctx(result=(row_count,), dialect=dialect)
         result = make_check(**bounds).evaluate(ctx)
 
-        assert_check_outcome(result, status=expected_status, reason_code=expected_reason)
+        assert_check_outcome(
+            result, status=expected_status, reason_code=expected_reason
+        )
         assert result.metrics["row_count"] == row_count
 
     @pytest.mark.parametrize("result", [None, (None,), ("10",), (10.5,), (True,)])
@@ -301,7 +305,9 @@ class TestAgainstRealDuckDB:
             pytest.param({}, id="unbounded"),
         ],
     )
-    def test_passes_on_boundary_and_unbounded_cases(self, make_check, seeded_ctx, bounds):
+    def test_passes_on_boundary_and_unbounded_cases(
+        self, make_check, seeded_ctx, bounds
+    ):
         result = make_check(**bounds).evaluate(seeded_ctx)
         assert_check_outcome(result, status=CheckStatus.PASSED, reason_code=None)
 

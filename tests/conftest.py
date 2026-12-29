@@ -42,8 +42,6 @@ def sample_csv_path(tmp_path: Path) -> Path:
     """Materialize a deterministic mock CSV file with intentional null anomalies."""
     csv_file = tmp_path / "l3_ocr_batch.csv"
     # Include clean rows and a deliberate NULL to test threshold boundaries
-    csv_content = (
-        "batch_id,patient_code,confidence_score\n101,PT-001,0.99\n102,PT-002,0.95\n103,,0.88\n"
-    )
+    csv_content = "batch_id,patient_code,confidence_score\n101,PT-001,0.99\n102,PT-002,0.95\n103,,0.88\n"
     csv_file.write_text(csv_content, encoding="utf-8")
     return csv_file

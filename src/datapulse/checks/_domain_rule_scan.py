@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import re
 import math
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -152,7 +152,9 @@ def _domain_value_issues(
                 f"Contains {value.count('  ') + 1}+ consecutive spaces",
             )
         for value in sorted(
-            value for value in counts if value != value.strip() and value not in multi_space_values
+            value
+            for value in counts
+            if value != value.strip() and value not in multi_space_values
         ):
             leading = len(value) - len(value.lstrip())
             trailing = len(value) - len(value.rstrip())
@@ -185,7 +187,11 @@ def _domain_value_issues(
     for field in _SPECIAL_CHAR_FIELDS:
         counts = Counter(_values_for_field(records, field))
         for value, count in counts.items():
-            flags = [description for char, description in _SPECIAL_CHAR_RULES if char in value]
+            flags = [
+                description
+                for char, description in _SPECIAL_CHAR_RULES
+                if char in value
+            ]
             if flags:
                 add(
                     field,
@@ -230,7 +236,9 @@ def _domain_value_issues(
 
     for field in _DATE_CANDIDATE_FIELDS:
         counts = Counter(
-            value for value in _values_for_field(records, field) if _DATE_LIKE_PATTERN.search(value)
+            value
+            for value in _values_for_field(records, field)
+            if _DATE_LIKE_PATTERN.search(value)
         )
         formats: dict[str, list[tuple[str, int]]] = {}
         mixed_separators: list[tuple[str, int, set[str]]] = []
@@ -247,7 +255,9 @@ def _domain_value_issues(
                 f"{format_name}: {entries[0][0]}"
                 for format_name, entries in list(formats.items())[:4]
             ]
-            total_rows = sum(count for entries in formats.values() for _, count in entries)
+            total_rows = sum(
+                count for entries in formats.values() for _, count in entries
+            )
             add(
                 field,
                 f"{len(formats)} formats detected",
@@ -313,7 +323,9 @@ def _quoted_relation(context: QualityGateExecutionContext, relation_name: str) -
     return quote_relation(relation_name, quote_char=quote_char)
 
 
-def _relation_columns(context: QualityGateExecutionContext, relation_name: str) -> set[str]:
+def _relation_columns(
+    context: QualityGateExecutionContext, relation_name: str
+) -> set[str]:
     safe_relation = _quoted_relation(context, relation_name)
     query = (
         f"DESCRIBE {safe_relation}"
@@ -332,7 +344,11 @@ def _relation_columns(context: QualityGateExecutionContext, relation_name: str) 
             for row in rows
             if row and row[0] and not str(row[0]).startswith("#")
         }
-    return {str(row[1]).strip() for row in rows if row and len(row) > 1 and row[1] is not None}
+    return {
+        str(row[1]).strip()
+        for row in rows
+        if row and len(row) > 1 and row[1] is not None
+    }
 
 
 def _read_domain_rows(
@@ -351,16 +367,16 @@ def _read_domain_rows(
         safe_column = quote_column(field, strict_naming=False, quote_char=quote_char)
         projections.append(f"{context.sql_cast_string(safe_column)} AS {safe_column}")
     try:
-        frame = context.execute_sql_query(f"SELECT {', '.join(projections)} FROM {safe_relation}")
+        frame = context.execute_sql_query(
+            f"SELECT {', '.join(projections)} FROM {safe_relation}"
+        )
     except CheckExecutionError:
         raise
     except Exception as exc:
         raise CheckExecutionError(
             f"Failed to read pattern values from relation '{relation_name}'."
         ) from exc
-    return available, [
-        {str(key): value for key, value in row.items()} for row in frame
-    ]
+    return available, [{str(key): value for key, value in row.items()} for row in frame]
 
 
 def _uom_domain_issues(
@@ -410,11 +426,15 @@ def _uom_domain_issues(
         approved_units = baseline_map.get((item, component), set())
         if not approved_units:
             continue
-        target_units = {unit for row in rows if (unit := _text_value(row.get("uom"))) is not None}
+        target_units = {
+            unit for row in rows if (unit := _text_value(row.get("uom"))) is not None
+        }
         different_units = target_units - approved_units
         if not different_units:
             continue
-        normalized = {re.sub(r"\s+", "", unit.lower()) for unit in approved_units | target_units}
+        normalized = {
+            re.sub(r"\s+", "", unit.lower()) for unit in approved_units | target_units
+        }
         issue_type = "UOM_FORMAT_VARIANT" if len(normalized) == 1 else "UOM_MISMATCH"
         related_ids = sorted(
             {

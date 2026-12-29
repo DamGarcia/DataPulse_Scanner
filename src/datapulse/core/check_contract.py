@@ -64,7 +64,9 @@ class BaseCheck(ABC):
         self._name = stripped
         self._severity = severity
         self._logger = logging.getLogger(self.__class__.__name__)
-        self._plugin_column_selection: tuple[tuple[str, ...] | None, tuple[str, ...]] | None = None
+        self._plugin_column_selection: (
+            tuple[tuple[str, ...] | None, tuple[str, ...]] | None
+        ) = None
 
     @property
     def name(self) -> str:
@@ -91,7 +93,9 @@ class BaseCheck(ABC):
         """Reject unexpected keyword arguments passed via runtime_deps."""
         unexpected = sorted(set(runtime_deps) - allowed_keys)
         if unexpected:
-            raise TypeError(f"{cls.__name__}.from_spec() got unexpected runtime_deps: {unexpected}")
+            raise TypeError(
+                f"{cls.__name__}.from_spec() got unexpected runtime_deps: {unexpected}"
+            )
 
     @classmethod
     def from_spec(
@@ -166,7 +170,8 @@ class BaseCheck(ABC):
             normalized_metrics: dict[str, Any] = {}
         elif isinstance(raw_metrics, Mapping):
             normalized_metrics = {
-                sanitize_text(str(k), max_len=256): to_json_value(v) for k, v in raw_metrics.items()
+                sanitize_text(str(k), max_len=256): to_json_value(v)
+                for k, v in raw_metrics.items()
             }
         else:
             raise CheckResultError(
@@ -317,7 +322,9 @@ class BaseCheck(ABC):
         stage_start = time.perf_counter()
         try:
             raw_output = self.run_check(context)
-            status, reason_code, message, run_summary = self._validate_run_output(raw_output)
+            status, reason_code, message, run_summary = self._validate_run_output(
+                raw_output
+            )
         except Exception as exc:
             stage_timings_ms["run_check"] = self._elapsed_ms(stage_start)
             return self._error_result(

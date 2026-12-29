@@ -63,7 +63,9 @@ def _mock_ctx(
     view_name: str | None = None,
     **conn_kwargs: Any,
 ):
-    counts = Counter(str(value).strip() for value in (values or []) if value is not None)
+    counts = Counter(
+        str(value).strip() for value in (values or []) if value is not None
+    )
     rows = [(value, count) for value, count in counts.items()]
     conn = MockConnection(
         rows=rows,
@@ -164,7 +166,9 @@ class TestPreCheck:
             make_check(columns=("missing_col",)).pre_check(ctx)
 
     @pytest.mark.parametrize("bad_distance", [0, -1, True, "1", 1.5])
-    def test_invalid_max_distance_raises_config_error(self, make_check, bad_distance: Any) -> None:
+    def test_invalid_max_distance_raises_config_error(
+        self, make_check, bad_distance: Any
+    ) -> None:
         ctx, _ = _mock_ctx(columns=("name",))
         with pytest.raises(
             CheckConfigurationError, match="max_distance must be a positive integer"
@@ -172,7 +176,9 @@ class TestPreCheck:
             make_check(max_distance=bad_distance).pre_check(ctx)
 
     @pytest.mark.parametrize("bad_pct", [-0.1, 100.1, True, "30"])
-    def test_invalid_pct_difference_raises_config_error(self, make_check, bad_pct: Any) -> None:
+    def test_invalid_pct_difference_raises_config_error(
+        self, make_check, bad_pct: Any
+    ) -> None:
         ctx, _ = _mock_ctx(columns=("name",))
         with pytest.raises(
             CheckConfigurationError,
@@ -198,7 +204,9 @@ class TestRunCheck:
         status, reason, message, metrics = make_check(columns=("city",)).run_check(ctx)
 
         assert sum("GROUP BY" in query for query in conn.executed_queries) == 1
-        executed_query = next(query for query in conn.executed_queries if "GROUP BY" in query)
+        executed_query = next(
+            query for query in conn.executed_queries if "GROUP BY" in query
+        )
         assert "TRIM(CAST(" in executed_query
         assert "IS NOT NULL" in executed_query
         assert status == CheckStatus.FAILED
@@ -233,7 +241,9 @@ class TestRunCheck:
 
     def test_skips_excluded_and_missing_columns(self, make_check) -> None:
         ctx, _ = _mock_ctx(values=["coat", "boat"], columns=("name", "uom"))
-        status, _, _, metrics = make_check(columns=("name", "uom", "missing")).run_check(ctx)
+        status, _, _, metrics = make_check(
+            columns=("name", "uom", "missing")
+        ).run_check(ctx)
 
         assert status == CheckStatus.FAILED
         assert metrics["columns_evaluated"] == ["name"]
@@ -242,7 +252,9 @@ class TestRunCheck:
             "missing": "column_not_found",
         }
 
-    def test_high_cardinality_required_column_is_incomplete(self, con, make_check) -> None:
+    def test_high_cardinality_required_column_is_incomplete(
+        self, con, make_check
+    ) -> None:
         create_view(
             con,
             "SELECT 'value_' || i AS name FROM range(20) AS t(i)",
@@ -265,7 +277,9 @@ class TestRunCheck:
         )
         ctx = build_runtime_context(con, "target_view")
 
-        result = make_check(columns=("name", "code"), max_distinct_threshold=5).evaluate(ctx)
+        result = make_check(
+            columns=("name", "code"), max_distinct_threshold=5
+        ).evaluate(ctx)
 
         assert result.status is CheckStatus.ERROR
         details = result.metrics["error_details"]
@@ -337,10 +351,14 @@ class TestEvaluateOutcomes:
         result = check.evaluate(ctx)
 
         assert_check_outcome(
-            result, status=CheckStatus.ERROR, reason_code=ReasonCode.CONFIGURATION_INVALID
+            result,
+            status=CheckStatus.ERROR,
+            reason_code=ReasonCode.CONFIGURATION_INVALID,
         )
 
-    def test_missing_configured_columns_fail_before_data_query(self, make_check) -> None:
+    def test_missing_configured_columns_fail_before_data_query(
+        self, make_check
+    ) -> None:
         ctx, con = _mock_ctx(columns=("name",), values=["alpha"])
 
         result = make_check(columns=("name", "missing_a", "missing_b")).evaluate(ctx)
@@ -357,7 +375,9 @@ class TestEvaluateOutcomes:
         assert con.executed_queries[0].startswith("PRAGMA")
 
     def test_maps_execution_error_to_engine_error(self, make_check) -> None:
-        ctx, _ = _mock_ctx(columns=("name",), run_error=RuntimeError("Database connection failed"))
+        ctx, _ = _mock_ctx(
+            columns=("name",), run_error=RuntimeError("Database connection failed")
+        )
         assert_check_outcome(
             make_check(name="sql_execution_check", columns=("name",)).evaluate(ctx),
             status=CheckStatus.ERROR,
@@ -366,9 +386,9 @@ class TestEvaluateOutcomes:
 
     def test_maps_invalid_config_to_configuration_invalid(self, make_check) -> None:
         ctx, _ = _mock_ctx(columns=("name",))
-        result = make_check(name="bad_config_check", columns=("name",), max_distance=0).evaluate(
-            ctx
-        )
+        result = make_check(
+            name="bad_config_check", columns=("name",), max_distance=0
+        ).evaluate(ctx)
         assert_check_outcome(
             result,
             status=CheckStatus.ERROR,
