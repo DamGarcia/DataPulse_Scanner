@@ -206,7 +206,9 @@ class TestExecuteAndPersist:
                 self.suite_name = suite_name
                 self.target_path = target_path
 
-            def generate(self, results: list[CheckResult], exit_code: int) -> str:
+            def generate(
+                self, results: list[CheckResult], exit_code: int, scan_scope: object = None
+            ) -> str:
                 return (
                     f"<html>{self.suite_name}:{self.target_path}:{exit_code}:{len(results)}</html>"
                 )

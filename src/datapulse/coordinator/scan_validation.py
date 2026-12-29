@@ -207,7 +207,14 @@ def validate_scan_parameters(
     )
     valid_env = validate_environment(environment)
     valid_mkv = normalize_and_validate_mkv_number(mkv_number)
-    valid_ids = parse_and_validate_request_ids(request_ids)
+    if (isinstance(request_ids, str) and not request_ids.strip()) or (
+        not isinstance(request_ids, (str, bytes, bytearray))
+        and isinstance(request_ids, Sequence)
+        and not request_ids
+    ):
+        valid_ids: tuple[int, ...] = ()
+    else:
+        valid_ids = parse_and_validate_request_ids(request_ids)
     valid_source = validate_source_system_filter(
         source_system_filter,
         allowed_values=allowed_source_systems,

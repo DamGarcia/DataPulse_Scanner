@@ -94,6 +94,7 @@ class SuiteRunCoordinator:
         html_content = generator.generate(
             results=list(run.results),
             exit_code=run.posix_exit_code,
+            scan_scope=run.scan_scope,
         )
         html_report_path.parent.mkdir(parents=True, exist_ok=True)
         html_report_path.write_text(html_content, encoding="utf-8")

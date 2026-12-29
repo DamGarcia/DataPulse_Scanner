@@ -15,7 +15,7 @@ from datapulse.coordinator.check_execution_engine import (
 )
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import CheckConfigurationError
-from datapulse.core.check_result import CheckResult, Run
+from datapulse.core.check_result import CheckResult, Run, ScanScope
 from datapulse.core.common import CheckStatus, ExitCode, ReasonCode, Severity
 from datapulse.core.schema_baseline import (
     BaselineOrigin,
@@ -31,6 +31,7 @@ from datapulse.spec.specifications import (
     ClusterDetectionCheckSpec,
     CrossTableComparisonCheckSpec,
     CsvDatasetSpec,
+    CsvFilter,
     DatabricksDatasetSpec,
     DatabricksFilter,
     DataPatternAnomalyCheckSpec,
@@ -39,6 +40,8 @@ from datapulse.spec.specifications import (
     LevenshteinNearMatchCheckSpec,
     NotNullCheckSpec,
     PluginCheckSpec,
+    RowCountCheckSpec,
+    SchemaRegressionCheckSpec,
     SuiteSpec,
 )
 
@@ -546,6 +549,34 @@ class TestExecuteSuiteAndLedger:
         _, persisted_kwargs = ledger.record_validation_run.call_args
         assert persisted_kwargs["new_baseline"] is None
 
+    def test_empty_scanner_scope_still_assesses_schema_with_existing_baseline(self, tmp_path):
+        target_path = tmp_path / "target.csv"
+        target_path.write_text("id\n1\n", encoding="utf-8")
+        suite = SuiteSpec(
+            name="scanner",
+            dataset=CsvDatasetSpec(
+                name="orders_ds",
+                path=target_path,
+                header=0,
+                filters=(CsvFilter(column="id", operator="IN", value=(999,)),),
+            ),
+            checks=(
+                RowCountCheckSpec(name="rows", type="row_count", min_rows=1),
+                SchemaRegressionCheckSpec(name="schema", type="schema_regression"),
+            ),
+        )
+        engine = CheckExecutionEngine(
+            schema_baseline=_make_baseline(),
+            scan_scope=ScanScope(mkv_number="mkv-1042", request_ids=(), request_id_column="id"),
+        )
+
+        run = engine.execute_suite(suite)
+
+        assert [result.status for result in run.results] == [
+            CheckStatus.FAILED,
+            CheckStatus.PASSED,
+        ]
+
     def test_within_table_checks_require_approved_relation(self) -> None:
         suite = _make_suite(
             checks=(
@@ -635,6 +666,20 @@ class TestExecuteSuiteAndLedger:
         assert run.results[0].metrics["scan_relation"] == "approved_dataset"
         assert run.results[1].metrics["scan_relation"] == "view_target_dataset"
         assert run.overall_status is CheckStatus.PASSED
+
+        target_only_run = CheckExecutionEngine(
+            baseline_csv_spec=approved,
+            scan_approved_relation=False,
+        ).execute_suite(suite)
+        assert [result.check_name for result in target_only_run.results] == [
+            "cluster_check",
+            "levenshtein_check",
+            "pattern_check",
+        ]
+        assert all(
+            result.metrics["scan_relation_role"] == "unapproved_target"
+            for result in target_only_run.results
+        )
 
     def test_domain_rules_scan_approved_and_target_relations(self, tmp_path) -> None:
         target_path = tmp_path / "target_records.csv"

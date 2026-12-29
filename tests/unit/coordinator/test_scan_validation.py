@@ -40,6 +40,16 @@ def test_request_ids_parse_deduplicate_and_trim() -> None:
     assert parse_and_validate_request_ids(" 1001,1002,1001 ") == (1001, 1002)
 
 
+@pytest.mark.parametrize("value", ["", "  ", ()])
+def test_scan_accepts_empty_request_ids(value: str | tuple[()]) -> None:
+    validated = validate_scan_parameters(
+        environment="DEV",
+        mkv_number="MK1042",
+        request_ids=value,
+    )
+    assert validated.request_ids == ()
+
+
 @pytest.mark.parametrize(
     "value",
     ["", "1,", "1.0", "True", "+1", "-1", "0", "1,  ,2", "１２", 1.0, True, -1, 0],

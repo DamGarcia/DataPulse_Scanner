@@ -40,6 +40,8 @@ def _render_filter(filter_spec: CsvFilter) -> str:
     expression = (
         f"LOWER(TRIM(CAST({column} AS VARCHAR)))" if filter_spec.case_insensitive else column
     )
+    if filter_spec.operator == "IS NOT NULL":
+        return f"{column} IS NOT NULL"
     if filter_spec.operator == "IN":
         if not isinstance(filter_spec.value, tuple) or not filter_spec.value:
             raise CheckConfigurationError(
@@ -49,7 +51,7 @@ def _render_filter(filter_spec: CsvFilter) -> str:
         return f"{expression} IN ({values})"
 
     value = filter_spec.value
-    if isinstance(value, tuple):
+    if value is None or isinstance(value, tuple):
         raise CheckConfigurationError(
             f"CSV equality filter for '{filter_spec.column}' requires one value."
         )

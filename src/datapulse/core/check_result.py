@@ -57,6 +57,7 @@ ALLOWED_REASONS: Mapping[CheckStatus, frozenset[ReasonCode | None]] = {
             ReasonCode.CONFIGURATION_INVALID,
         }
     ),
+    CheckStatus.SKIPPED: frozenset({ReasonCode.EMPTY_TARGET}),
 }
 
 _STATUS_FOR_EXIT: Mapping[ExitCode, CheckStatus] = {
@@ -129,6 +130,17 @@ def derive_exit_code(results: Iterable[CheckResult]) -> ExitCode:
     return ExitCode.OK
 
 
+class ScanScope(BaseModel):
+    """Human-readable scope used for a scanner UI run."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    mkv_number: str
+    request_ids: tuple[int, ...]
+    request_id_column: str
+    source_system_filter: str | None = None
+
+
 class Run(BaseModel):
     """Master record representing the holistic execution of a test suite run.
 
@@ -158,6 +170,7 @@ class Run(BaseModel):
     run_actor: str | None = None
     profile_name: str | None = None
     profile_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
+    scan_scope: ScanScope | None = None
     spec_sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
     started_at: UtcDatetime
     finished_at: UtcDatetime
@@ -185,6 +198,7 @@ class Run(BaseModel):
         run_actor: str | None = None,
         profile_name: str | None = None,
         profile_sha256: str | None = None,
+        scan_scope: ScanScope | None = None,
         spec_sha256: str,
         started_at: datetime,
         finished_at: datetime,
@@ -215,6 +229,7 @@ class Run(BaseModel):
             run_actor=run_actor,
             profile_name=profile_name,
             profile_sha256=profile_sha256,
+            scan_scope=scan_scope,
             spec_sha256=spec_sha256,
             started_at=started_at,
             finished_at=finished_at,

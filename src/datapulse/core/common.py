@@ -35,6 +35,7 @@ class CheckStatus(StrEnum):
     PASSED = "PASSED"  # Evaluated constraint satisfied
     FAILED = "FAILED"  # Data quality boundary breached
     ERROR = "ERROR"  # Infrastructure, missing column, or configuration crash
+    SKIPPED = "SKIPPED"  # Not assessed
 
 
 class Severity(StrEnum):
@@ -105,3 +106,4 @@ class ReasonCode(StrEnum):
     # PASSED: Informational & Lifecycle Milestones
     # -------------------------------------------------------------------------
     BASELINE_CREATED = "BASELINE_CREATED"
+    EMPTY_TARGET = "EMPTY_TARGET"

@@ -66,6 +66,7 @@ _STATUS_STYLE: Final[Mapping[CheckStatus, str]] = MappingProxyType(
         CheckStatus.PASSED: "green",
         CheckStatus.FAILED: "dark_orange",
         CheckStatus.ERROR: "bold red",
+        CheckStatus.SKIPPED: "dim",
     }
 )
 

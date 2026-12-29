@@ -174,6 +174,7 @@ class TestCoreEnumsAndExitConversion:
             "PASSED": "PASSED",
             "FAILED": "FAILED",
             "ERROR": "ERROR",
+            "SKIPPED": "SKIPPED",
         }
         assert CheckStatus("PASSED") is CheckStatus.PASSED
         assert CheckStatus("FAILED") is CheckStatus.FAILED

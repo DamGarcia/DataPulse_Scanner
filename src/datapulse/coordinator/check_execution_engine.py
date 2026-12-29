@@ -30,7 +30,7 @@ from datapulse.core.baseline_profiler import build_first_run_baseline
 from datapulse.core.baseline_store import BaselineStore
 from datapulse.core.check_contract import BaseCheck
 from datapulse.core.check_exceptions import CheckConfigurationError
-from datapulse.core.check_result import CheckResult, Run
+from datapulse.core.check_result import CheckResult, Run, ScanScope
 from datapulse.core.check_telemetry import sanitize_text
 from datapulse.core.common import CheckStatus, ReasonCode
 from datapulse.core.events import AuditLedgerEvent
@@ -92,6 +92,8 @@ class CheckExecutionEngine:
         run_actor: str | None = None,
         profile_name: str | None = None,
         profile_sha256: str | None = None,
+        scan_approved_relation: bool = True,
+        scan_scope: ScanScope | None = None,
         environment: str = "DEV",
         catalog: str = "LOCAL",
         baseline_update: bool = False,
@@ -126,6 +128,8 @@ class CheckExecutionEngine:
         self.run_actor = run_actor
         self.profile_name = profile_name
         self.profile_sha256 = profile_sha256
+        self.scan_approved_relation = scan_approved_relation
+        self.scan_scope = scan_scope
 
     def _resolve_baseline(
         self,
@@ -223,6 +227,8 @@ class CheckExecutionEngine:
         for check, serialized in zip(suite.checks, spec_dict["checks"], strict=True):
             if serialized.get("exclude_columns") == []:
                 serialized.pop("exclude_columns")
+            if serialized.get("compare_all_columns") is False:
+                serialized.pop("compare_all_columns")
             if isinstance(check, PluginCheckSpec) and serialized["columns"] is None:
                 serialized.pop("columns")
         encoded_spec: bytes = json.dumps(spec_dict, sort_keys=True).encode("utf-8")
@@ -286,6 +292,7 @@ class CheckExecutionEngine:
             run_actor=self.run_actor if source_relation is not None else None,
             profile_name=self.profile_name if source_relation is not None else None,
             profile_sha256=(self.profile_sha256 if source_relation is not None else None),
+            scan_scope=self.scan_scope,
             spec_sha256=self._calculate_spec_hash(suite),
             started_at=started_at,
             finished_at=datetime.now(UTC),
@@ -389,13 +396,15 @@ class CheckExecutionEngine:
             )
         return next(iter(configured_relations), None)
 
-    @staticmethod
     def _scan_contexts(
+        self,
         check_spec: CheckSpec,
         context: QualityGateExecutionContext,
     ) -> list[tuple[QualityGateExecutionContext, str, str | None, str | None]]:
         if not isinstance(check_spec, _WITHIN_TABLE_SCAN_TYPES):
             return [(context, check_spec.name, None, None)]
+        if not self.scan_approved_relation:
+            return [(context, check_spec.name, "unapproved_target", context.virtual_table_identifier)]
         if context.approved_relation is None:
             raise CheckConfigurationError(
                 f"Check '{check_spec.name}' requires a shared approved baseline "
@@ -694,6 +703,7 @@ class CheckExecutionEngine:
 
                 interrupt_exceptions = (duckdb.InterruptException,)
             total_checks = len(suite.checks)
+            empty_scanner_target = False
             for idx, spec in enumerate(suite.checks):
                 was_interrupted = False
                 should_stop = False
@@ -705,6 +715,26 @@ class CheckExecutionEngine:
                     relation,
                 ) in enumerate(scan_contexts):
                     evaluator = evaluators_by_check[idx][scan_idx]
+                    can_check_schema = spec.type == "schema_regression" and (
+                        active_baseline is not None or self.schema_baseline is not None
+                    )
+                    if (
+                        empty_scanner_target
+                        and spec.type != "cross_table_comparison"
+                        and not can_check_schema
+                    ):
+                        results.append(
+                            CheckResult(
+                                check_name=scan_name,
+                                check_type=spec.type,
+                                severity=spec.severity,
+                                status=CheckStatus.SKIPPED,
+                                reason_code=ReasonCode.EMPTY_TARGET,
+                                message="Not assessed because the target scope contains no rows.",
+                                duration_ms=0,
+                            )
+                        )
+                        continue
                     check_start = time.monotonic()
                     try:
                         if context.dialect == "duckdb":
@@ -757,6 +787,12 @@ class CheckExecutionEngine:
                         relation=relation,
                     )
                     results.append(result)
+                    if (
+                        self.scan_scope is not None
+                        and spec.type == "row_count"
+                        and result.metrics.get("row_count") == 0
+                    ):
+                        empty_scanner_target = True
                     if fail_fast and result.status is CheckStatus.ERROR:
                         should_stop = True
                         break
@@ -849,6 +885,18 @@ class CheckExecutionEngine:
 
         init_started_at: datetime = datetime.now(UTC)
         view_name: str = f"view_{target_spec.name}"
+        scanner_target_empty = False
+        if self.scan_scope is not None:
+            scope_con, scope_ctx = self._open_initialized_connection(suite, target_spec, view_name)
+            try:
+                scanner_target_empty = (
+                    scope_ctx.engine.execute(
+                        f"SELECT 1 FROM {scope_ctx.format_relation()} LIMIT 1"
+                    ).fetchone()
+                    is None
+                )
+            finally:
+                self._close_engine(scope_con)
         baseline_suite = suite
         baseline_target_spec = target_spec
         if isinstance(target_spec, DatabricksDatasetSpec):
@@ -865,7 +913,19 @@ class CheckExecutionEngine:
                 import duckdb
 
                 is_local_connection = isinstance(init_con, duckdb.DuckDBPyConnection)
-            if is_local_connection:
+            if scanner_target_empty:
+                active_baseline = self.schema_baseline
+                if active_baseline is None and self.audit_ledger is not None:
+                    baseline_query = {"environment": self.environment, "catalog": self.catalog}
+                    if source_relation is not None:
+                        baseline_query["source_relation"] = source_relation
+                    active_baseline = self.audit_ledger.latest_baseline(
+                        target_spec.name, **baseline_query
+                    )
+                elif active_baseline is None and self.baseline_store is not None:
+                    active_baseline = self.baseline_store.get_latest(target_spec.name)
+                is_new_baseline = False
+            elif is_local_connection:
                 active_baseline, is_new_baseline = execute_with_timeout(
                     init_con,
                     lambda _con: self._resolve_baseline(target_spec.name, init_ctx),
@@ -910,6 +970,7 @@ class CheckExecutionEngine:
                 run_actor=self.run_actor if source_relation is not None else None,
                 profile_name=self.profile_name if source_relation is not None else None,
                 profile_sha256=(self.profile_sha256 if source_relation is not None else None),
+                scan_scope=self.scan_scope,
                 spec_sha256=spec_hash,
                 started_at=started_at if attempt == 0 else init_started_at,
                 finished_at=finished_at,
